@@ -100,6 +100,7 @@ struct FileListView: View {
             pane: pane, app: app,
             items: pane.sortedItems,
             selection: pane.selection,
+            selectionColor: AccentStore.shared.customColor,
             sortOrder: pane.sortOrder,
             scale: scale,
             striped: striped,
