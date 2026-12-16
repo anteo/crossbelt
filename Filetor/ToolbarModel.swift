@@ -93,7 +93,7 @@ enum ToolCatalog {
 
     /// Order of the palette in the Customize sheet.
     static let palette: [String] = [
-        "backfwd", "enclosing", "title", "view", "dual", "swap",
+        "backfwd", "title", "view", "dual", "swap", "enclosing",
         "quickLook", "hidden", "newFolder", "projectFolder", "newFile", "newTab",
         "open", "rename", "duplicate", "copy", "move", "trash", "compress",
         "decompress", "convert", "optimize", "stripMeta", "touch", "copyPath", "terminal", "reload",
@@ -101,7 +101,7 @@ enum ToolCatalog {
     ]
 
     static let defaultKinds: [String] = [
-        "backfwd", "view", "dual", "swap", "reload", "newFolder", "terminal",
+        "backfwd", "title", "view", "dual", "swap", "reload", "newFolder", "terminal",
         "copyPath", "connect", "customize",
     ]
 }
@@ -150,7 +150,9 @@ final class ToolbarModel {
         save()
     }
 
-    func drop(_ payload: String, before target: UUID?) {
+    func drop(_ payload: String, onto target: UUID?) {
+        // A moved item takes the slot that the destination occupied before the move.
+        let destination = target.flatMap { id in entries.firstIndex { $0.id == id } }
         var entry: ToolbarEntry
         if payload.hasPrefix("new:") {
             let kind = String(payload.dropFirst(4))
@@ -164,11 +166,7 @@ final class ToolbarModel {
         } else {
             return
         }
-        if let t = target, let ti = entries.firstIndex(where: { $0.id == t }) {
-            entries.insert(entry, at: ti)
-        } else {
-            entries.append(entry)
-        }
+        entries.insert(entry, at: destination ?? entries.endIndex)
         save()
     }
 

@@ -14,6 +14,12 @@ struct WindowDragArea: NSViewRepresentable {
 
 private struct ToolbarMenuAnchor: NSViewRepresentable {
     final class AnchorView: NSView {
+        func show(_ menu: NSMenu) {
+            guard window != nil else { return }
+            let origin = NSPoint(x: bounds.minX, y: bounds.minY)
+            menu.popUp(positioning: nil, at: origin, in: self)
+        }
+
         func item(_ title: String, enabled: Bool = true, action: @escaping () -> Void) -> NSMenuItem {
             let item = NSMenuItem(title: title, action: #selector(performAction(_:)), keyEquivalent: "")
             item.target = self
@@ -71,6 +77,7 @@ struct CustomToolbar: View {
     @AppStorage("textSize") private var textSize = 1
     @AppStorage("aiProvider") private var aiProvider = 0
     @State private var moreMenuAnchor = ToolbarMenuAnchor.AnchorView()
+    @State private var viewMenuAnchor = ToolbarMenuAnchor.AnchorView()
     @State private var searchRevealed = false
     @FocusState private var searchFocused: Bool
 
@@ -93,27 +100,29 @@ struct CustomToolbar: View {
         (showLabels ? 54 : 48) * scale
     }
 
-    private func width(_ kind: String) -> CGFloat {
+    private func width(_ kind: String, compactView: Bool = false) -> CGFloat {
         switch kind {
         case "backfwd": return (model.showLabels ? 76 : 66) * s
         case "title": return 116 * s
-        case "view": return 100 * s
+        case "view": return compactView ? max(buttonWidth, 48 * s) : 100 * s
         case "space": return 16 * s
         default: return buttonWidth
         }
     }
 
-    private func split(_ entries: [ToolbarEntry], available: CGFloat) -> (visible: ArraySlice<ToolbarEntry>, hidden: ArraySlice<ToolbarEntry>) {
+    private func split(
+        _ entries: [ToolbarEntry], available: CGFloat, compactView: Bool = false
+    ) -> (visible: ArraySlice<ToolbarEntry>, hidden: ArraySlice<ToolbarEntry>) {
         var remaining = available
         let end = entries.firstIndex { entry in
-            remaining -= width(entry.kind) + spacing
+            remaining -= width(entry.kind, compactView: compactView) + spacing
             return remaining < 0
         } ?? entries.endIndex
         return (entries[..<end], entries[end...])
     }
 
     private func canOverflow(_ entry: ToolbarEntry) -> Bool {
-        entry.kind != "space"
+        entry.kind != "space" && entry.kind != "title"
     }
 
     var body: some View {
@@ -124,44 +133,49 @@ struct CustomToolbar: View {
             let leadingInset = inset + max(0, 72 - detailLeading)
             let toolbarWidth = geo.size.width - leadingInset - inset
             let transfersWidth = app.transfers.showsIndicator ? buttonWidth + spacing : 0
-            let showsSearchField = toolbarWidth >= 740 * s
+            let wideToolbar = toolbarWidth >= 740 * s
+            let showsSearchField = wideToolbar
                 || searchRevealed || searchFocused || !app.active.filter.isEmpty
             let contentWidth = toolbarWidth - buttonWidth - 2 * spacing
-            let navigation = model.entries.first { $0.kind == "backfwd" }
-            let showsTitle = model.contains("title")
+            // Only navigation items that already come first sit next to the sidebar.
+            let leadingEntries = model.entries.prefix { $0.kind == "backfwd" || $0.kind == "title" }
+            let centeredEntries = Array(model.entries.dropFirst(leadingEntries.count))
+            let navigation = leadingEntries.first { $0.kind == "backfwd" }
+            let showsTitle = leadingEntries.contains { $0.kind == "title" }
+            let overflowWidth = buttonWidth + transfersWidth
+            let compactView = !wideToolbar
+            let firstControlWidth = centeredEntries.first.map { width($0.kind, compactView: compactView) + spacing } ?? 0
+            let reservedControlsWidth = overflowWidth + firstControlWidth
             let navigationWidth = width("backfwd") + spacing
-            let reservedControlsWidth = buttonWidth + transfersWidth
             let showsNavigation = navigation != nil
-                && contentWidth >= navigationWidth + reservedControlsWidth + iconWidth
+                && contentWidth >= navigationWidth + overflowWidth + iconWidth
             let remainingWidth = contentWidth - (showsNavigation ? navigationWidth : 0)
             // Reserve room for overflow and for a shortened title while search is expanded.
             let titleReserve = showsTitle ? 60 * s + spacing : 0
+            let minimumSearchWidth = min(124 * s, max(iconWidth, remainingWidth - overflowWidth))
             let searchWidth = showsSearchField
-                ? min(220 * s, max(iconWidth, remainingWidth - reservedControlsWidth - titleReserve))
+                ? min(220 * s, max(minimumSearchWidth, remainingWidth - reservedControlsWidth - titleReserve))
                 : iconWidth
             let titleWidth = showsTitle
                 ? min(width("title"), max(0, remainingWidth - searchWidth - reservedControlsWidth - spacing))
                 : 0
             let controlsWidth = max(0, remainingWidth - searchWidth - (titleWidth > 0 ? titleWidth + spacing : 0))
-            let centeredEntries = model.entries.filter { $0.kind != "backfwd" && $0.kind != "title" }
             let available = controlsWidth + spacing - transfersWidth
-            let first = split(centeredEntries, available: available)
+            let first = split(centeredEntries, available: available, compactView: compactView)
             let hiddenNavigation = showsNavigation ? nil : navigation
             let parts = hiddenNavigation != nil || first.hidden.contains(where: canOverflow)
-                ? split(centeredEntries, available: available - buttonWidth - spacing)
+                ? split(centeredEntries, available: available - buttonWidth - spacing, compactView: compactView)
                 : first
             let hiddenButtons = [hiddenNavigation].compactMap { $0 } + Array(parts.hidden.filter(canOverflow))
 
             HStack(alignment: .top, spacing: spacing) {
                 sidebarButton
-                if showsNavigation {
-                    navigationButtons
-                }
-                if titleWidth > 0 {
-                    Text(app.active.title)
-                        .font(.system(size: 14 * s, weight: .semibold))
-                        .lineLimit(1)
-                        .frame(width: titleWidth, height: controlHeight, alignment: .leading)
+                ForEach(leadingEntries) { entry in
+                    if entry.kind == "backfwd" {
+                        if showsNavigation { navigationButtons }
+                    } else if titleWidth > 0 {
+                        folderTitle(width: titleWidth)
+                    }
                 }
                 HStack(alignment: .top, spacing: spacing) {
                     if model.entries.isEmpty {
@@ -169,7 +183,9 @@ struct CustomToolbar: View {
                             app.showCustomize = true
                         }
                     }
-                    ForEach(parts.visible) { entry in entryView(entry) }
+                    ForEach(parts.visible) { entry in
+                        entryView(entry, compactView: compactView)
+                    }
                     if !hiddenButtons.isEmpty {
                         toolbarButton("More", symbol: "chevron.right.2") {
                             showOverflowMenu(hiddenButtons)
@@ -228,6 +244,13 @@ struct CustomToolbar: View {
                 .buttonStyle(NavHalfStyle())
             }
         }
+    }
+
+    private func folderTitle(width: CGFloat) -> some View {
+        Text(app.active.title)
+            .font(.system(size: 14 * s, weight: .semibold))
+            .lineLimit(1)
+            .frame(width: width, height: controlHeight, alignment: .leading)
     }
 
     private func searchControl(expanded: Bool, width: CGFloat) -> some View {
@@ -318,7 +341,6 @@ struct CustomToolbar: View {
     }
 
     private func showOverflowMenu(_ entries: [ToolbarEntry]) {
-        guard moreMenuAnchor.window != nil else { return }
         let menu = NSMenu()
         menu.autoenablesItems = false
         for entry in entries {
@@ -327,12 +349,8 @@ struct CustomToolbar: View {
                 menu.addItem(moreMenuAnchor.item("Back", enabled: app.active.canGoBack) { app.active.goBack() })
                 menu.addItem(moreMenuAnchor.item("Forward", enabled: app.active.canGoForward) { app.active.goForward() })
             case "view":
-                let viewMenu = NSMenu()
-                for mode in Self.viewModes {
-                    viewMenu.addItem(moreMenuAnchor.item(mode.title) { app.active.viewMode = mode.mode })
-                }
                 let viewItem = NSMenuItem(title: "View", action: nil, keyEquivalent: "")
-                viewItem.submenu = viewMenu
+                viewItem.submenu = viewModesMenu(anchor: moreMenuAnchor)
                 menu.addItem(viewItem)
             default:
                 if let def = ToolCatalog.def(entry.kind) {
@@ -340,21 +358,44 @@ struct CustomToolbar: View {
                 }
             }
         }
-        let origin = NSPoint(x: moreMenuAnchor.bounds.minX, y: moreMenuAnchor.bounds.minY)
-        menu.popUp(positioning: nil, at: origin, in: moreMenuAnchor)
+        moreMenuAnchor.show(menu)
     }
 
-    private func isDisabled(_ def: ToolDef) -> Bool {
-        (def.needsSelection && app.active.selection.isEmpty) || (def.needsDual && !app.dual)
+    private func viewModesMenu(anchor: ToolbarMenuAnchor.AnchorView) -> NSMenu {
+        let pane = app.active
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        for mode in Self.viewModes {
+            let item = anchor.item(mode.title) { pane.viewMode = mode.mode }
+            item.state = pane.viewMode == mode.mode ? .on : .off
+            menu.addItem(item)
+        }
+        return menu
     }
 
     @ViewBuilder
-    private func entryView(_ entry: ToolbarEntry) -> some View {
-        switch entry.kind {
-        case "space":
-            Color.clear.frame(width: width(entry.kind), height: controlHeight)
-        case "view":
-            itemLabel("View", width: width(entry.kind)) {
+    private func viewSelector(compact: Bool) -> some View {
+        let selectorWidth = width("view", compactView: compact)
+        if compact {
+            let mode = Self.viewModes.first { $0.mode == app.active.viewMode } ?? Self.viewModes[1]
+            Button { viewMenuAnchor.show(viewModesMenu(anchor: viewMenuAnchor)) } label: {
+                itemLabel("View", width: selectorWidth) {
+                    capsule {
+                        HStack(spacing: 5 * s) {
+                            Image(systemName: mode.symbol).font(.system(size: 14 * s))
+                            Image(systemName: "chevron.up.chevron.down").font(.system(size: 8 * s, weight: .semibold))
+                        }
+                        .foregroundStyle(Color.primary.opacity(0.8))
+                        .frame(width: 48 * s, height: controlHeight)
+                    }
+                }
+            }
+            .buttonStyle(ToolButtonStyle())
+            .accessibilityLabel(Text(mode.title))
+            .help("Change view")
+            .background(ToolbarMenuAnchor(view: viewMenuAnchor).allowsHitTesting(false))
+        } else {
+            itemLabel("View", width: selectorWidth) {
                 capsule {
                     HStack(spacing: 1) {
                         ForEach(Self.viewModes, id: \.mode) { item in
@@ -374,6 +415,24 @@ struct CustomToolbar: View {
                     .padding(3 * s)
                 }
             }
+        }
+    }
+
+    private func isDisabled(_ def: ToolDef) -> Bool {
+        (def.needsSelection && app.active.selection.isEmpty) || (def.needsDual && !app.dual)
+    }
+
+    @ViewBuilder
+    private func entryView(_ entry: ToolbarEntry, compactView: Bool) -> some View {
+        switch entry.kind {
+        case "backfwd":
+            navigationButtons
+        case "title":
+            folderTitle(width: width(entry.kind))
+        case "view":
+            viewSelector(compact: compactView)
+        case "space":
+            Color.clear.frame(width: width(entry.kind), height: controlHeight)
         default:
             if let def = ToolCatalog.def(entry.kind) {
                 toolbarButton(
@@ -516,7 +575,7 @@ struct CustomizeSheet: View {
             .background(RoundedRectangle(cornerRadius: 12).fill(Color.primary.opacity(0.025)))
             .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.primary.opacity(0.15)))
             .dropDestination(for: String.self) { items, _ in
-                if let p = items.first { model.drop(p, before: nil) }
+                if let p = items.first { model.drop(p, onto: nil) }
                 return true
             }
 
@@ -609,7 +668,7 @@ struct CustomizeSheet: View {
         cell(entry.kind, s)
             .draggable("move:" + entry.id.uuidString)
             .dropDestination(for: String.self) { items, _ in
-                if let p = items.first { model.drop(p, before: entry.id) }
+                if let p = items.first { model.drop(p, onto: entry.id) }
                 return true
             }
     }
