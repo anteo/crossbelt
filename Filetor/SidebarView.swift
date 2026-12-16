@@ -38,10 +38,12 @@ struct SidebarView: View {
 
     /// Sections that can be dragged; Locations holds Cloud, Disks and Network.
     private static let allSections = ["Favorites", "Locations", "Searches", "Tags"]
-    /// Entry types that can be shown or hidden (Settings > Window and the right-click menu).
+    private static let dropStackSection = "Drop Stack"
+    /// Entry types that can be shown or hidden from the sidebar's context menu.
     private static let hideable: [(id: String, title: String)] = [
         ("Favorites", "Favorites"), ("Cloud", "Cloud Storage"), ("Disks", "Disks"),
-        ("Network", "Network"), ("Searches", "Searches"), ("Tags", "Tags")]
+        ("Network", "Network"), ("Searches", "Searches"), ("Tags", "Tags"),
+        (dropStackSection, "Drop Stack")]
     private var locationsVisible: Bool {
         ["Cloud", "Disks", "Network"].contains { !hiddenSections.contains($0) }
     }
@@ -281,18 +283,29 @@ struct SidebarView: View {
     private var s: CGFloat { UIScale.value(textSize) }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14 * s) {
-                dropStack
-                ForEach(order, id: \.self) { title in
-                    sectionView(title)
+        GeometryReader { geometry in
+            VStack(spacing: 0) {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14 * s) {
+                        ForEach(order, id: \.self) { title in
+                            sectionView(title)
+                        }
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .scrollContentBackground(.hidden)
+                .frame(maxHeight: .infinity)
+
+                if !hiddenSections.contains(Self.dropStackSection) {
+                    dropStack(maximumListHeight: geometry.size.height * 0.45)
+                        .padding(.horizontal, 10)
+                        .padding(.bottom, 10)
                 }
             }
-            .padding(.horizontal, 10)
-            .padding(.top, 4)
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .scrollContentBackground(.hidden)
+        .contentShape(Rectangle())
         .contextMenu { sectionsMenu }
         .background(Color.primary.opacity(0.04))
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { sidebarFrame = $0 }
@@ -483,14 +496,12 @@ struct SidebarView: View {
     }
 
     @State private var dropTargeted = false
+    @State private var dropStackSelectAllRequest = 0
 
-    private var dropStack: some View {
-        VStack(alignment: .leading, spacing: 6 * s) {
-            Text("Drop Stack")
-                .font(.system(size: 11.5 * s, weight: .semibold))
-                .foregroundStyle(Color.primary.opacity(0.4))
-                .padding(.horizontal, 8)
-            if app.dropStack.isEmpty {
+    private func dropStack(maximumListHeight: CGFloat) -> some View {
+        let urls = app.dropStack
+        return VStack(spacing: 4 * s) {
+            if urls.isEmpty {
                 VStack(spacing: 4 * s) {
                     Image(systemName: "square.3.layers.3d")
                         .font(.system(size: 16 * s, weight: .light))
@@ -504,32 +515,59 @@ struct SidebarView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 12 * s)
             } else {
-                VStack(spacing: 0) {
-                    DropStackList(urls: app.dropStack, scale: s, tint: FolderTint(folderColor)) { removed in
-                        app.dropStack.removeAll { removed.contains($0) }
-                    }
-                    .frame(height: DropStackList.rowHeight(s) * CGFloat(app.dropStack.count))
-                    Button("Clear") { app.dropStack.removeAll() }
-                        .buttonStyle(.plain)
-                        .font(.system(size: 11.5 * s))
-                        .foregroundStyle(Color.primary.opacity(0.5))
-                        .padding(.top, 4 * s)
-                        .frame(maxWidth: .infinity, alignment: .trailing)
-                        .padding(.horizontal, 8)
+                let list = DropStackList(
+                    urls: urls, scale: s, themedFolders: themedFolders, tint: FolderTint(folderColor),
+                    maximumHeight: maximumListHeight, selectAllRequest: dropStackSelectAllRequest
+                ) { removed in
+                    app.dropStack.removeAll { removed.contains($0) }
                 }
-                .padding(.vertical, 6 * s)
+                list.frame(height: list.height)
+                    .padding(.top, 6 * s)
+
+                dropStackFooter(count: urls.count)
+                    .padding(.horizontal, 8)
+                    .padding(.bottom, 6 * s)
             }
         }
-        .overlay(
+        .overlay {
             RoundedRectangle(cornerRadius: 8)
                 .strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
                 .foregroundStyle(dropTargeted ? Color.filetor : Color.primary.opacity(0.3))
-                .padding(.top, 20 * s)
-        )
+                .allowsHitTesting(false)
+        }
+        .contentShape(Rectangle())
         .dropDestination(for: URL.self) { urls, _ in
-            for u in urls where !app.dropStack.contains(u) { app.dropStack.append(u) }
+            var seen = Set(app.dropStack)
+            let added = urls.filter { seen.insert($0).inserted }
+            if !added.isEmpty { app.dropStack.append(contentsOf: added) }
             return true
         } isTargeted: { dropTargeted = $0 }
+    }
+
+    private func dropStackFooter(count: Int) -> some View {
+        let fileCount = (count == 1 ? Text("1 file") : Text("\(count) files"))
+            .foregroundStyle(.secondary)
+
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 6) {
+                fileCount
+                Spacer(minLength: 0)
+                dropStackActions
+            }
+            VStack(alignment: .leading, spacing: 4 * s) {
+                fileCount
+                dropStackActions.frame(maxWidth: .infinity, alignment: .trailing)
+            }
+        }
+        .font(.system(size: 11.5 * s))
+    }
+
+    private var dropStackActions: some View {
+        HStack(spacing: 6) {
+            Button("Select All") { dropStackSelectAllRequest += 1 }
+            Button("Clear") { app.dropStack.removeAll() }
+        }
+        .buttonStyle(.plain)
     }
 }
 
