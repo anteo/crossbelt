@@ -504,6 +504,7 @@ struct SidebarView: View {
         let focused = dropStackFocused && appearsActive
         let list = DropStackList(
             urls: urls, scale: s, themedFolders: themedFolders, tint: FolderTint(folderColor),
+            selectionColor: AccentStore.shared.customColor,
             maximumHeight: maximumListHeight, focusRequest: app.dropStackFocusRequest,
             selectAllRequest: dropStackSelectAllRequest, onTab: app.focusActiveFileArea,
             onTransfer: { urls, move in app.dropTransfer(urls, into: app.active.currentURL, move: move) },

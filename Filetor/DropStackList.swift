@@ -8,6 +8,7 @@ struct DropStackList: NSViewRepresentable {
     let scale: CGFloat
     let themedFolders: Bool
     let tint: FolderTint
+    let selectionColor: Color?
     let maximumHeight: CGFloat
     let focusRequest: Int
     let selectAllRequest: Int
@@ -104,10 +105,14 @@ struct DropStackList: NSViewRepresentable {
         let urlsChanged = c.urls != urls
         let scaleChanged = c.parent.scale != scale
         let iconsChanged = c.parent.themedFolders != themedFolders || (themedFolders && c.parent.tint != tint)
+        let selectionColorChanged = selectionColor != c.parent.selectionColor
         let shouldFocus = c.parent.focusRequest != focusRequest
         let shouldSelectAll = c.parent.selectAllRequest != selectAllRequest
         c.parent = self
         guard let table = c.table else { return }
+        if selectionColorChanged {
+            FileSelectionRowView.updateColor(selectionColor, in: table)
+        }
         if scaleChanged { table.rowHeight = rowHeight }
         if urlsChanged {
             // Keep the selection of files that are still in the list.
@@ -168,6 +173,10 @@ struct DropStackList: NSViewRepresentable {
 
         func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? {
             urls.indices.contains(row) ? urls[row] as NSURL : nil
+        }
+
+        func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
+            FileSelectionRowView.make(in: tableView, owner: self, selectionColor: parent.selectionColor)
         }
 
         func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
