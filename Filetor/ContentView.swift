@@ -110,7 +110,7 @@ struct ContentView: View {
                 Button("Forward ") { app.active.goForward() }.keyboardShortcut("]", modifiers: .command)
                 Button("Enclosing") { app.active.goUp() }.keyboardShortcut(.upArrow, modifiers: .command)
                 Button("Hidden") { app.active.toggleHidden() }.keyboardShortcut(".", modifiers: [.command, .shift])
-                Button("Reload") { app.active.load() }.keyboardShortcut("r", modifiers: [.command, .option])
+                Button("Reload") { app.reloadActivePane() }.keyboardShortcut("r", modifiers: [.command, .option])
                 if app.showTransfers {
                     Button("Close Transfers") { app.showTransfers = false }.keyboardShortcut(.escape, modifiers: [])
                 } else if app.showPalette {
@@ -136,7 +136,6 @@ struct ContentView: View {
         .task { await app.restoreSession() }
         .task {
             app.network.onError = { app.alert = $0 }
-            app.network.onMounted = { app.active.navigate(to: $0) }
             app.network.start()
             app.downloadSorter.onMoved = { text, undo in
                 app.sortUndo = undo

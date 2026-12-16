@@ -172,6 +172,7 @@ struct PaneFileIcon: View {
     @State private var image: NSImage?
 
     var body: some View {
+        let tint = FolderTint(folderColor)
         Group {
             if let image {
                 Image(nsImage: image).resizable().interpolation(.high)
@@ -183,15 +184,15 @@ struct PaneFileIcon: View {
         }
         .frame(width: side, height: side)
         .accessibilityHidden(true)
-        .task(id: IconRequest(url: item.url, side: side, preview: preview, themed: themedFolders, color: folderColor)) {
-            await load()
+        .task(id: IconRequest(url: item.url, side: side, preview: preview, themed: themedFolders, tint: tint)) {
+            await load(tint: tint)
         }
     }
 
-    private func load() async {
+    private func load(tint: FolderTint) async {
         if themedFolders, let style = ThemedFolderIcon.style(for: item) {
             image = ThemedFolderIcon.image(style.theme, side: side, glyph: large ? true : nil,
-                                          link: style.link, tint: FolderTint(folderColor))
+                                          link: style.link, tint: tint)
             return
         }
 
@@ -222,6 +223,6 @@ struct PaneFileIcon: View {
         let side: CGFloat
         let preview: Bool
         let themed: Bool
-        let color: String
+        let tint: FolderTint
     }
 }

@@ -170,9 +170,13 @@ struct GoToFolderPopup: View {
     /// Mounts the share; the popup stays open ("Connecting…") until macOS has finished or failed.
     private func connect(_ address: String) {
         guard let url = URL(string: address), url.scheme != nil else { message = "Not a server address"; return }
+        let pane = app.active
+        guard app.network.connect(address: url, onMounted: { [weak pane] url in pane?.navigate(to: url) }) else {
+            message = "Another connection is in progress."
+            return
+        }
         recentServersRaw = remember(recentServersRaw, adding: address)
         waiting = true
-        app.network.connect(address: url)
     }
 
     private func run(_ action: Action) {

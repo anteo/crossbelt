@@ -214,10 +214,9 @@ struct SidebarView: View {
         let name = e.place?.name ?? "Network"
         let on: Bool = {
             if let p = e.place {
-                return app.active.tagFilter == nil && !app.active.showsNetwork
-                    && app.active.currentURL.standardizedFileURL.path == p.url.standardizedFileURL.path
+                return app.active.isShowingFolder(p.url)
             }
-            return app.active.showsNetwork
+            return app.active.location is NetworkPane
         }()
         HStack(spacing: 8 * s) {
             Image(systemName: e.place?.icon ?? "globe")
@@ -244,7 +243,13 @@ struct SidebarView: View {
         .background(RoundedRectangle(cornerRadius: 7).fill(on ? Color.primary.opacity(0.09) : Color.clear))
         .contentShape(Rectangle())
         .onTapGesture {
-            if let p = e.place { app.active.navigate(to: p.url) } else { app.active.showsNetwork = true }
+            if let p = e.place {
+                app.active.navigate(to: p.url)
+            } else {
+                if !(app.active.location is NetworkPane) {
+                    app.active.openLocation(NetworkPane(browser: app.network))
+                }
+            }
         }
         .onDrag {
             draggingLocation = e.id

@@ -164,7 +164,7 @@ struct FileTableView: NSViewRepresentable {
         c.alignHeaderTitles()
         if shouldFocus {
             DispatchQueue.main.async { [weak table] in
-                guard let table, self.app.active === self.pane, !self.pane.showsNetwork,
+                guard let table, self.app.canFocusContent(of: self.pane), self.pane.isFolderLocation,
                       self.pane.fileAreaFocusRequest == self.focusRequest else { return }
                 table.window?.makeFirstResponder(table)
             }
@@ -999,7 +999,7 @@ final class QLTableView: PaneTableView, PaneFocusTarget {
     var canTakeFocus: (() -> Bool)? {
         { [weak self] in
             guard let source = self?.qlSource else { return false }
-            return source.app.canFocusContent(of: source.pane)
+            return source.pane.isFolderLocation && source.app.canFocusContent(of: source.pane)
         }
     }
 

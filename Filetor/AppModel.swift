@@ -243,7 +243,7 @@ final class AppModel {
             let group = groups[i]
             let initial = initialSessions[i]
             guard !urls.isEmpty, group.tabs.map(\.id) == initial.tabs,
-                  group.current.currentURL == initial.url, !group.current.showsNetwork,
+                  group.current.currentURL == initial.url, group.current.isFolderLocation,
                   group.current.tagFilter == nil else { continue }
             group.tabs = urls.map { PaneModel(url: $0) }
             let sel = i < selected.count ? selected[i] : 0
@@ -307,6 +307,10 @@ final class AppModel {
     }
 
     func newTab() { activeGroup.newTab() }
+
+    func reloadActivePane() {
+        active.reloadCurrentLocation()
+    }
 
     func copyPath() {
         let sel = active.selection

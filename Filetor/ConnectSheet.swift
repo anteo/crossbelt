@@ -48,10 +48,14 @@ struct ConnectSheet: View {
     private func connect() {
         let text = address.trimmingCharacters(in: .whitespaces)
         guard let url = URL(string: text), url.scheme != nil else { return }
+        let pane = app.active
+        guard app.network.connect(address: url, onMounted: { [weak pane] url in pane?.navigate(to: url) }) else {
+            app.alert = "Another connection is in progress."
+            return
+        }
         var list = recents.filter { $0 != text }
         list.insert(text, at: 0)
         recentRaw = list.prefix(5).joined(separator: "\n")
-        app.network.connect(address: url)   // macOS asks for the login and mounts the share
         dismiss()
     }
 }

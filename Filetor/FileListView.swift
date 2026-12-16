@@ -16,7 +16,6 @@ struct FileListView: View {
     @AppStorage("folderColor") private var folderColor = "multi"
     @State private var freeSpace: (url: URL, text: String)?
     @State private var columnStatus: ColumnStatus?
-    @FocusState private var fileAreaFocused: Bool
     var isActive = false
     var isBesideSidebar = false
     var onNewTab: () -> Void = {}
@@ -27,24 +26,26 @@ struct FileListView: View {
     private var scale: CGFloat { UIScale.value(textSize) }
 
     var body: some View {
+        if let location = pane.location as? NetworkPane {
+            NetworkListView(pane: pane, location: location, app: app, scale: scale, iconSize: gridIconSide, striped: striped,
+                            isActive: isActive, onNewTab: onNewTab)
+                .id(pane.id)
+        } else {
+            filePane
+        }
+    }
+
+    private var filePane: some View {
         let _ = foldersFirst   // re-sort the lists as soon as the setting changes
         @Bindable var model = app
-        let freeSpaceURL = statusBar && !pane.showsNetwork && pane.tagFilter == nil && !pane.searchActive
+        let freeSpaceURL = statusBar && pane.tagFilter == nil && !pane.searchActive
             ? pane.currentURL : nil
-        VStack(alignment: .leading, spacing: 0) {
+        return VStack(alignment: .leading, spacing: 0) {
             PaneHeader(
                 pane: pane, app: app, status: statusBar || pane.searchActive ? statusText : nil,
                 onNewTab: onNewTab
             )
-            Group {
-                if isActive {
-                    Rectangle()
-                        .fill(Color.filetor)
-                } else {
-                    Divider()
-                }
-            }
-            .frame(height: app.dual ? 2 : nil)
+            PaneHeaderDivider(isActive: isActive, dual: app.dual)
             if app.showFilterBar && pane === app.active && !app.searchFieldVisible {
                 FilterBar(pane: pane, app: app, scale: scale)
                 Divider()
@@ -53,7 +54,7 @@ struct FileListView: View {
             table.focusEffectDisabled()
         }
         .alert("Rename", isPresented: Binding(
-            get: { app.active === pane && pane.viewMode != 0 && !pane.showsNetwork && app.renameTarget != nil },
+            get: { app.active === pane && pane.viewMode != 0 && pane.isFolderLocation && app.renameTarget != nil },
             set: { _ in }
         )) {
             TextField("Name", text: $model.renameText)
@@ -73,10 +74,6 @@ struct FileListView: View {
 
     private var table: some View {
         tableContent.overlay {
-            if pane.showsNetwork {
-                NetworkListView(app: app, scale: scale)
-                    .background(Color(nsColor: .textBackgroundColor))
-            }
             if pane.isOpening {
                 VStack(spacing: 8) {
                     ProgressView().controlSize(.small)
@@ -86,29 +83,7 @@ struct FileListView: View {
                 }
             }
         }
-        .focusable(usesSwiftUIFileFocus)
-        .focused($fileAreaFocused)
-        .simultaneousGesture(TapGesture().onEnded {
-            if usesSwiftUIFileFocus { fileAreaFocused = true }
-        })
-        .onChange(of: pane.fileAreaFocusRequest) { _, _ in
-            if usesSwiftUIFileFocus, app.active === pane { fileAreaFocused = true }
-        }
-        .onKeyPress(.tab, phases: .down) { press in
-            guard usesSwiftUIFileFocus, fileAreaFocused,
-                  press.modifiers.intersection([.command, .option, .control, .shift]) == .shift,
-                  app.focusDropStack(from: pane) else { return .ignored }
-            fileAreaFocused = false
-            return .handled
-        }
-        .background {
-            PlainTabHandler {
-                fileAreaFocused && app.focusOtherPane(from: pane)
-            }
-        }
     }
-
-    private var usesSwiftUIFileFocus: Bool { pane.showsNetwork }
 
     @ViewBuilder
     private var tableContent: some View {
@@ -160,10 +135,6 @@ struct FileListView: View {
     }
 
     private var statusText: String {
-        if pane.showsNetwork {
-            let n = app.network.servers.count
-            return n == 1 ? "1 server" : "\(n) servers"
-        }
         if let tag = pane.tagFilter {
             let items = pane.sortedItems
             let count = items.count == 1 ? "1 item" : "\(items.count.formatted()) items"

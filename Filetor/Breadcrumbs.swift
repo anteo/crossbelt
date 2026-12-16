@@ -1,5 +1,21 @@
 import SwiftUI
 
+struct PaneHeaderDivider: View {
+    let isActive: Bool
+    let dual: Bool
+
+    var body: some View {
+        Group {
+            if isActive {
+                Rectangle().fill(Color.filetor)
+            } else {
+                Divider()
+            }
+        }
+        .frame(height: dual ? 2 : nil)
+    }
+}
+
 /// Clickable path and status above the file list.
 struct PaneHeader: View {
     let pane: PaneModel

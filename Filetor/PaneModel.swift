@@ -4,6 +4,8 @@ import Observation
 @Observable
 final class PaneModel: Identifiable {
     let id = UUID()
+    private let folderLocation: PaneLocation
+    private(set) var location: PaneLocation
     var currentURL: URL = FileManager.default.homeDirectoryForCurrentUser {
         didSet { if currentURL != oldValue { columnDirectory = nil } }
     }
@@ -39,8 +41,6 @@ final class PaneModel: Identifiable {
         }
     }
     var errorMessage: String?
-    /// The pane shows the list of network servers instead of a folder.
-    var showsNetwork = false
     var filter = "" { didSet { filterChanged() } }
     /// Search the filter text in all subfolders instead of only filtering the current folder.
     var searchSubfolders = UserDefaults.standard.bool(forKey: "searchSubfolders") {
@@ -59,7 +59,7 @@ final class PaneModel: Identifiable {
     var tagResults: [FileItem] = []
     var tagSearching = false
     @ObservationIgnored private var tagTask: Task<Void, Never>?
-    var title: String { tagFilter ?? CloudLocation.title(for: currentURL) }
+    var title: String { location.title(in: self) }
     @ObservationIgnored private var searchTask: Task<Void, Never>?
     var searchActive: Bool { tagFilter == nil && (aiQuery != nil || (searchSubfolders && !filter.isEmpty)) }
     /// A search the AI turned from a sentence into filters. Searches all subfolders of the current folder.
@@ -131,12 +131,9 @@ final class PaneModel: Identifiable {
     var fileAreaFocusRequest = 0
     var showHidden = UserDefaults.standard.bool(forKey: "showHidden")
 
-    private var backStack: [URL] = []
-    private var forwardStack: [URL] = []
-
-    var canGoBack: Bool { !backStack.isEmpty }
-    var canGoForward: Bool { !forwardStack.isEmpty }
-    var canGoUp: Bool { currentURL.path != "/" }
+    var canGoBack: Bool { location.canGoBack }
+    var canGoForward: Bool { location.canGoForward }
+    var canGoUp: Bool { location.canGoUp(in: self) }
 
     var sortedItems: [FileItem] {
         let visible: [FileItem]
@@ -234,20 +231,38 @@ final class PaneModel: Identifiable {
     }
 
     init(url: URL? = nil) {
+        let folders = PaneLocation()
+        folderLocation = folders
+        location = folders
         if let url { currentURL = url }
         loadInBackground()
     }
 
+    func openLocation(_ location: PaneLocation) {
+        selection.removeAll()
+        columnDirectory = nil
+        self.location = location
+    }
+
+    var isFolderLocation: Bool { location === folderLocation }
+
+    func showFolder() {
+        if !isFolderLocation { location = folderLocation }
+    }
+
+    func isShowingFolder(_ url: URL) -> Bool {
+        isFolderLocation && tagFilter == nil && currentURL.standardizedFileURL.path == url.standardizedFileURL.path
+    }
+
     func navigate(to url: URL, selecting child: URL? = nil) {
-        showsNetwork = false
+        showFolder()
         let target = url.standardizedFileURL
         if tagFilter != nil {
             clearTag()
             if target == currentURL { load(); return }
         }
         guard target != currentURL else { return }
-        backStack.append(currentURL)
-        forwardStack.removeAll()
+        folderLocation.recordNavigation(from: currentURL)
         currentURL = target
         filter = ""
         aiQuery = nil
@@ -255,28 +270,15 @@ final class PaneModel: Identifiable {
         loadInBackground(selecting: child)
     }
 
-    func goBack() {
-        if showsNetwork { showsNetwork = false; return }
-        guard let prev = backStack.popLast() else { return }
-        clearTag()
-        forwardStack.append(currentURL)
-        currentURL = prev
-        loadInBackground()
-    }
+    func goBack() { location.goBack(in: self) }
+    func goForward() { location.goForward(in: self) }
+    func goUp() { location.goUp(in: self) }
+    func reloadCurrentLocation() { location.reload(in: self) }
 
-    func goForward() {
-        showsNetwork = false
-        guard let next = forwardStack.popLast() else { return }
+    func restoreFolder(to url: URL) {
         clearTag()
-        backStack.append(currentURL)
-        currentURL = next
+        currentURL = url
         loadInBackground()
-    }
-
-    func goUp() {
-        guard canGoUp else { return }
-        let child = currentURL
-        navigate(to: child.deletingLastPathComponent(), selecting: child)
     }
 
     func dragURLs(startingAt url: URL) -> [URL] {
@@ -447,6 +449,7 @@ final class PaneModel: Identifiable {
     }
 
     func showSaved(_ search: SavedSearch) {
+        showFolder()
         savedSearchID = search.id
         tagFilter = search.name
         tagResults = []
@@ -456,6 +459,7 @@ final class PaneModel: Identifiable {
     }
 
     func showTag(_ name: String) {
+        showFolder()
         savedSearchID = nil
         let onNetwork = (try? currentURL.resourceValues(forKeys: [.volumeIsLocalKey]))?.volumeIsLocal == false
         tagScanRoot = onNetwork ? currentURL : nil
