@@ -23,10 +23,8 @@ enum ToolCatalog {
     static let special: [String: (title: String, symbol: String)] = [
         "backfwd": ("Back/Forward", "chevron.left.chevron.right"),
         "title": ("Title", "textformat"),
-        "search": ("Filter Field", "magnifyingglass"),
         "view": ("View", "list.bullet"),
         "space": ("Space", "rectangle.dashed"),
-        "flex": ("Flexible Space", "arrow.left.and.right"),
     ]
 
     static let buttons: [ToolDef] = [
@@ -86,8 +84,6 @@ enum ToolCatalog {
                 tip: "Go to a folder or connect to a server (⇧⌘G)", run: { $0.openGoTo() }),
         ToolDef(id: "customize", title: "Settings", symbol: "gearshape",
                 run: { $0.showSettings = true }),
-        ToolDef(id: "find", title: "Search", symbol: "magnifyingglass",
-                tip: "Search (⌘F)", run: { $0.activateSearch() }),
     ]
 
     static func def(_ id: String) -> ToolDef? { buttons.first { $0.id == id } }
@@ -101,12 +97,12 @@ enum ToolCatalog {
         "quickLook", "hidden", "newFolder", "projectFolder", "newFile", "newTab",
         "open", "rename", "duplicate", "copy", "move", "trash", "compress",
         "decompress", "convert", "optimize", "stripMeta", "touch", "copyPath", "terminal", "reload",
-        "airdrop", "connect", "info", "customize", "find", "search", "space", "flex",
+        "airdrop", "connect", "info", "customize", "space",
     ]
 
     static let defaultKinds: [String] = [
-        "backfwd", "view", "dual", "swap", "flex", "reload", "newFolder", "terminal",
-        "copyPath", "connect", "customize", "find",
+        "backfwd", "view", "dual", "swap", "reload", "newFolder", "terminal",
+        "copyPath", "connect", "customize",
     ]
 }
 
@@ -144,7 +140,7 @@ final class ToolbarModel {
     func contains(_ kind: String) -> Bool { entries.contains { $0.kind == kind } }
 
     func toggle(_ kind: String) {
-        if kind == "space" || kind == "flex" {
+        if kind == "space" {
             entries.append(ToolbarEntry(kind: kind))
         } else if let i = entries.firstIndex(where: { $0.kind == kind }) {
             entries.remove(at: i)
@@ -158,7 +154,7 @@ final class ToolbarModel {
         var entry: ToolbarEntry
         if payload.hasPrefix("new:") {
             let kind = String(payload.dropFirst(4))
-            if kind != "space" && kind != "flex" && contains(kind) { return }
+            guard ToolCatalog.palette.contains(kind), kind == "space" || !contains(kind) else { return }
             entry = ToolbarEntry(kind: kind)
         } else if payload.hasPrefix("move:"),
                   let id = UUID(uuidString: String(payload.dropFirst(5))),

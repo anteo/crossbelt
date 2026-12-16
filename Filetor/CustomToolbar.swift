@@ -69,7 +69,10 @@ struct ToolButtonStyle: ButtonStyle {
 struct CustomToolbar: View {
     let app: AppModel
     @AppStorage("textSize") private var textSize = 1
+    @AppStorage("aiProvider") private var aiProvider = 0
     @State private var moreMenuAnchor = ToolbarMenuAnchor.AnchorView()
+    @State private var searchRevealed = false
+    @FocusState private var searchFocused: Bool
 
     private static let viewModes = [
         (mode: 1, title: "As Icons", symbol: "square.grid.2x2"),
@@ -82,6 +85,7 @@ struct CustomToolbar: View {
     private var spacing: CGFloat { 5 * s }
     private var inset: CGFloat { 8 * s }
     private var controlHeight: CGFloat { 32 * s }
+    private var iconWidth: CGFloat { 34 * s }
     private var buttonWidth: CGFloat { (model.showLabels ? 60 : 34) * s }
     private var sidebarHidden: Bool { app.sidebarVisibility == .detailOnly }
 
@@ -93,25 +97,23 @@ struct CustomToolbar: View {
         switch kind {
         case "backfwd": return (model.showLabels ? 76 : 66) * s
         case "title": return 116 * s
-        case "search": return 180 * s
         case "view": return 100 * s
         case "space": return 16 * s
-        case "flex": return 0
         default: return buttonWidth
         }
     }
 
-    private func split(available: CGFloat) -> (visible: ArraySlice<ToolbarEntry>, hidden: ArraySlice<ToolbarEntry>) {
+    private func split(_ entries: [ToolbarEntry], available: CGFloat) -> (visible: ArraySlice<ToolbarEntry>, hidden: ArraySlice<ToolbarEntry>) {
         var remaining = available
-        let end = model.entries.firstIndex { entry in
+        let end = entries.firstIndex { entry in
             remaining -= width(entry.kind) + spacing
             return remaining < 0
-        } ?? model.entries.endIndex
-        return (model.entries[..<end], model.entries[end...])
+        } ?? entries.endIndex
+        return (entries[..<end], entries[end...])
     }
 
     private func canOverflow(_ entry: ToolbarEntry) -> Bool {
-        entry.kind != "flex" && entry.kind != "space" && entry.kind != "title"
+        entry.kind != "space"
     }
 
     var body: some View {
@@ -120,31 +122,66 @@ struct CustomToolbar: View {
             // toolbar clear of the window controls using the column's current position.
             let detailLeading = geo.frame(in: .global).minX
             let leadingInset = inset + max(0, 72 - detailLeading)
+            let toolbarWidth = geo.size.width - leadingInset - inset
             let transfersWidth = app.transfers.showsIndicator ? buttonWidth + spacing : 0
-            let available = geo.size.width - leadingInset - inset - buttonWidth - transfersWidth
-            let first = split(available: available)
-            let parts = first.hidden.contains(where: canOverflow)
-                ? split(available: available - buttonWidth - spacing)
+            let showsSearchField = toolbarWidth >= 740 * s
+                || searchRevealed || searchFocused || !app.active.filter.isEmpty
+            let contentWidth = toolbarWidth - buttonWidth - 2 * spacing
+            let navigation = model.entries.first { $0.kind == "backfwd" }
+            let showsTitle = model.contains("title")
+            let navigationWidth = width("backfwd") + spacing
+            let reservedControlsWidth = buttonWidth + transfersWidth
+            let showsNavigation = navigation != nil
+                && contentWidth >= navigationWidth + reservedControlsWidth + iconWidth
+            let remainingWidth = contentWidth - (showsNavigation ? navigationWidth : 0)
+            // Reserve room for overflow and for a shortened title while search is expanded.
+            let titleReserve = showsTitle ? 60 * s + spacing : 0
+            let searchWidth = showsSearchField
+                ? min(220 * s, max(iconWidth, remainingWidth - reservedControlsWidth - titleReserve))
+                : iconWidth
+            let titleWidth = showsTitle
+                ? min(width("title"), max(0, remainingWidth - searchWidth - reservedControlsWidth - spacing))
+                : 0
+            let controlsWidth = max(0, remainingWidth - searchWidth - (titleWidth > 0 ? titleWidth + spacing : 0))
+            let centeredEntries = model.entries.filter { $0.kind != "backfwd" && $0.kind != "title" }
+            let available = controlsWidth + spacing - transfersWidth
+            let first = split(centeredEntries, available: available)
+            let hiddenNavigation = showsNavigation ? nil : navigation
+            let parts = hiddenNavigation != nil || first.hidden.contains(where: canOverflow)
+                ? split(centeredEntries, available: available - buttonWidth - spacing)
                 : first
-            let hiddenButtons = parts.hidden.filter(canOverflow)
+            let hiddenButtons = [hiddenNavigation].compactMap { $0 } + Array(parts.hidden.filter(canOverflow))
 
             HStack(alignment: .top, spacing: spacing) {
                 sidebarButton
-                if model.entries.isEmpty {
-                    toolbarButton("Customize", symbol: "gearshape", tip: "Customize Toolbar…") {
-                        app.showCustomize = true
+                if showsNavigation {
+                    navigationButtons
+                }
+                if titleWidth > 0 {
+                    Text(app.active.title)
+                        .font(.system(size: 14 * s, weight: .semibold))
+                        .lineLimit(1)
+                        .frame(width: titleWidth, height: controlHeight, alignment: .leading)
+                }
+                HStack(alignment: .top, spacing: spacing) {
+                    if model.entries.isEmpty {
+                        toolbarButton("Customize", symbol: "gearshape", tip: "Customize Toolbar…") {
+                            app.showCustomize = true
+                        }
+                    }
+                    ForEach(parts.visible) { entry in entryView(entry) }
+                    if !hiddenButtons.isEmpty {
+                        toolbarButton("More", symbol: "chevron.right.2") {
+                            showOverflowMenu(hiddenButtons)
+                        }
+                        .background(ToolbarMenuAnchor(view: moreMenuAnchor).allowsHitTesting(false))
+                    }
+                    if app.transfers.showsIndicator {
+                        transferButton
                     }
                 }
-                ForEach(parts.visible) { entry in entryView(entry) }
-                if !hiddenButtons.isEmpty {
-                    toolbarButton("More", symbol: "chevron.right.2") {
-                        showOverflowMenu(Array(hiddenButtons))
-                    }
-                    .background(ToolbarMenuAnchor(view: moreMenuAnchor).allowsHitTesting(false))
-                }
-                if app.transfers.showsIndicator {
-                    transferButton
-                }
+                .frame(width: controlsWidth)
+                searchControl(expanded: showsSearchField, width: searchWidth)
             }
             .padding(.leading, leadingInset)
             .padding(.trailing, inset)
@@ -175,6 +212,111 @@ struct CustomToolbar: View {
         }
     }
 
+    private var navigationButtons: some View {
+        itemLabel("Back/Forward", width: width("backfwd")) {
+            capsule {
+                HStack(spacing: 0) {
+                    navButton("Back", symbol: "chevron.left", disabled: !app.active.canGoBack) {
+                        app.active.goBack()
+                    }
+                    Rectangle().fill(Color.primary.opacity(0.13))
+                        .frame(width: 1, height: 15 * s)
+                    navButton("Forward", symbol: "chevron.right", disabled: !app.active.canGoForward) {
+                        app.active.goForward()
+                    }
+                }
+                .buttonStyle(NavHalfStyle())
+            }
+        }
+    }
+
+    private func searchControl(expanded: Bool, width: CGFloat) -> some View {
+        ZStack(alignment: .top) {
+            // Keep the focus target mounted while switching between the icon and the field.
+            itemLabel("Search", width: width) {
+                capsule { searchField }
+                    .overlay {
+                        Capsule()
+                            .strokeBorder(searchFocused ? Color.filetor.opacity(0.6) : .clear, lineWidth: 1)
+                            .allowsHitTesting(false)
+                    }
+            }
+            .opacity(expanded ? 1 : 0)
+            .disabled(!expanded)
+            .allowsHitTesting(expanded)
+            .accessibilityHidden(!expanded)
+
+            if !expanded {
+                Button { searchRevealed = true } label: {
+                    capsule {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 15 * s))
+                            .foregroundStyle(Color.primary.opacity(0.8))
+                            .frame(width: width, height: controlHeight)
+                    }
+                }
+                .buttonStyle(ToolButtonStyle())
+                .accessibilityLabel("Search")
+                .help("Filter selected pane")
+            }
+        }
+        .onChange(of: expanded, initial: true) { _, isExpanded in
+            app.searchFieldVisible = isExpanded
+            if isExpanded { app.showFilterBar = false }
+        }
+        .onChange(of: searchRevealed) { _, revealed in
+            guard revealed else { return }
+            DispatchQueue.main.async {
+                if searchRevealed { searchFocused = true }
+            }
+        }
+        .onChange(of: searchFocused) { _, focused in
+            if !focused { searchRevealed = false }
+        }
+        .onDisappear { app.searchFieldVisible = false }
+    }
+
+    private var searchField: some View {
+        @Bindable var pane = app.active
+        let aiEnabled = aiProvider != 0
+
+        return HStack(spacing: 4 * s) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            TextField(aiEnabled ? "Filter or ask AI" : "Filter selected pane", text: $pane.filter)
+                .textFieldStyle(.plain)
+                .focused($searchFocused)
+                .onKeyPress(.escape) {
+                    searchFocused = false
+                    return .handled
+                }
+                .onSubmit {
+                    if aiEnabled, !pane.filter.isEmpty { pane.askAI(pane.filter) }
+                }
+                .frame(minWidth: 0, maxWidth: .infinity)
+            if !pane.filter.isEmpty {
+                Button { pane.filter = "" } label: { Image(systemName: "xmark.circle.fill") }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                    .help("Clear search")
+                if aiEnabled {
+                    Button { pane.askAI(pane.filter) } label: { Image(systemName: "sparkles") }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(Color.filetor)
+                        .help("Ask AI (↩)")
+                }
+            }
+            Button { pane.searchSubfolders.toggle() } label: {
+                Image(systemName: pane.searchSubfolders ? "folder.fill" : "folder")
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(pane.searchSubfolders ? Color.filetor : Color.secondary)
+            .help(pane.searchSubfolders ? "Searching subfolders" : "Search subfolders")
+        }
+        .font(.system(size: 12.5 * s))
+        .padding(.horizontal, 8 * s)
+        .frame(height: controlHeight)
+    }
+
     private func showOverflowMenu(_ entries: [ToolbarEntry]) {
         guard moreMenuAnchor.window != nil else { return }
         let menu = NSMenu()
@@ -184,8 +326,6 @@ struct CustomToolbar: View {
             case "backfwd":
                 menu.addItem(moreMenuAnchor.item("Back", enabled: app.active.canGoBack) { app.active.goBack() })
                 menu.addItem(moreMenuAnchor.item("Forward", enabled: app.active.canGoForward) { app.active.goForward() })
-            case "search":
-                menu.addItem(moreMenuAnchor.item("Search…") { app.activateSearch() })
             case "view":
                 let viewMenu = NSMenu()
                 for mode in Self.viewModes {
@@ -211,31 +351,8 @@ struct CustomToolbar: View {
     @ViewBuilder
     private func entryView(_ entry: ToolbarEntry) -> some View {
         switch entry.kind {
-        case "flex":
-            Spacer(minLength: 0)
         case "space":
             Color.clear.frame(width: width(entry.kind), height: controlHeight)
-        case "backfwd":
-            itemLabel("Back/Forward", width: width(entry.kind)) {
-                capsule {
-                    HStack(spacing: 0) {
-                        navButton("Back", symbol: "chevron.left", disabled: !app.active.canGoBack) {
-                            app.active.goBack()
-                        }
-                        Rectangle().fill(Color.primary.opacity(0.13))
-                            .frame(width: 1, height: 15 * s)
-                        navButton("Forward", symbol: "chevron.right", disabled: !app.active.canGoForward) {
-                            app.active.goForward()
-                        }
-                    }
-                    .buttonStyle(NavHalfStyle())
-                }
-            }
-        case "title":
-            Text(app.active.title)
-                .font(.system(size: 14 * s, weight: .semibold))
-                .lineLimit(1)
-                .frame(width: width(entry.kind), height: controlHeight, alignment: .leading)
         case "view":
             itemLabel("View", width: width(entry.kind)) {
                 capsule {
@@ -256,13 +373,6 @@ struct CustomToolbar: View {
                     }
                     .padding(3 * s)
                 }
-            }
-        case "search":
-            @Bindable var pane = app.active
-            itemLabel("Filter Field", width: width(entry.kind)) {
-                FilterField(text: $pane.filter, subfolders: $pane.searchSubfolders, focusTrigger: app.focusSearch, onAsk: { pane.askAI(pane.filter) })
-                    .onAppear { app.searchFieldVisible = true; app.showFilterBar = false }
-                    .onDisappear { app.searchFieldVisible = false }
             }
         default:
             if let def = ToolCatalog.def(entry.kind) {
@@ -320,7 +430,7 @@ struct CustomToolbar: View {
                     Image(systemName: symbol)
                         .font(.system(size: 15 * s))
                         .foregroundStyle(isOn ? Color.filetor : Color.primary.opacity(0.8))
-                        .frame(width: 34 * s, height: controlHeight)
+                        .frame(width: iconWidth, height: controlHeight)
                         .overlay(alignment: .topTrailing) {
                             if showsBadge {
                                 Circle().fill(Color.filetor)
@@ -356,60 +466,13 @@ struct CustomToolbar: View {
                             .foregroundStyle(failedOnly ? orange : Color.primary.opacity(0.6))
                     }
                     .frame(width: 20 * s, height: 20 * s)
-                    .frame(width: 34 * s, height: controlHeight)
+                    .frame(width: iconWidth, height: controlHeight)
                 }
             }
         }
         .buttonStyle(ToolButtonStyle())
         .accessibilityLabel("Transfers")
         .help("Transfers")
-    }
-}
-
-// MARK: - Filter field
-
-struct FilterField: View {
-    @Binding var text: String
-    var subfolders: Binding<Bool>?
-    var focusTrigger = 0
-    var onAsk: (() -> Void)? = nil
-    @AppStorage("textSize") private var textSize = 1
-    @AppStorage("aiProvider") private var aiProvider = 0
-    @FocusState private var focused: Bool
-
-    var body: some View {
-        let s = UIScale.value(textSize)
-        HStack(spacing: 4) {
-            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-            TextField(aiProvider != 0 && onAsk != nil ? "Filter or ask AI" : "Filter selected pane", text: $text).textFieldStyle(.plain)
-                .focused($focused)
-                .onSubmit { if aiProvider != 0, !text.isEmpty { onAsk?() } }
-                .onChange(of: focusTrigger) { _, _ in focused = true }
-            if !text.isEmpty {
-                Button { text = "" } label: { Image(systemName: "xmark.circle.fill") }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.secondary)
-            }
-            if let onAsk, aiProvider != 0, !text.isEmpty {
-                Button { onAsk() } label: { Image(systemName: "sparkles") }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(Color.filetor)
-                    .help("Ask AI (↩)")
-            }
-            if let subfolders {
-                Button { subfolders.wrappedValue.toggle() } label: {
-                    Image(systemName: subfolders.wrappedValue ? "folder.fill" : "folder")
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(subfolders.wrappedValue ? Color.filetor : Color.secondary)
-                .help(subfolders.wrappedValue ? "Searching subfolders" : "Search subfolders")
-            }
-        }
-        .font(.system(size: 12.5 * s))
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4 * s)
-        .frame(width: 174 * s)
-        .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 8))
     }
 }
 
@@ -507,24 +570,10 @@ struct CustomizeSheet: View {
                     .overlay(Circle().strokeBorder(line))
                     .frame(width: h, height: h)
                 Image(systemName: "folder").font(.system(size: 14 * s))
-            case "flex":
-                RoundedRectangle(cornerRadius: 7).fill(Color(nsColor: .controlBackgroundColor))
-                    .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(line))
-                    .frame(width: 50 * s, height: h * 0.75)
-                Rectangle().fill(Color.primary.opacity(0.45)).frame(width: 30 * s, height: 1)
             case "space":
                 RoundedRectangle(cornerRadius: 7).fill(Color(nsColor: .controlBackgroundColor))
                     .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(line))
                     .frame(width: 30 * s, height: 30 * s)
-            case "search":
-                Capsule().fill(Color.primary.opacity(0.07)).frame(width: 60 * s, height: h * 0.7)
-                HStack {
-                    Image(systemName: "magnifyingglass").font(.system(size: 12 * s))
-                        .foregroundStyle(Color.primary.opacity(0.6))
-                    Spacer(minLength: 0)
-                }
-                .padding(.leading, 12 * s)
-                .frame(width: 60 * s)
             default:
                 Circle().fill(Color(nsColor: .controlBackgroundColor))
                     .overlay(Circle().strokeBorder(line))
@@ -549,7 +598,7 @@ struct CustomizeSheet: View {
     }
 
     private func paletteCell(_ kind: String, _ s: CGFloat) -> some View {
-        let present = model.contains(kind) && kind != "space" && kind != "flex"
+        let present = model.contains(kind) && kind != "space"
         return cell(kind, s)
             .opacity(present ? 0.35 : 1)
             .onTapGesture { model.toggle(kind) }

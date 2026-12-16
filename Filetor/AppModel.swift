@@ -52,7 +52,6 @@ final class AppModel {
     /// Page to open when Settings is shown from somewhere else (nil = the last one).
     var settingsPage: SettingsPage?
     var showShortcuts = false
-    var focusSearch = 0
     /// True while the toolbar Search field is on screen.
     var searchFieldVisible = false
     /// Fallback filter bar under the breadcrumbs (used when the toolbar has no Search field).
