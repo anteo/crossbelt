@@ -174,10 +174,14 @@ struct BreadcrumbBar: View {
 
 /// iCloud Drive and cloud provider folders with friendly names. One provider with one account is just "Google Drive";
 /// with several accounts the account is added, e.g. "Google Drive (name@example.com)".
-struct CloudLocation {
+nonisolated struct CloudLocation: Sendable {
     let name: String
     let icon: String
     let url: URL
+
+    func canListContents() -> Bool {
+        (try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil)) != nil
+    }
 
     static func all() -> [CloudLocation] {
         let fm = FileManager.default
