@@ -15,8 +15,8 @@ struct ColumnsView: View {
             ScrollView(.horizontal) {
                 HStack(spacing: 0) {
                     ForEach(Array(roots.enumerated()), id: \.offset) { i, url in
-                        ColumnList(url: url, scale: scale, showHidden: pane.showHidden, selected: picked[i]) { item in
-                            choose(item, in: i)
+                        ColumnList(url: url, scale: scale, showHidden: pane.showHidden, selected: picked[i]) { item, count in
+                            choose(item, in: i, count: count)
                         } open: { item in
                             pane.open([item.url])
                         }
@@ -34,11 +34,12 @@ struct ColumnsView: View {
         .onChange(of: pane.currentURL) { _, _ in chain = []; picked = [:] }
     }
 
-    private func choose(_ item: FileItem, in column: Int) {
+    private func choose(_ item: FileItem, in column: Int, count: Int) {
         chain = Array(chain.prefix(column))
         picked = picked.filter { $0.key < column }
         picked[column] = item.url
         if item.isDirectory { chain.append(item.url) }
+        pane.columnSelection = (item, count)
         pane.selection = [item.url]
     }
 }
@@ -48,7 +49,7 @@ private struct ColumnList: View {
     let scale: CGFloat
     let showHidden: Bool
     let selected: URL?
-    let onSelect: (FileItem) -> Void
+    let onSelect: (FileItem, Int) -> Void
     let open: (FileItem) -> Void
     @AppStorage("themedFolders") private var themedFolders = false
     @AppStorage("folderColor") private var folderColor = "multi"
@@ -62,9 +63,10 @@ private struct ColumnList: View {
     }
 
     var body: some View {
+        let entries = items
         ScrollView {
             LazyVStack(spacing: 0) {
-                ForEach(items) { item in
+                ForEach(entries) { item in
                     let on = selected == item.url
                     HStack(spacing: 6 * scale) {
                         Image(nsImage: ThemedFolderIcon.icon(forFile: item.url, side: 17 * scale))
@@ -87,7 +89,7 @@ private struct ColumnList: View {
                     .contentShape(Rectangle())
                     .draggable(item.url)
                     .onTapGesture(count: 2) { open(item) }
-                    .onTapGesture { onSelect(item) }
+                    .onTapGesture { onSelect(item, entries.count) }
                 }
             }
         }
