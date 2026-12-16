@@ -8,12 +8,13 @@ struct DropStackList: NSViewRepresentable {
     let scale: CGFloat
     let themedFolders: Bool
     let folderColor: String
+    let maximumHeight: CGFloat
+    let selectAllRequest: Int
     let onRemove: (Set<URL>) -> Void
 
     private static let visibleRowLimit = 8
     private var rowHeight: CGFloat { 24 * scale }
-    private var needsScrolling: Bool { urls.count > Self.visibleRowLimit }
-    var height: CGFloat { rowHeight * CGFloat(min(urls.count, Self.visibleRowLimit)) }
+    var height: CGFloat { min(maximumHeight, rowHeight * CGFloat(min(urls.count, Self.visibleRowLimit))) }
 
     final class StackTable: NSTableView {
         var onDelete: (() -> Void)?
@@ -50,7 +51,7 @@ struct DropStackList: NSViewRepresentable {
         let scroll = NSScrollView()
         scroll.documentView = table
         scroll.drawsBackground = false
-        scroll.hasVerticalScroller = needsScrolling
+        scroll.hasVerticalScroller = true
         scroll.hasHorizontalScroller = false
         scroll.autohidesScrollers = true
         c.table = table
@@ -63,6 +64,7 @@ struct DropStackList: NSViewRepresentable {
         let urlsChanged = c.urls != urls
         let scaleChanged = c.parent.scale != scale
         let iconsChanged = c.parent.themedFolders != themedFolders || (themedFolders && c.parent.folderColor != folderColor)
+        let shouldSelectAll = c.parent.selectAllRequest != selectAllRequest
         c.parent = self
         guard let table = c.table else { return }
         if scaleChanged { table.rowHeight = rowHeight }
@@ -70,11 +72,14 @@ struct DropStackList: NSViewRepresentable {
             // Keep the selection of files that are still in the list.
             let keep = Set(table.selectedRowIndexes.compactMap { c.urls.indices.contains($0) ? c.urls[$0] : nil })
             c.urls = urls
-            if scroll.hasVerticalScroller != needsScrolling { scroll.hasVerticalScroller = needsScrolling }
             table.reloadData()
             table.selectRowIndexes(IndexSet(urls.indices.filter { keep.contains(urls[$0]) }), byExtendingSelection: false)
         } else if scaleChanged || iconsChanged {
             table.reloadData()
+        }
+        if shouldSelectAll {
+            table.selectRowIndexes(IndexSet(integersIn: urls.indices), byExtendingSelection: false)
+            table.window?.makeFirstResponder(table)
         }
     }
 
