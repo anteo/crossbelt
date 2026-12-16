@@ -23,16 +23,11 @@ enum ToolCatalog {
     static let special: [String: (title: String, symbol: String)] = [
         "backfwd": ("Back/Forward", "chevron.left.chevron.right"),
         "title": ("Title", "textformat"),
-        "search": ("Search", "magnifyingglass"),
         "view": ("View", "list.bullet"),
         "space": ("Space", "rectangle.dashed"),
-        "flex": ("Flexible Space", "arrow.left.and.right"),
     ]
 
     static let buttons: [ToolDef] = [
-        ToolDef(id: "sidebar", title: "Sidebar", symbol: "sidebar.left",
-                isOn: { $0.sidebarVisibility != .detailOnly },
-                run: { $0.sidebarVisibility = ($0.sidebarVisibility == .detailOnly) ? .all : .detailOnly }),
         ToolDef(id: "enclosing", title: "Enclosing Folder", symbol: "chevron.up",
                 run: { $0.active.goUp() }),
         ToolDef(id: "dual", title: "Dual Browser", symbol: "rectangle.split.2x1",
@@ -98,16 +93,16 @@ enum ToolCatalog {
 
     /// Order of the palette in the Customize sheet.
     static let palette: [String] = [
-        "sidebar", "backfwd", "enclosing", "title", "view", "dual", "swap",
+        "backfwd", "title", "view", "dual", "swap", "enclosing",
         "quickLook", "hidden", "newFolder", "projectFolder", "newFile", "newTab",
         "open", "rename", "duplicate", "copy", "move", "trash", "compress",
         "decompress", "convert", "optimize", "stripMeta", "touch", "copyPath", "terminal", "reload",
-        "airdrop", "connect", "info", "customize", "search", "space", "flex",
+        "airdrop", "connect", "info", "customize", "space",
     ]
 
     static let defaultKinds: [String] = [
-        "sidebar", "backfwd", "title", "flex", "airdrop", "terminal", "touch", "customize", "reload",
-        "newFolder", "copyPath", "connect", "swap", "view", "dual", "search",
+        "backfwd", "title", "view", "dual", "swap", "reload", "newFolder", "terminal",
+        "copyPath", "connect", "customize",
     ]
 }
 
@@ -122,11 +117,11 @@ final class ToolbarModel {
     init() {
         if let data = UserDefaults.standard.data(forKey: Self.key),
            let decoded = try? JSONDecoder().decode([ToolbarEntry].self, from: data) {
-            entries = decoded.filter { $0.kind != "folderSize" && $0.kind != "server" }
+            entries = decoded.filter { ToolCatalog.palette.contains($0.kind) }
         } else {
             entries = ToolCatalog.defaultKinds.map { ToolbarEntry(kind: $0) }
         }
-        showLabels = UserDefaults.standard.object(forKey: Self.labelsKey) as? Bool ?? true
+        showLabels = UserDefaults.standard.bool(forKey: Self.labelsKey)
     }
 
     func save() {
@@ -138,14 +133,14 @@ final class ToolbarModel {
 
     func restoreDefaults() {
         entries = ToolCatalog.defaultKinds.map { ToolbarEntry(kind: $0) }
-        showLabels = true
+        showLabels = false
         save()
     }
 
     func contains(_ kind: String) -> Bool { entries.contains { $0.kind == kind } }
 
     func toggle(_ kind: String) {
-        if kind == "space" || kind == "flex" {
+        if kind == "space" {
             entries.append(ToolbarEntry(kind: kind))
         } else if let i = entries.firstIndex(where: { $0.kind == kind }) {
             entries.remove(at: i)
@@ -155,11 +150,13 @@ final class ToolbarModel {
         save()
     }
 
-    func drop(_ payload: String, before target: UUID?) {
+    func drop(_ payload: String, onto target: UUID?) {
+        // A moved item takes the slot that the destination occupied before the move.
+        let destination = target.flatMap { id in entries.firstIndex { $0.id == id } }
         var entry: ToolbarEntry
         if payload.hasPrefix("new:") {
             let kind = String(payload.dropFirst(4))
-            if kind != "space" && kind != "flex" && contains(kind) { return }
+            guard ToolCatalog.palette.contains(kind), kind == "space" || !contains(kind) else { return }
             entry = ToolbarEntry(kind: kind)
         } else if payload.hasPrefix("move:"),
                   let id = UUID(uuidString: String(payload.dropFirst(5))),
@@ -169,11 +166,7 @@ final class ToolbarModel {
         } else {
             return
         }
-        if let t = target, let ti = entries.firstIndex(where: { $0.id == t }) {
-            entries.insert(entry, at: ti)
-        } else {
-            entries.append(entry)
-        }
+        entries.insert(entry, at: destination ?? entries.endIndex)
         save()
     }
 

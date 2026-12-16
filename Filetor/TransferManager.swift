@@ -198,8 +198,10 @@ struct ConflictSheet: View {
 /// The transfer list as a card in the top right corner of the window (under the toolbar indicator).
 struct TransfersOverlay: View {
     let app: AppModel
+    @AppStorage("textSize") private var textSize = 1
 
     var body: some View {
+        let toolbarHeight = CustomToolbar.height(scale: UIScale.value(textSize), showLabels: app.toolbarModel.showLabels)
         ZStack(alignment: .topTrailing) {
             Color.black.opacity(0.001)
                 .onTapGesture { app.showTransfers = false }
@@ -208,7 +210,7 @@ struct TransfersOverlay: View {
             .background(RoundedRectangle(cornerRadius: 8).fill(Color(nsColor: .windowBackgroundColor)))
             .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.primary.opacity(0.15), lineWidth: 0.5))
             .shadow(color: .black.opacity(0.18), radius: 14, y: 5)
-            .padding(.top, 66)
+            .padding(.top, toolbarHeight + 4)
             .padding(.trailing, 14)
         }
     }
