@@ -10,6 +10,7 @@ struct DropStackList: NSViewRepresentable {
     let folderColor: String
     let maximumHeight: CGFloat
     let selectAllRequest: Int
+    let onTransfer: (_ urls: [URL], _ move: Bool) -> Void
     let onRemove: (Set<URL>) -> Void
 
     private static let visibleRowLimit = 8
@@ -55,8 +56,13 @@ struct DropStackList: NSViewRepresentable {
         scroll.hasHorizontalScroller = false
         scroll.autohidesScrollers = true
         c.table = table
+        c.startMonitoringTransferKeys()
         table.reloadData()
         return scroll
+    }
+
+    static func dismantleNSView(_ scroll: NSScrollView, coordinator: Coordinator) {
+        coordinator.stopMonitoringTransferKeys()
     }
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
@@ -89,10 +95,33 @@ struct DropStackList: NSViewRepresentable {
         var parent: DropStackList
         var urls: [URL]
         weak var table: NSTableView?
+        private var transferKeyMonitor: Any?
 
         init(_ parent: DropStackList) {
             self.parent = parent
             self.urls = parent.urls
+        }
+
+        func startMonitoringTransferKeys() {
+            // Handle the stack shortcuts before the Commands menu handles F5/F6 for the panes.
+            transferKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                guard let self, let table = self.table, let window = table.window,
+                      event.window === window, window.firstResponder === table,
+                      event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
+                      let character = event.charactersIgnoringModifiers?.unicodeScalars.first else { return event }
+                let key = Int(character.value)
+                guard key == NSF5FunctionKey || key == NSF6FunctionKey else { return event }
+                if !event.isARepeat {
+                    let selection = selectedURLs
+                    if !selection.isEmpty { parent.onTransfer(selection, key == NSF6FunctionKey) }
+                }
+                return nil
+            }
+        }
+
+        func stopMonitoringTransferKeys() {
+            if let transferKeyMonitor { NSEvent.removeMonitor(transferKeyMonitor) }
+            transferKeyMonitor = nil
         }
 
         func numberOfRows(in tableView: NSTableView) -> Int { urls.count }
@@ -160,9 +189,13 @@ struct DropStackList: NSViewRepresentable {
             parent.onRemove([urls[row]])
         }
 
+        private var selectedURLs: [URL] {
+            guard let table else { return [] }
+            return table.selectedRowIndexes.compactMap { urls.indices.contains($0) ? urls[$0] : nil }
+        }
+
         func removeSelected() {
-            guard let table else { return }
-            let picked = Set(table.selectedRowIndexes.compactMap { urls.indices.contains($0) ? urls[$0] : nil })
+            let picked = Set(selectedURLs)
             if !picked.isEmpty { parent.onRemove(picked) }
         }
 

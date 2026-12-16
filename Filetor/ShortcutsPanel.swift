@@ -36,6 +36,8 @@ enum Shortcuts {
             ("Copy to Other Pane", "F5"),
             ("Move to Other Pane", "F6"),
             ("Add to Drop Stack", "F9"),
+            ("Copy from Drop Stack", "F5"),
+            ("Move from Drop Stack", "F6"),
         ]),
         ShortcutGroup(title: "Tools", entries: [
             ("Get Info", "⌘ I"),

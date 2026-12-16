@@ -516,7 +516,8 @@ struct SidebarView: View {
             } else {
                 let list = DropStackList(
                     urls: urls, scale: s, themedFolders: themedFolders, folderColor: folderColor,
-                    maximumHeight: maximumListHeight, selectAllRequest: dropStackSelectAllRequest
+                    maximumHeight: maximumListHeight, selectAllRequest: dropStackSelectAllRequest,
+                    onTransfer: { urls, move in app.dropTransfer(urls, into: app.active.currentURL, move: move) }
                 ) { removed in
                     app.dropStack.removeAll { removed.contains($0) }
                 }
