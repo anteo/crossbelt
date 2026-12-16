@@ -444,6 +444,7 @@ struct FileTableView: NSViewRepresentable {
 
         private static let textLeadingInset: CGFloat = 6
         private static let textTrailingInset: CGFloat = 8
+        private static let headerTextInset: CGFloat = 2
 
         private var rowFont: NSFont {
             .systemFont(ofSize: (13 + max(0, parent.iconSize - 17) * 0.2) * parent.scale)
@@ -630,21 +631,21 @@ struct FileTableView: NSViewRepresentable {
             for col in table.tableColumns {
                 let id = col.identifier.rawValue
                 let cell = col.headerCell
-                let color = id == active ? NSColor.labelColor : NSColor.labelColor.withAlphaComponent(0.45)
+                let color = id == active ? NSColor.labelColor : NSColor.secondaryLabelColor
                 cell.textColor = color
 
                 let paragraph = NSMutableParagraphStyle()
                 paragraph.alignment = cell.alignment
                 paragraph.lineBreakMode = cell.lineBreakMode
 
-                // Header cells and row labels have their own text margins inside their frames.
+                // The native header adds a text inset inside its title rect.
                 let rowBounds = NSRect(x: 0, y: 0, width: col.width, height: table.rowHeight)
                 let headerBounds = NSRect(x: 0, y: 0, width: col.width, height: table.headerView?.bounds.height ?? table.rowHeight)
                 let rowText = rowLabel.cell?.titleRect(forBounds: rowBounds) ?? rowBounds
                 let headerText = cell.titleRect(forBounds: headerBounds)
                 let leadingEdge = id == "name" ? nameIconLeadingInset : Self.textLeadingInset + rowText.minX
-                paragraph.firstLineHeadIndent = max(0, leadingEdge - headerText.minX)
-                paragraph.tailIndent = min(0, rowText.maxX - Self.textTrailingInset - headerText.maxX)
+                paragraph.firstLineHeadIndent = max(0, leadingEdge - headerText.minX - Self.headerTextInset)
+                paragraph.tailIndent = min(0, rowText.maxX - Self.textTrailingInset - headerText.maxX + Self.headerTextInset)
 
                 let title = NSMutableAttributedString(attributedString: cell.attributedStringValue)
                 title.addAttributes([.paragraphStyle: paragraph, .foregroundColor: color],
