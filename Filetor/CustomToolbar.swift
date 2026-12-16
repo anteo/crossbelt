@@ -352,9 +352,33 @@ struct FilterField: View {
 // MARK: - Customize sheet
 
 struct CustomizeSheet: View {
+    private nonisolated enum DropTarget: Hashable, Sendable {
+        case palette
+        case toolbar
+        case entry(UUID)
+    }
+
+    private nonisolated struct DropFrames: PreferenceKey {
+        static let defaultValue: [DropTarget: CGRect] = [:]
+
+        static func reduce(value: inout [DropTarget: CGRect], nextValue: () -> [DropTarget: CGRect]) {
+            value.merge(nextValue()) { _, frame in frame }
+        }
+    }
+
+    private struct DragPreview {
+        let kind: String
+        let location: CGPoint
+    }
+
+    private static let dragSpace = "toolbarCustomization"
+
     let app: AppModel
     @Environment(\.closePanel) private var dismiss
     @AppStorage("textSize") private var textSize = 1
+    @GestureState private var dragPreview: DragPreview? = nil
+    @State private var dropFrames: [DropTarget: CGRect] = [:]
+    @State private var dragCancelled = false
 
     private var model: ToolbarModel { app.toolbarModel }
     private var s: CGFloat { UIScale.value(textSize) }
@@ -372,13 +396,38 @@ struct CustomizeSheet: View {
         .font(.system(size: 13 * s))
         .padding(24)
         .frame(minWidth: 0, maxWidth: min(780 * s, 1180), minHeight: 0, maxHeight: 860 * s)
-        .background { Button("") { dismiss() }.keyboardShortcut(.cancelAction).opacity(0).frame(width: 0, height: 0) }
+        .overlay {
+            if let dragPreview, !dragCancelled {
+                cell(dragPreview.kind, s)
+                    .frame(width: 118 * s)
+                    .position(dragPreview.location)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
+        .coordinateSpace(name: Self.dragSpace)
+        .onPreferenceChange(DropFrames.self) { [frames = $dropFrames] in frames.wrappedValue = $0 }
+        .onChange(of: dragPreview != nil) { _, isDragging in
+            if !isDragging { dragCancelled = false }
+        }
+        .background {
+            Button("") {
+                if dragPreview != nil {
+                    dragCancelled = true
+                } else {
+                    dismiss()
+                }
+            }
+            .keyboardShortcut(.cancelAction)
+            .opacity(0)
+            .frame(width: 0, height: 0)
+        }
     }
 
     private var palette: some View {
         ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 12) {
-                Text("Click an item to add or remove it, or drag it into the toolbar below. Drag items in the toolbar to reorder them, or out of it to remove them.")
+                Text("Click an item to add or remove it. Drag items into the toolbar to add or reorder them, or back to this list to remove them.")
                     .foregroundStyle(.secondary)
 
                 WrapGrid(cellWidth: 118 * s, rowSpacing: 14 * s) {
@@ -388,12 +437,7 @@ struct CustomizeSheet: View {
                 }
             }
         }
-        .contentShape(Rectangle())
-        .dropDestination(for: String.self) { items, _ in
-            guard let payload = items.first else { return false }
-            model.removeDropped(payload)
-            return true
-        }
+        .background { dropFrame(for: .palette) }
     }
 
     private var toolbar: some View {
@@ -412,12 +456,34 @@ struct CustomizeSheet: View {
                 .strokeBorder(Color.primary.opacity(0.15))
                 .allowsHitTesting(false)
         }
-        .contentShape(Rectangle())
-        .dropDestination(for: String.self) { items, _ in
-            guard let payload = items.first else { return false }
-            model.drop(payload, before: nil)
-            return true
+        .background { dropFrame(for: .toolbar) }
+    }
+
+    private func dropFrame(for target: DropTarget) -> some View {
+        GeometryReader { geometry in
+            Color.clear.preference(
+                key: DropFrames.self,
+                value: [target: geometry.frame(in: .named(Self.dragSpace))]
+            )
         }
+        .allowsHitTesting(false)
+    }
+
+    private func dragGesture(kind: String, payload: String) -> some Gesture {
+        DragGesture(minimumDistance: 5, coordinateSpace: .named(Self.dragSpace))
+            .updating($dragPreview) { value, preview, _ in
+                preview = DragPreview(kind: kind, location: value.location)
+            }
+            .onEnded { value in
+                guard !dragCancelled else { return }
+                let location = value.location
+                if dropFrames[.toolbar]?.contains(location) == true {
+                    let target = model.entries.first { dropFrames[.entry($0.id)]?.contains(location) == true }
+                    model.drop(payload, before: target?.id)
+                } else if dropFrames[.palette]?.contains(location) == true {
+                    model.removeDropped(payload)
+                }
+            }
     }
 
     private var footer: some View {
@@ -518,16 +584,15 @@ struct CustomizeSheet: View {
         let present = model.contains(kind) && kind != "space" && kind != "flex"
         return cell(kind, s)
             .opacity(present ? 0.35 : 1)
-            .onTapGesture { model.toggle(kind) }
-            .draggable("new:" + kind)
+            .gesture(
+                dragGesture(kind: kind, payload: "new:" + kind)
+                    .exclusively(before: TapGesture().onEnded { _ in model.toggle(kind) })
+            )
     }
 
     private func stripCell(_ entry: ToolbarEntry, _ s: CGFloat) -> some View {
         cell(entry.kind, s)
-            .draggable("move:" + entry.id.uuidString)
-            .dropDestination(for: String.self) { items, _ in
-                if let p = items.first { model.drop(p, before: entry.id) }
-                return true
-            }
+            .background { dropFrame(for: .entry(entry.id)) }
+            .gesture(dragGesture(kind: entry.kind, payload: "move:" + entry.id.uuidString))
     }
 }
