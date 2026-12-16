@@ -382,7 +382,8 @@ struct GoToFolderPopup: View {
         .onAppear {
             let prefill = app.goToPrefill
             app.goToPrefill = nil
-            initialText = prefill ?? abbreviated(app.active.currentURL.path) + "/"
+            let path = abbreviated(app.active.currentURL.path)
+            initialText = prefill ?? (path.hasSuffix("/") ? path : path + "/")
             text = initialText
             // Let the menu key equivalent finish dispatching before focusing the new field.
             DispatchQueue.main.async {
