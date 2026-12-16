@@ -120,6 +120,7 @@ extension EnvironmentValues {
 
 private struct FloatingPanel<Panel: View>: ViewModifier {
     @Binding var isPresented: Bool
+    let inset: CGFloat
     @ViewBuilder var panel: () -> Panel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -139,6 +140,7 @@ private struct FloatingPanel<Panel: View>: ViewModifier {
                                 .shadow(color: .black.opacity(0.3), radius: 24, y: 8)
                         }
                         .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.primary.opacity(0.12)))
+                        .padding(inset)
                         // Opens softly, closes quickly. With Reduce Motion only the fade stays.
                         .transition(reduceMotion
                             ? .opacity
@@ -152,7 +154,9 @@ private struct FloatingPanel<Panel: View>: ViewModifier {
 
 extension View {
     /// Like .sheet, but a click on the dimmed area outside the panel closes it too.
-    func floatingPanel<Panel: View>(isPresented: Binding<Bool>, @ViewBuilder content: @escaping () -> Panel) -> some View {
-        modifier(FloatingPanel(isPresented: isPresented, panel: content))
+    func floatingPanel<Panel: View>(
+        isPresented: Binding<Bool>, inset: CGFloat = 0, @ViewBuilder content: @escaping () -> Panel
+    ) -> some View {
+        modifier(FloatingPanel(isPresented: isPresented, inset: inset, panel: content))
     }
 }
