@@ -499,7 +499,7 @@ struct SidebarView: View {
 
     private func dropStack(maximumListHeight: CGFloat) -> some View {
         let urls = app.dropStack
-        return VStack(spacing: 4 * s) {
+        return VStack(spacing: 8 * s) {
             if urls.isEmpty {
                 VStack(spacing: 4 * s) {
                     Image(systemName: "square.3.layers.3d")
