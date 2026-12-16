@@ -11,6 +11,7 @@ struct IconGridView: View {
     let iconPreviews: Bool
     let themed: Bool
     let tint: FolderTint
+    let addToDropStack: (([URL]) -> Void)?
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -48,6 +49,13 @@ struct IconGridView: View {
                             if selected { pane.selection.remove(item.url) } else { pane.selection.insert(item.url) }
                         } else {
                             pane.selection = [item.url]
+                        }
+                    }
+                    .contextMenu {
+                        if let addToDropStack {
+                            Button("Add to Drop Stack") {
+                                addToDropStack(selected ? pane.selection.sorted { $0.path < $1.path } : [item.url])
+                            }
                         }
                     }
                 }

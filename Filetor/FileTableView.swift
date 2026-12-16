@@ -940,6 +940,11 @@ struct FileTableView: NSViewRepresentable {
             menu.addItem(item("Rename…") { [weak self] in self?.parent.app.beginRename(urls) })
             menu.addItem(item("Copy to Other Pane") { [weak self] in self?.parent.app.transfer(urls, move: false) })
             menu.addItem(item("Move to Other Pane") { [weak self] in self?.parent.app.transfer(urls, move: true) })
+            if parent.app.isDropStackVisible() {
+                menu.addItem(item("Add to Drop Stack") { [weak self] in
+                    self?.parent.app.addToDropStack(urls.sorted { $0.path < $1.path })
+                })
+            }
             menu.addItem(.separator())
             menu.addItem(tagsItem(urls))
             menu.addItem(.separator())

@@ -41,6 +41,8 @@ final class PaneGroup {
 
 @Observable
 final class AppModel {
+    static let dropStackSection = "Drop Stack"
+
     let groups = [PaneGroup(), PaneGroup()]
     var activeIndex = 0
     var dual = UserDefaults.standard.object(forKey: "startDual") as? Bool ?? true
@@ -48,6 +50,11 @@ final class AppModel {
     let toolbarModel = ToolbarModel()
     var sidebarVisibility: NavigationSplitViewVisibility =
         (UserDefaults.standard.object(forKey: "showSidebar") as? Bool ?? true) ? .all : .detailOnly
+
+    func isDropStackVisible(hiddenSections: String = UserDefaults.standard.string(forKey: "hiddenSidebarSections") ?? "") -> Bool {
+        sidebarVisibility != .detailOnly && !hiddenSections.split(separator: ",").contains(Substring(Self.dropStackSection))
+    }
+
     var showCustomize = false
     var showSettings = false
     /// Page to open when Settings is shown from somewhere else (nil = the last one).
@@ -700,6 +707,13 @@ final class AppModel {
         }
     }
 
+    func addToDropStack(_ urls: some Sequence<URL>) {
+        guard isDropStackVisible() else { return }
+        var seen = Set(dropStack)
+        let added = urls.filter { seen.insert($0).inserted }
+        if !added.isEmpty { dropStack.append(contentsOf: added) }
+    }
+
     func dropTransfer(_ urls: [URL], into dir: URL, move: Bool) {
         let items = urls
             .filter { $0 != dir && !(move && $0.deletingLastPathComponent() == dir) }
@@ -724,4 +738,5 @@ extension KeyEquivalent {
     static let f2 = KeyEquivalent(Character(UnicodeScalar(NSF2FunctionKey)!))
     static let f5 = KeyEquivalent(Character(UnicodeScalar(NSF5FunctionKey)!))
     static let f6 = KeyEquivalent(Character(UnicodeScalar(NSF6FunctionKey)!))
+    static let f9 = KeyEquivalent(Character(UnicodeScalar(NSF9FunctionKey)!))
 }
