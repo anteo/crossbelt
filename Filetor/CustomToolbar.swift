@@ -229,7 +229,7 @@ struct CustomToolbar: View {
             @Bindable var pane = app.active
             VStack(spacing: 3) {
                 FilterField(text: $pane.filter, subfolders: $pane.searchSubfolders, focusTrigger: app.focusSearch,
-                            onTab: app.focusFilesFromFilter, onAsk: { pane.askAI(pane.filter) })
+                            onTab: app.focusActiveFileArea, onAsk: { pane.askAI(pane.filter) })
                     .onAppear { app.searchFieldVisible = true; app.showFilterBar = false }
                     .onDisappear { app.searchFieldVisible = false }
                 if model.showLabels {

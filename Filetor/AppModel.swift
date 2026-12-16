@@ -232,10 +232,17 @@ final class AppModel {
         return true
     }
 
-    func focusFilesFromFilter() -> Bool {
+    func focusActiveFileArea() -> Bool {
         guard !showSearchPopup, !showPalette, !showGoTo, !showTransfers else { return false }
         active.fileAreaFocusRequest += 1
         return true
+    }
+
+    func dismissFileOverlay(_ isPresented: ReferenceWritableKeyPath<AppModel, Bool>) {
+        self[keyPath: isPresented] = false
+        DispatchQueue.main.async {
+            _ = self.focusActiveFileArea()
+        }
     }
 
     func newTab() { activeGroup.newTab() }
