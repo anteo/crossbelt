@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 struct FileListView: View {
@@ -14,6 +15,7 @@ struct FileListView: View {
     @AppStorage("themedFolders") private var themedFolders = false
     @AppStorage("folderColor") private var folderColor = "multi"
     @State private var freeText = ""
+    @FocusState private var fileAreaFocused: Bool
     var isActive = false
     var onNewTab: () -> Void = {}
 
@@ -74,7 +76,22 @@ struct FileListView: View {
                 }
             }
         }
+        .focusable(usesSwiftUIFileFocus)
+        .focused($fileAreaFocused)
+        .simultaneousGesture(TapGesture().onEnded {
+            if usesSwiftUIFileFocus { fileAreaFocused = true }
+        })
+        .onChange(of: pane.fileAreaFocusRequest) { _, _ in
+            if usesSwiftUIFileFocus, app.active === pane { fileAreaFocused = true }
+        }
+        .background {
+            PlainTabHandler {
+                fileAreaFocused && app.focusOtherPane(from: pane)
+            }
+        }
     }
+
+    private var usesSwiftUIFileFocus: Bool { pane.viewMode != 0 || pane.showsNetwork }
 
     @ViewBuilder
     private var tableContent: some View {
@@ -102,6 +119,7 @@ struct FileListView: View {
             themed: themedFolders,
             tint: FolderTint.index(folderColor),
             loading: pane.loading,
+            focusRequest: pane.fileAreaFocusRequest,
             showFolder: pane.searchActive || pane.tagFilter != nil
         )
         .overlay {
@@ -167,6 +185,9 @@ struct FilterBar: View {
                     .focused($focused)
                     .onSubmit { if aiProvider != 0, !pane.filter.isEmpty { pane.askAI(pane.filter) } }
                     .onKeyPress(.escape) { close(); return .handled }
+                    .background {
+                        PlainTabHandler { focused && app.focusFilesFromFilter() }
+                    }
                 if !pane.filter.isEmpty {
                     Button { pane.filter = "" } label: { Image(systemName: "xmark.circle.fill") }
                         .buttonStyle(.plain)
@@ -199,6 +220,48 @@ struct FilterBar: View {
         .padding(.vertical, 5)
         .onAppear { focused = true }
         .onChange(of: app.filterBarFocus) { _, _ in focused = true }
+    }
+}
+
+extension NSEvent {
+    var isPlainTab: Bool {
+        keyCode == 48 && modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty
+    }
+}
+
+/// Handles Tab before AppKit's field editor or focus traversal consumes it.
+struct PlainTabHandler: NSViewRepresentable {
+    let action: () -> Bool
+
+    func makeNSView(context: Context) -> MonitorView { MonitorView() }
+
+    func updateNSView(_ view: MonitorView, context: Context) {
+        view.action = action
+    }
+
+    static func dismantleNSView(_ view: MonitorView, coordinator: ()) {
+        view.stopMonitoring()
+    }
+
+    final class MonitorView: NSView {
+        var action: (() -> Bool)?
+        private var monitor: Any?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            stopMonitoring()
+            guard window != nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                guard let self, event.window === self.window, event.isPlainTab,
+                      self.action?() == true else { return event }
+                return nil
+            }
+        }
+
+        func stopMonitoring() {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitor = nil
+        }
     }
 }
 

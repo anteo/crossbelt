@@ -20,6 +20,7 @@ struct FileTableView: NSViewRepresentable {
     let themed: Bool
     let tint: Int
     let loading: Set<URL>
+    let focusRequest: Int
     var showFolder = false
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -103,6 +104,7 @@ struct FileTableView: NSViewRepresentable {
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         let c = context.coordinator
+        let shouldFocus = pane === c.parent.pane && focusRequest != c.parent.focusRequest
         c.parent = self
         guard let table = c.table else { return }
 
@@ -161,6 +163,13 @@ struct FileTableView: NSViewRepresentable {
         if table.selectedRowIndexes != rows { table.selectRowIndexes(rows, byExtendingSelection: false) }
         c.syncing = false
         c.styleHeaders()
+        if shouldFocus {
+            DispatchQueue.main.async { [weak table] in
+                guard let table, self.app.active === self.pane, !self.pane.showsNetwork,
+                      self.pane.fileAreaFocusRequest == self.focusRequest else { return }
+                table.window?.makeFirstResponder(table)
+            }
+        }
     }
 
     // MARK: Coordinator
@@ -990,6 +999,11 @@ final class QLTableView: NSTableView {
 
     override func keyDown(with event: NSEvent) {
         if event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty {
+            if event.isPlainTab, let source = qlSource, source.parent.app.dual {
+                // Holding Tab after confirming a rename must not switch panes.
+                if source.renaming || event.isARepeat { return }
+                if source.parent.app.focusOtherPane(from: source.parent.pane) { return }
+            }
             if event.keyCode == 124, qlSource?.expandSelected() == true { return }
             if event.keyCode == 123, qlSource?.collapseSelected() == true { return }
         }

@@ -228,7 +228,8 @@ struct CustomToolbar: View {
         case "search":
             @Bindable var pane = app.active
             VStack(spacing: 3) {
-                FilterField(text: $pane.filter, subfolders: $pane.searchSubfolders, focusTrigger: app.focusSearch, onAsk: { pane.askAI(pane.filter) })
+                FilterField(text: $pane.filter, subfolders: $pane.searchSubfolders, focusTrigger: app.focusSearch,
+                            onTab: app.focusFilesFromFilter, onAsk: { pane.askAI(pane.filter) })
                     .onAppear { app.searchFieldVisible = true; app.showFilterBar = false }
                     .onDisappear { app.searchFieldVisible = false }
                 if model.showLabels {
@@ -308,6 +309,7 @@ struct FilterField: View {
     @Binding var text: String
     var subfolders: Binding<Bool>?
     var focusTrigger = 0
+    var onTab: () -> Bool
     var onAsk: (() -> Void)? = nil
     @AppStorage("textSize") private var textSize = 1
     @AppStorage("aiProvider") private var aiProvider = 0
@@ -321,6 +323,9 @@ struct FilterField: View {
                 .focused($focused)
                 .onSubmit { if aiProvider != 0, !text.isEmpty { onAsk?() } }
                 .onChange(of: focusTrigger) { _, _ in focused = true }
+                .background {
+                    PlainTabHandler { focused && onTab() }
+                }
             if !text.isEmpty {
                 Button { text = "" } label: { Image(systemName: "xmark.circle.fill") }
                     .buttonStyle(.plain)
