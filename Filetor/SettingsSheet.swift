@@ -24,7 +24,6 @@ struct SettingsSheet: View {
     @Environment(\.closePanel) private var dismiss
 
     @AppStorage("appearance") private var appearance = 0
-    @AppStorage("accent") private var accent = 0
     @AppStorage("textSize") private var textSize = 1
     @AppStorage("listIconSize") private var listIconSize = 17.0
     @AppStorage("showExtensions") private var showExtensions = true
@@ -58,7 +57,13 @@ struct SettingsSheet: View {
     @State private var localModels: [String] = []
     @State private var testing = false
 
-    static let accents: [Color] = [.blue, .purple, Color(red: 1.0, green: 0.16, blue: 0.67), .red, .orange, .green, .gray]
+    static let accents: [(name: String, color: Color)] = [
+        ("Blue", .blue), ("Purple", .purple), ("Pink", Color(red: 1.0, green: 0.16, blue: 0.67)),
+        ("Red", .red), ("Orange", .orange), ("Green", .green), ("Graphite", .gray),
+    ]
+    private static let rainbowSwatch = AnyShapeStyle(
+        AngularGradient(colors: [.red, .orange, .yellow, .green, .blue, .purple, .pink, .red], center: .center)
+    )
     static let sizeNames = ["S", "M", "L", "XL", "Turbo"]
 
     private var s: CGFloat { UIScale.value(textSize) }
@@ -314,7 +319,7 @@ struct SettingsSheet: View {
         .background(Color.primary.opacity(0.05))
     }
 
-    private func colourDots(_ items: [(id: String, fill: AnyShapeStyle)], selected: String, size: CGFloat, pick: @escaping (String) -> Void) -> some View {
+    private func colourDots(_ items: [(id: String, name: String, fill: AnyShapeStyle)], selected: String, size: CGFloat, pick: @escaping (String) -> Void) -> some View {
         HStack(spacing: 8) {
             ForEach(items, id: \.id) { item in
                 Button { pick(item.id) } label: {
@@ -324,6 +329,8 @@ struct SettingsSheet: View {
                         .overlay(Circle().stroke(Color.primary.opacity(selected == item.id ? 0.9 : 0), lineWidth: 2))
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(item.name)
+                .help(item.name)
             }
         }
     }
@@ -379,9 +386,13 @@ struct SettingsSheet: View {
             group {
                 row("Look") { SegmentedChoice(options: ["Light", "Dark", "Auto"], selection: $appearance, scale: s) }
                 row("Accent colour") {
-                    colourDots(Self.accents.indices.map { (id: String($0), fill: AnyShapeStyle(Self.accents[$0])) },
-                               selected: String(accent), size: 20 * s) { id in
-                        if let i = Int(id) { accent = i; AccentStore.shared.index = i }
+                    let accent = AccentStore.shared
+                    let colors = Self.accents.enumerated().map { index, color in
+                        (id: String(index), name: color.name, fill: AnyShapeStyle(color.color))
+                    }
+                    colourDots([(String(AccentStore.system), "System accent colour", Self.rainbowSwatch)] + colors,
+                               selected: String(accent.index), size: 20 * s) { id in
+                        if let i = Int(id) { accent.index = i }
                     }
                 }
                 row("Text size", last: true) { SegmentedChoice(options: Self.sizeNames, selection: $textSize, scale: s) }
@@ -396,8 +407,8 @@ struct SettingsSheet: View {
                 if themedFolders {
                     row("Folder colour", last: true) {
                         colourDots(FolderTint.all.map { t in
-                            (id: t.id, fill: t.id == "multi"
-                                ? AnyShapeStyle(AngularGradient(colors: [.red, .orange, .yellow, .green, .blue, .purple, .pink, .red], center: .center))
+                            (id: t.id, name: t.name, fill: t.id == "multi"
+                                ? Self.rainbowSwatch
                                 : AnyShapeStyle(Color(nsColor: t.light)))
                         }, selected: folderColor, size: 16 * s) { folderColor = $0 }
                     }

@@ -1,5 +1,6 @@
 import SwiftUI
 import Observation
+import Combine
 
 /// Flat controls in the Paths style: rounded rectangles instead of capsules.
 struct PathsButtonStyle: ButtonStyle {
@@ -93,18 +94,38 @@ struct PathsTextFieldStyle: TextFieldStyle {
 
 // MARK: - Accent colour and click-outside panels
 
-/// Observable copy of the accent choice, so every view that reads Color.filetor redraws when it changes.
+/// Keeps the accent choice in sync across views and persists it in preferences.
 @Observable
 final class AccentStore {
     static let shared = AccentStore()
-    var index = UserDefaults.standard.integer(forKey: "accent")
+    static let system = -1
+
+    var index = UserDefaults.standard.object(forKey: "accent") as? Int ?? AccentStore.system {
+        didSet { UserDefaults.standard.set(index, forKey: "accent") }
+    }
+
+    private(set) var systemColorRevision = 0
+    @ObservationIgnored private var systemColorsObserver: AnyCancellable?
+
+    var customColor: Color? {
+        guard SettingsSheet.accents.indices.contains(index) else { return nil }
+        return SettingsSheet.accents[index].color
+    }
+
+    private init() {
+        systemColorsObserver = NotificationCenter.default.publisher(for: NSColor.systemColorsDidChangeNotification)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.systemColorRevision += 1 }
+    }
 }
 
 extension Color {
     /// The accent chosen in Settings.
     static var filetor: Color {
-        let i = AccentStore.shared.index
-        return SettingsSheet.accents[min(max(i, 0), SettingsSheet.accents.count - 1)]
+        let accent = AccentStore.shared
+        if let color = accent.customColor { return color }
+        _ = accent.systemColorRevision
+        return Color(nsColor: .controlAccentColor)
     }
 }
 
