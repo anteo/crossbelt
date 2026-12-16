@@ -177,7 +177,7 @@ final class AppModel {
         // Only the first window restores the saved folders; windows opened later start fresh.
         if Self.sessionOwner == nil {
             Self.sessionOwner = self
-            restoreSession()
+            sessionRestore = .pending
         }
         for name in [NSApplication.willTerminateNotification, NSApplication.didResignActiveNotification] {
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
@@ -188,13 +188,15 @@ final class AppModel {
 
     // MARK: Session restore
 
+    private enum SessionRestore { case pending, loading, finished }
     private static weak var sessionOwner: AppModel?
+    @ObservationIgnored private var sessionRestore = SessionRestore.finished
 
     /// Saves the open folders and tabs of both panes (restored on next launch).
     func saveSession() {
         // With several windows, one of them owns the saved session (the first one, or whichever saves after it was closed).
         if Self.sessionOwner == nil { Self.sessionOwner = self }
-        guard Self.sessionOwner === self else { return }
+        guard Self.sessionOwner === self, sessionRestore == .finished else { return }
         let data: [String: Any] = [
             "tabs": groups.map { $0.tabs.map { $0.currentURL.path } },
             "selected": groups.map(\.selected),
@@ -203,23 +205,45 @@ final class AppModel {
         UserDefaults.standard.set(data, forKey: "session")
     }
 
-    private func restoreSession() {
+    func restoreSession() async {
+        guard sessionRestore == .pending else { return }
+        sessionRestore = .loading
+        defer { sessionRestore = Task.isCancelled ? .pending : .finished }
+
         guard UserDefaults.standard.object(forKey: "restoreSession") as? Bool ?? true,
               let data = UserDefaults.standard.dictionary(forKey: "session"),
               let tabs = data["tabs"] as? [[String]],
               tabs.count == groups.count else { return }
         let selected = data["selected"] as? [Int] ?? []
-        for (i, paths) in tabs.enumerated() {
-            let urls = paths.map { URL(fileURLWithPath: $0, isDirectory: true) }.filter {
-                var isDir: ObjCBool = false
-                return FileManager.default.fileExists(atPath: $0.path, isDirectory: &isDir) && isDir.boolValue
-            }
-            guard !urls.isEmpty else { continue }
-            groups[i].tabs = urls.map { PaneModel(url: $0) }
-            let sel = i < selected.count ? selected[i] : 0
-            groups[i].selected = min(max(sel, 0), urls.count - 1)
+        let initialActiveIndex = activeIndex
+        let initialSessions = groups.map { group in
+            (tabs: group.tabs.map(\.id), url: group.current.currentURL)
         }
-        if let a = data["active"] as? Int, groups.indices.contains(a) { activeIndex = a }
+        let restored = await Task.detached(priority: .userInitiated) {
+            tabs.map { paths in
+                paths.compactMap { path -> URL? in
+                    var isDirectory: ObjCBool = false
+                    guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory),
+                          isDirectory.boolValue else { return nil }
+                    return URL(fileURLWithPath: path, isDirectory: true)
+                }
+            }
+        }.value
+        guard !Task.isCancelled else { return }
+
+        for (i, urls) in restored.enumerated() {
+            let group = groups[i]
+            let initial = initialSessions[i]
+            guard !urls.isEmpty, group.tabs.map(\.id) == initial.tabs,
+                  group.current.currentURL == initial.url, !group.current.showsNetwork,
+                  group.current.tagFilter == nil else { continue }
+            group.tabs = urls.map { PaneModel(url: $0) }
+            let sel = i < selected.count ? selected[i] : 0
+            group.selected = min(max(sel, 0), urls.count - 1)
+        }
+        if activeIndex == initialActiveIndex, let a = data["active"] as? Int, groups.indices.contains(a) {
+            activeIndex = a
+        }
     }
 
     var activeGroup: PaneGroup { groups[activeIndex] }

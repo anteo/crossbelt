@@ -223,7 +223,7 @@ final class PaneModel: Identifiable {
 
     init(url: URL? = nil) {
         if let url { currentURL = url }
-        load()
+        loadInBackground()
     }
 
     func navigate(to url: URL) {
@@ -490,6 +490,9 @@ final class PaneModel: Identifiable {
         if keepSelection {
             for item in items where item.sizeCalculated { knownSizes[item.url] = item.size }
         } else {
+            loadGeneration += 1
+            openingDone = true
+            isOpening = false
             selection.removeAll()
         }
         do {
