@@ -4,8 +4,12 @@ import SwiftUI
 enum UIScale {
     static let factors: [CGFloat] = [0.9, 1.0, 1.2, 1.45, 1.75]
 
+    static func clampedIndex(_ index: Int) -> Int {
+        min(max(index, 0), factors.count - 1)
+    }
+
     static func value(_ index: Int) -> CGFloat {
-        factors[min(max(index, 0), factors.count - 1)]
+        factors[clampedIndex(index)]
     }
 
     static func controlSize(_ scale: CGFloat) -> ControlSize {
