@@ -151,6 +151,7 @@ struct ContentView: View {
             ConflictSheet(request: request, manager: app.transfers)
         }
         .modifier(AppAlerts(app: app))
+        .task { await app.restoreSession() }
         .task {
             app.network.onError = { app.alert = $0 }
             app.network.onMounted = { app.active.navigate(to: $0) }
