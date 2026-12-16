@@ -24,6 +24,16 @@ struct FileListView: View {
     private var scale: CGFloat { UIScale.value(textSize) }
 
     var body: some View {
+        if let location = pane.location as? NetworkPane {
+            NetworkListView(pane: pane, location: location, app: app, scale: scale, iconSize: gridIconSide, striped: striped,
+                            isActive: isActive, onNewTab: onNewTab)
+                .id(pane.id)
+        } else {
+            filePane
+        }
+    }
+
+    private var filePane: some View {
         let _ = foldersFirst   // re-sort the lists as soon as the setting changes
         @Bindable var model = app
         return VStack(spacing: 0) {
@@ -73,10 +83,6 @@ struct FileListView: View {
 
     private var table: some View {
         tableContent.overlay {
-            if pane.showsNetwork {
-                NetworkListView(app: app, scale: scale)
-                    .background(Color(nsColor: .textBackgroundColor))
-            }
             if pane.isOpening {
                 VStack(spacing: 8) {
                     ProgressView().controlSize(.small)
@@ -132,10 +138,6 @@ struct FileListView: View {
     }
 
     private var statusText: String {
-        if pane.showsNetwork {
-            let n = app.network.servers.count
-            return n == 1 ? "1 server" : "\(n) servers"
-        }
         if pane.viewMode == 2 {
             guard let columnStatus, columnStatus.paneID == pane.id, columnStatus.root == pane.currentURL,
                   let total = columnStatus.total else { return "Loading…" }

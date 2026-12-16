@@ -1,7 +1,5 @@
 import Foundation
-import SwiftUI
 import Observation
-import AppKit
 import NetFS
 import Network
 import Darwin
@@ -9,26 +7,29 @@ import Darwin
 struct NetworkServer: Identifiable, Hashable {
     let name: String
     let type: String     // "_smb._tcp." or "_afp._tcp."
-    /// Set for servers found by the address scan (they do not announce themselves with Bonjour).
+    /// IPv4 address for servers found by the address scan.
     var host: String? = nil
-    var id: String { name }
+    var id: String { host.map { "address:\($0)" } ?? "bonjour:\(name)" }
+    var protocolName: String { type == "_afp._tcp." ? "AFP" : "SMB" }
 }
 
 /// Finds file servers on the local network (Bonjour) so they can be listed under Shared and mounted with a click.
 @Observable
 final class NetworkBrowser: NSObject, NetServiceBrowserDelegate, NetServiceDelegate {
-    var servers: [NetworkServer] = []
-    /// Name of the server that is being mounted right now (nil when no connection is in progress).
-    var connecting: String?
+    private(set) var servers: [NetworkServer] = []
+    /// Name of the server being resolved or mounted.
+    private(set) var connecting: String?
     /// The first search of the network has finished.
-    var searched = false
+    private(set) var searched = false
     var onError: ((String) -> Void)?
-    var onMounted: ((URL) -> Void)?
     @ObservationIgnored private let ownName = Host.current().localizedName ?? ProcessInfo.processInfo.hostName
 
     @ObservationIgnored private var browsers: [NetServiceBrowser] = []
-    @ObservationIgnored private var resolving: [NetService] = []
+    @ObservationIgnored private var announced: Set<NetworkServer> = []
+    @ObservationIgnored private var scanned: [String: NetworkServer] = [:]
     @ObservationIgnored private var scanTask: Task<Void, Never>?
+    @ObservationIgnored private var resolving: NetService?
+    @ObservationIgnored private var onMounted: ((URL) -> Void)?
 
     var isEnabled: Bool { UserDefaults.standard.object(forKey: "networkSearch") as? Bool ?? true }
 
@@ -41,6 +42,8 @@ final class NetworkBrowser: NSObject, NetServiceBrowserDelegate, NetServiceDeleg
             scanTask = nil
             browsers.forEach { $0.stop() }
             browsers.removeAll()
+            announced.removeAll()
+            scanned.removeAll()
             servers.removeAll()
             searched = false
         }
@@ -51,33 +54,40 @@ final class NetworkBrowser: NSObject, NetServiceBrowserDelegate, NetServiceDeleg
         for type in ["_smb._tcp.", "_afp._tcp."] {
             let b = NetServiceBrowser()
             b.delegate = self
-            b.searchForServices(ofType: type, inDomain: "local.")
             browsers.append(b)
+            b.searchForServices(ofType: type, inDomain: "local.")
         }
         startScanning()
     }
 
     /// Resolves the host name of the server, then macOS mounts it (and asks for the login).
-    func connect(_ server: NetworkServer) {
+    func connect(_ server: NetworkServer, onMounted: @escaping (URL) -> Void) {
+        guard connecting == nil else { return }
+        self.onMounted = onMounted
+        connecting = server.name
         if let host = server.host, let url = URL(string: "smb://\(host)") {
             mount(url, name: server.name)
             return
         }
         let svc = NetService(domain: "local.", type: server.type, name: server.name)
         svc.delegate = self
-        resolving.append(svc)
+        resolving = svc
         svc.resolve(withTimeout: 6)
     }
 
     /// Connects to an address typed by the user (a server that does not announce itself on the network).
-    func connect(address: URL) {
+    @discardableResult
+    func connect(address: URL, onMounted: @escaping (URL) -> Void) -> Bool {
+        guard connecting == nil else { return false }
         let name = address.host ?? address.absoluteString
+        self.onMounted = onMounted
+        connecting = name
         mount(address, name: name)
+        return true
     }
 
     /// Mounts the share without opening a Finder window; macOS asks for the login itself.
     private func mount(_ url: URL, name: String) {
-        connecting = name
         Task.detached {
             let opts = NSMutableDictionary()
             opts["UIOption"] = "AllowUI"
@@ -85,43 +95,69 @@ final class NetworkBrowser: NSObject, NetServiceBrowserDelegate, NetServiceDeleg
             let rc = NetFSMountURLSync(url as CFURL, nil, nil, nil, opts, nil, &points)
             let paths = (points?.takeRetainedValue() as? [String]) ?? []
             await MainActor.run {
-                self.connecting = nil
-                if let first = paths.first {
-                    self.onMounted?(URL(filePath: first))
-                } else if rc != 0 && rc != -128 && rc != 17 {
-                    self.onError?("Couldn't connect to \(name) (error \(rc)).")
-                }
+                let error = rc != 0 && rc != -128 && rc != 17 ? "Couldn't connect to \(name) (error \(rc))." : nil
+                self.finishConnection(at: paths.first.map { URL(filePath: $0) }, error: error)
             }
         }
     }
 
+    private func finishConnection(at url: URL? = nil, error: String? = nil) {
+        let mounted = onMounted
+        onMounted = nil
+        connecting = nil
+        if let url { mounted?(url) }
+        else if let error { onError?(error) }
+    }
 
     // MARK: Address scan (servers that do not announce themselves)
 
+    func refresh() {
+        guard isEnabled else { return }
+        if browsers.isEmpty { start(); return }
+        scanTask?.cancel()
+        searched = false
+        startScanning()
+    }
+
     /// Looks for file servers (TCP port 445) in the local subnet, now and every two minutes.
     private func startScanning() {
-        guard scanTask == nil else { return }
         scanTask = Task { [weak self] in
             while !Task.isCancelled {
-                let found = await Task.detached(priority: .utility) { await NetworkBrowser.scanSubnets() }.value
-                guard let self else { return }
-                self.applyScan(found)
+                for await update in Self.scanUpdates() {
+                    guard !Task.isCancelled, let self else { return }
+                    self.applyScan(update)
+                }
                 try? await Task.sleep(for: .seconds(120))
             }
         }
     }
 
-    private func applyScan(_ found: [NetworkServer]) {
-        let announced = servers.filter { $0.host == nil }
-        var result = announced
-        for s in found {
-            let key = s.name.lowercased()
-            if announced.contains(where: { key.hasPrefix($0.name.lowercased()) || $0.name.lowercased().hasPrefix(key) }) { continue }
-            result.append(s)
+    private func applyScan(_ update: ScanUpdate) {
+        switch update {
+        case .found(let address):
+            guard scanned[address] == nil else { return }
+            scanned[address] = NetworkServer(name: address, type: "_smb._tcp.", host: address)
+        case .named(let address, let name):
+            scanned[address] = NetworkServer(name: name, type: "_smb._tcp.", host: address)
+        case .completed(let addresses):
+            scanned = scanned.filter { addresses.contains($0.key) }
+            searched = true
         }
-        result.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        publishServers()
+    }
+
+    private func publishServers() {
+        var byName: [String: NetworkServer] = [:]
+        for server in announced {
+            let key = server.name.lowercased()
+            if byName[key] == nil || server.type == "_smb._tcp." { byName[key] = server }
+        }
+        let result = (Array(byName.values) + scanned.values.filter { byName[$0.name.lowercased()] == nil })
+            .sorted {
+                let order = $0.name.localizedStandardCompare($1.name)
+                return order == .orderedSame ? $0.id < $1.id : order == .orderedAscending
+            }
         if result != servers { servers = result }
-        searched = true
     }
 
     nonisolated private final class OneShot: @unchecked Sendable {
@@ -210,53 +246,68 @@ final class NetworkBrowser: NSObject, NetServiceBrowserDelegate, NetServiceDeleg
         return name.isEmpty ? nil : name
     }
 
-    nonisolated private static func scanSubnets() async -> [NetworkServer] {
+    nonisolated private enum ScanUpdate: Sendable {
+        case found(String)
+        case completed(Set<String>)
+        case named(String, String)
+    }
+
+    private static func scanUpdates() -> AsyncStream<ScanUpdate> {
+        AsyncStream { continuation in
+            let worker = Task.detached(priority: .utility) {
+                defer { continuation.finish() }
+                await scanSubnets(into: continuation)
+            }
+            continuation.onTermination = { _ in worker.cancel() }
+        }
+    }
+
+    nonisolated private static func scanSubnets(into updates: AsyncStream<ScanUpdate>.Continuation) async {
         let local = localHosts()
-        guard !local.hosts.isEmpty else { return [] }
         var hits: [UInt32] = []
         await withTaskGroup(of: (UInt32, Bool).self) { group in
-            var iterator = local.hosts.makeIterator()
-            var running = 0
-            while running < 64, let ip = iterator.next() {
+            var iterator = local.hosts.lazy.filter { !local.own.contains($0) }.makeIterator()
+            for _ in 0..<64 {
+                guard let ip = iterator.next(), !Task.isCancelled else { break }
                 group.addTask { (ip, await probe(ip)) }
-                running += 1
             }
             for await (ip, ok) in group {
-                if ok { hits.append(ip) }
+                guard !Task.isCancelled else { break }
+                if ok {
+                    hits.append(ip)
+                    updates.yield(.found(ipString(ip)))
+                }
                 if let next = iterator.next() { group.addTask { (next, await probe(next)) } }
             }
         }
-        var found: [NetworkServer] = []
-        for ip in hits.sorted() where !local.own.contains(ip) {
-            let address = ipString(ip)
-            found.append(NetworkServer(name: hostName(ip) ?? address, type: "_smb._tcp.", host: address))
+        guard !Task.isCancelled else { return }
+        updates.yield(.completed(Set(hits.map(ipString))))
+        for ip in hits {
+            guard !Task.isCancelled else { return }
+            if let name = hostName(ip) { updates.yield(.named(ipString(ip), name)) }
         }
-        return found
     }
 
     // MARK: Browser delegate
 
     nonisolated func netServiceBrowser(_ browser: NetServiceBrowser, didFind service: NetService, moreComing: Bool) {
         let item = NetworkServer(name: service.name, type: service.type)
+        let browserID = ObjectIdentifier(browser)
         Task { @MainActor in
-            if item.name == self.ownName { return }
-            // One entry per computer; smb wins over afp.
-            if let i = self.servers.firstIndex(where: { $0.name == item.name }) {
-                if self.servers[i].type.hasPrefix("_afp"), item.type.hasPrefix("_smb") { self.servers[i] = item }
-            } else {
-                // A computer found by the scan earlier is now announced by name; keep only the announced one.
-                self.servers.removeAll { $0.host != nil && $0.name.lowercased().hasPrefix(item.name.lowercased()) }
-                self.servers.append(item)
-                self.servers.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-            }
+            guard item.name != self.ownName,
+                  self.browsers.contains(where: { ObjectIdentifier($0) == browserID }) else { return }
+            self.announced.insert(item)
+            self.publishServers()
         }
     }
 
     nonisolated func netServiceBrowser(_ browser: NetServiceBrowser, didRemove service: NetService, moreComing: Bool) {
-        let name = service.name
-        let type = service.type
+        let item = NetworkServer(name: service.name, type: service.type)
+        let browserID = ObjectIdentifier(browser)
         Task { @MainActor in
-            self.servers.removeAll { $0.name == name && $0.type == type }
+            guard self.browsers.contains(where: { ObjectIdentifier($0) == browserID }) else { return }
+            self.announced.remove(item)
+            self.publishServers()
         }
     }
 
@@ -268,9 +319,12 @@ final class NetworkBrowser: NSObject, NetServiceBrowserDelegate, NetServiceDeleg
         let name = sender.name
         let key = ObjectIdentifier(sender)
         Task { @MainActor in
-            self.resolving.removeAll { ObjectIdentifier($0) == key }
-            if let url = URL(string: "\(scheme)://\(host)") {
+            guard let resolving = self.resolving, ObjectIdentifier(resolving) == key else { return }
+            self.resolving = nil
+            if !host.isEmpty, let url = URL(string: "\(scheme)://\(host)") {
                 self.mount(url, name: name)
+            } else {
+                self.finishConnection(error: "Couldn't reach \(name).")
             }
         }
     }
@@ -279,70 +333,9 @@ final class NetworkBrowser: NSObject, NetServiceBrowserDelegate, NetServiceDeleg
         let name = sender.name
         let key = ObjectIdentifier(sender)
         Task { @MainActor in
-            self.resolving.removeAll { ObjectIdentifier($0) == key }
-            self.onError?("Couldn't reach \(name).")
-        }
-    }
-}
-
-/// The list of file servers found on the network, shown in a pane (sidebar > Shared > Network).
-struct NetworkListView: View {
-    let app: AppModel
-    let scale: CGFloat
-    @AppStorage("networkSearch") private var networkSearch = true
-    @State private var selected: String?
-
-    var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                Image(systemName: "globe").foregroundStyle(Color.filetor)
-                Text("Network").font(.system(size: 13 * scale, weight: .medium))
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8 * scale)
-            Divider()
-            if app.network.servers.isEmpty {
-                VStack(spacing: 8) {
-                    if !networkSearch {
-                        Text("Network search is off. Turn it on in Settings > General.")
-                    } else if app.network.searched {
-                        Text("No servers found. Use Connect to Server to enter an address.")
-                    } else {
-                        ProgressView().controlSize(.small)
-                        Text("Searching the network…")
-                    }
-                }
-                .font(.system(size: 13 * scale))
-                .foregroundStyle(Color.primary.opacity(0.55))
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                ScrollView {
-                    LazyVStack(spacing: 0) {
-                        ForEach(app.network.servers) { server in
-                            HStack(spacing: 10) {
-                                Image(systemName: "desktopcomputer")
-                                    .font(.system(size: 14 * scale))
-                                    .foregroundStyle(Color.filetor)
-                                    .frame(width: 22 * scale)
-                                Text(server.name).font(.system(size: 13 * scale)).lineLimit(1)
-                                Spacer(minLength: 8)
-                                Text("Server")
-                                    .font(.system(size: 13 * scale))
-                                    .foregroundStyle(Color.primary.opacity(0.55))
-                            }
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 6 * scale)
-                            .background(selected == server.id ? Color.filetor.opacity(0.18) : Color.clear)
-                            .contentShape(Rectangle())
-                            .onTapGesture(count: 2) { app.network.connect(server) }
-                            .onTapGesture { selected = server.id }
-                            .help("Double-click to connect to \(server.name)")
-                        }
-                    }
-                }
-            }
+            guard let resolving = self.resolving, ObjectIdentifier(resolving) == key else { return }
+            self.resolving = nil
+            self.finishConnection(error: "Couldn't reach \(name).")
         }
     }
 }

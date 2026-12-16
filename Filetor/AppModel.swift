@@ -241,6 +241,10 @@ final class AppModel {
 
     func newTab() { activeGroup.newTab() }
 
+    func reloadActivePane() {
+        active.reloadCurrentLocation()
+    }
+
     func copyPath() {
         let sel = active.selection
         let paths = sel.isEmpty

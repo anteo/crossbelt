@@ -80,7 +80,7 @@ enum ToolCatalog {
         ToolDef(id: "terminal", title: "Terminal", symbol: "apple.terminal",
                 run: { $0.openTerminal() }),
         ToolDef(id: "reload", title: "Reload", symbol: "arrow.clockwise",
-                run: { $0.active.load() }),
+                run: { $0.reloadActivePane() }),
         ToolDef(id: "airdrop", title: "AirDrop", symbol: "airplayaudio", needsSelection: true,
                 run: { $0.airDrop($0.active.selection) }),
         ToolDef(id: "info", title: "Info Panel", symbol: "info.circle",
