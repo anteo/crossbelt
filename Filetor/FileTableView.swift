@@ -122,7 +122,6 @@ struct FileTableView: NSViewRepresentable {
         let rowHeight = max((compact ? 20 : 25) * scale, iconSize > 17 ? (iconSize + rowPadding) * scale : 0)
         if table.rowHeight != rowHeight {
             table.rowHeight = rowHeight
-            // Redraw the alternating background below the last file at the new row height.
             table.needsDisplay = true
         }
 
@@ -973,6 +972,11 @@ struct FileTableView: NSViewRepresentable {
 /// Table that handles the space bar as Quick Look, like Finder.
 final class QLTableView: NSTableView {
     weak var qlSource: FileTableView.Coordinator?
+
+    // The override bypasses AppKit's optimized drawing path for the striped background.
+    override func drawBackground(inClipRect clipRect: NSRect) {
+        super.drawBackground(inClipRect: clipRect)
+    }
 
     @objc func copy(_ sender: Any?) { qlSource?.copySelection() }
     @objc func paste(_ sender: Any?) { qlSource?.pasteHere() }
