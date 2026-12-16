@@ -990,6 +990,7 @@ final class QLTableView: NSTableView {
 
     override func keyDown(with event: NSEvent) {
         if event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty {
+            if moveSelectionForPageKey(event) { return }
             if event.keyCode == 124, qlSource?.expandSelected() == true { return }
             if event.keyCode == 123, qlSource?.collapseSelected() == true { return }
         }
@@ -1013,6 +1014,35 @@ final class QLTableView: NSTableView {
             return
         }
         super.keyDown(with: event)
+    }
+
+    private func moveSelectionForPageKey(_ event: NSEvent) -> Bool {
+        guard numberOfRows > 0, let character = event.charactersIgnoringModifiers?.unicodeScalars.first else { return false }
+        let key = Int(character.value)
+        let destination: Int
+        switch key {
+        case NSHomeFunctionKey:
+            destination = 0
+        case NSEndFunctionKey:
+            destination = numberOfRows - 1
+        case NSPageUpFunctionKey, NSPageDownFunctionKey:
+            let upwards = key == NSPageUpFunctionKey
+            if selectedRow < 0 {
+                let visibleRows = rows(in: visibleRect)
+                guard visibleRows.length > 0 else { return false }
+                destination = upwards ? visibleRows.location : NSMaxRange(visibleRows) - 1
+            } else {
+                let page = max(1, Int(visibleRect.height / (rowHeight + intercellSpacing.height)))
+                destination = selectedRow + (upwards ? -page : page)
+            }
+        default:
+            return false
+        }
+
+        let row = min(max(0, destination), numberOfRows - 1)
+        selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+        scrollRowToVisible(row)
+        return true
     }
 
     override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool { true }
