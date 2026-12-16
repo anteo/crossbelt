@@ -6,6 +6,7 @@ import AppKit
 struct DropStackList: NSViewRepresentable {
     let urls: [URL]
     let scale: CGFloat
+    let tint: FolderTint
     let onRemove: (Set<URL>) -> Void
 
     static func rowHeight(_ s: CGFloat) -> CGFloat { 24 * s }
@@ -90,7 +91,7 @@ struct DropStackList: NSViewRepresentable {
             let url = urls[row]
             let cell = NSTableCellView()
 
-            let icon = NSImageView(image: ThemedFolderIcon.icon(forFile: url, side: 20 * s))
+            let icon = NSImageView(image: ThemedFolderIcon.icon(forFile: url, side: 20 * s, tint: parent.tint))
             icon.translatesAutoresizingMaskIntoConstraints = false
 
             let text = NSTextField(labelWithString: url.lastPathComponent)

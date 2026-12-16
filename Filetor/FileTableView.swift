@@ -18,7 +18,7 @@ struct FileTableView: NSViewRepresentable {
     let showExtensions: Bool
     let previews: Bool
     let themed: Bool
-    let tint: Int
+    let tint: FolderTint
     let loading: Set<URL>
     var showFolder = false
 
@@ -103,11 +103,12 @@ struct FileTableView: NSViewRepresentable {
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         let c = context.coordinator
+        let tintChanged = themed && tint != c.parent.tint
         c.parent = self
         guard let table = c.table else { return }
 
-        let settings = [scale, striped ? 1 : 0, compact ? 1 : 0, iconSize, showExtensions ? 1 : 0, previews ? 1 : 0, themed ? 1 : 0, CGFloat(tint)]
-        let settingsChanged = settings != c.lastSettings
+        let settings = [scale, striped ? 1 : 0, compact ? 1 : 0, iconSize, showExtensions ? 1 : 0, previews ? 1 : 0, themed ? 1 : 0]
+        let settingsChanged = settings != c.lastSettings || tintChanged
         let itemsChanged = items != c.items
         c.lastSettings = settings
         let oldItems = c.items
@@ -462,7 +463,7 @@ struct FileTableView: NSViewRepresentable {
                 icon.image = Self.rowIcon(for: item)
                 let iconSide = parent.iconSize * s
                 if parent.themed, let style = ThemedFolderIcon.style(for: item) {
-                    icon.image = ThemedFolderIcon.image(style.theme, side: iconSide, link: style.link)
+                    icon.image = ThemedFolderIcon.image(style.theme, side: iconSide, link: style.link, tint: parent.tint)
                 }
                 if parent.previews, !item.isDirectory {
                     Self.loadPreview(of: item, side: iconSide, into: icon)

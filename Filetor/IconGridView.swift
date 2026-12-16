@@ -10,7 +10,7 @@ struct IconGridView: View {
     let showExtensions: Bool
     let iconPreviews: Bool
     let themed: Bool
-    let tint: Int
+    let tint: FolderTint
 
     var body: some View {
         ScrollView {
@@ -19,7 +19,7 @@ struct IconGridView: View {
                     let selected = pane.selection.contains(item.url)
                     VStack(spacing: 4) {
                         GridIcon(item: item, side: gridIconSize * scale, preview: iconPreviews,
-                                 style: themed ? ThemedFolderIcon.style(for: item) : nil)
+                                 style: themed ? ThemedFolderIcon.style(for: item) : nil, tint: tint)
                         Text(item.displayName(showExtension: showExtensions))
                             .font(.system(size: 12 * scale))
                             .multilineTextAlignment(.center)
@@ -56,10 +56,11 @@ private struct GridIcon: View {
     let side: CGFloat
     let preview: Bool
     let style: (theme: FolderTheme, link: Bool)?
+    let tint: FolderTint
     @State private var image: NSImage?
 
     var body: some View {
-        Image(nsImage: style.map { ThemedFolderIcon.image($0.theme, side: side, glyph: true, link: $0.link) } ?? image ?? NSWorkspace.shared.icon(forFile: item.url.path))
+        Image(nsImage: style.map { ThemedFolderIcon.image($0.theme, side: side, glyph: true, link: $0.link, tint: tint) } ?? image ?? NSWorkspace.shared.icon(forFile: item.url.path))
             .resizable()
             .interpolation(.high)
             .frame(width: side, height: side)

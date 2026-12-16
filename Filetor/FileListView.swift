@@ -87,7 +87,7 @@ struct FileListView: View {
     @ViewBuilder
     private var tableContent: some View {
         if pane.viewMode == 1 {
-            IconGridView(pane: pane, scale: scale, foldersFirst: foldersFirst, gridIconSize: gridIconSide, showExtensions: showExtensions, iconPreviews: iconPreviews, themed: themedFolders, tint: FolderTint.index(folderColor))
+            IconGridView(pane: pane, scale: scale, foldersFirst: foldersFirst, gridIconSize: gridIconSide, showExtensions: showExtensions, iconPreviews: iconPreviews, themed: themedFolders, tint: FolderTint(folderColor))
         } else if pane.viewMode == 2 {
             ColumnsView(pane: pane, scale: scale)
         } else {
@@ -108,7 +108,7 @@ struct FileListView: View {
             showExtensions: showExtensions,
             previews: iconPreviews,
             themed: themedFolders,
-            tint: FolderTint.index(folderColor),
+            tint: FolderTint(folderColor),
             loading: pane.loading,
             showFolder: pane.searchActive || pane.tagFilter != nil
         )

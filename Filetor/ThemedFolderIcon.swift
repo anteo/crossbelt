@@ -1,7 +1,16 @@
 import AppKit
+import SwiftUI
 
-/// The colour choice for glass folders: each folder its own colour ("multi") or one colour for all.
-enum FolderTint {
+/// A snapshot of the palette used to draw glass folder icons.
+struct FolderTint: Equatable {
+    let id: String
+    private let accent: NSColor?
+
+    init(_ id: String) {
+        self.id = id
+        accent = id == "multi" ? NSColor(Color.filetor).usingColorSpace(.deviceRGB) : nil
+    }
+
     private static func c(_ hex: Int) -> NSColor {
         NSColor(deviceRed: CGFloat((hex >> 16) & 255) / 255, green: CGFloat((hex >> 8) & 255) / 255, blue: CGFloat(hex & 255) / 255, alpha: 1)
     }
@@ -16,14 +25,22 @@ enum FolderTint {
         ("green", "Green", c(0x46d96f), c(0x1fa84b)),
         ("graphite", "Graphite", c(0x98a3bd), c(0x69748f)),
     ]
-    static var currentID: String { UserDefaults.standard.string(forKey: "folderColor") ?? "multi" }
-    /// nil for Multicolour.
-    static var current: (light: NSColor, dark: NSColor)? {
-        let id = currentID
+    static var current: Self { Self(UserDefaults.standard.string(forKey: "folderColor") ?? "multi") }
+
+    fileprivate var uniformColors: (light: NSColor, dark: NSColor)? {
         if id == "multi" { return nil }
-        return all.first { $0.id == id }.map { ($0.light, $0.dark) }
+        return Self.all.first { $0.id == id }.map { ($0.light, $0.dark) }
     }
-    static func index(_ id: String) -> Int { all.firstIndex { $0.id == id } ?? 0 }
+
+    fileprivate var accentColors: (light: NSColor, dark: NSColor) {
+        guard let accent else { return (Self.c(0x56a8ff), Self.c(0x2f7fe8)) }
+        return (accent, accent.blended(withFraction: 0.25, of: .black) ?? accent)
+    }
+
+    fileprivate var cacheKey: String {
+        guard let accent else { return id }
+        return "\(id)|\(accent.redComponent)|\(accent.greenComponent)|\(accent.blueComponent)"
+    }
 }
 
 /// Folders that get a coloured glass icon with a symbol. The theme is chosen by the folder name.
@@ -56,11 +73,11 @@ enum FolderTheme: CaseIterable {
     }
 
     /// Light colour (glass tint) and dark colour (back of the folder).
-    fileprivate var colors: (light: NSColor, dark: NSColor) {
+    fileprivate func colors(tint: FolderTint) -> (light: NSColor, dark: NSColor) {
         func c(_ hex: Int) -> NSColor {
             NSColor(deviceRed: CGFloat((hex >> 16) & 255) / 255, green: CGFloat((hex >> 8) & 255) / 255, blue: CGFloat(hex & 255) / 255, alpha: 1)
         }
-        if let tint = FolderTint.current { return tint }
+        if let colors = tint.uniformColors { return colors }
         switch self {
         case .code: return (c(0x8b6cff), c(0x5a3df0))
         case .designs: return (c(0xff4fa8), c(0xd91f7c))
@@ -70,7 +87,7 @@ enum FolderTheme: CaseIterable {
         case .music: return (c(0xff5c78), c(0xe5254a))
         case .pictures: return (c(0x46d96f), c(0x1fa84b))
         case .desktop: return (c(0x98a3bd), c(0x69748f))
-        case .plain: return (c(0x56a8ff), c(0x2f7fe8))
+        case .plain: return tint.accentColors
         case .publicShare: return (c(0xff7a59), c(0xe84a2a))
         case .applications: return (c(0x6f7bff), c(0x4350e8))
         }
@@ -107,9 +124,9 @@ enum ThemedFolderIcon {
     }
 
     /// The glass icon for a folder when the theme is on, otherwise the system icon.
-    static func icon(forFile url: URL, side: CGFloat) -> NSImage {
+    static func icon(forFile url: URL, side: CGFloat, tint: FolderTint? = nil) -> NSImage {
         if UserDefaults.standard.bool(forKey: "themedFolders"), let style = style(for: FileItem(url: url)) {
-            return image(style.theme, side: side, link: style.link)
+            return image(style.theme, side: side, link: style.link, tint: tint)
         }
         return NSWorkspace.shared.icon(forFile: url.path)
     }
@@ -117,16 +134,18 @@ enum ThemedFolderIcon {
     /// The icon is only drawn with its symbol when it is big enough to read it.
     static let minimumGlyphSide: CGFloat = 26
 
-    static func image(_ theme: FolderTheme, side: CGFloat, glyph: Bool? = nil, link: Bool = false) -> NSImage {
+    static func image(_ theme: FolderTheme, side: CGFloat, glyph: Bool? = nil, link: Bool = false, tint: FolderTint? = nil) -> NSImage {
+        let tint = tint ?? .current
         let withGlyph = glyph ?? (side >= minimumGlyphSide)
-        let key = "\(FolderTint.currentID)|\(theme)|\(Int(side.rounded()))|\(withGlyph)|\(link)" as NSString
+        let tintKey = theme == .plain ? tint.cacheKey : tint.id
+        let key = "\(tintKey)|\(theme)|\(Int(side.rounded()))|\(withGlyph)|\(link)" as NSString
         if let hit = cache.object(forKey: key) { return hit }
-        let image = render(theme, side: side, glyph: withGlyph, link: link)
+        let image = render(theme, side: side, glyph: withGlyph, link: link, tint: tint)
         cache.setObject(image, forKey: key)
         return image
     }
 
-    private static func render(_ theme: FolderTheme, side: CGFloat, glyph: Bool, link: Bool) -> NSImage {
+    private static func render(_ theme: FolderTheme, side: CGFloat, glyph: Bool, link: Bool, tint: FolderTint) -> NSImage {
         let backing = NSScreen.main?.backingScaleFactor ?? 2
         let px = max(1, Int((side * backing).rounded()))
         guard let rep = NSBitmapImageRep(
@@ -144,7 +163,7 @@ enum ThemedFolderIcon {
         let u = full / 110
         ctx.translateBy(x: (full - 104 * u) / 2 - 8 * u, y: (full - 88 * u) / 2 - 8 * u)
         ctx.scaleBy(x: u, y: u)
-        draw(theme, in: ctx, shadowScale: u, glyph: glyph, link: link)
+        draw(theme, in: ctx, shadowScale: u, glyph: glyph, link: link, tint: tint)
         NSGraphicsContext.restoreGraphicsState()
 
         let image = NSImage(size: NSSize(width: side, height: side))
@@ -157,8 +176,8 @@ enum ThemedFolderIcon {
         return CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: stops.map { $0.0 })!
     }
 
-    private static func draw(_ theme: FolderTheme, in ctx: CGContext, shadowScale: CGFloat, glyph: Bool, link: Bool) {
-        let (light, dark) = theme.colors
+    private static func draw(_ theme: FolderTheme, in ctx: CGContext, shadowScale: CGFloat, glyph: Bool, link: Bool, tint: FolderTint) {
+        let (light, dark) = theme.colors(tint: tint)
         let all: CGGradientDrawingOptions = [.drawsBeforeStartLocation, .drawsAfterEndLocation]
 
         // Back of the folder with its tab, darker than the glass in front. It also casts the soft shadow.
