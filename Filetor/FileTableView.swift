@@ -11,6 +11,7 @@ struct FileTableView: NSViewRepresentable {
     let items: [FileItem]
     let selection: Set<URL>
     let sortOrder: [KeyPathComparator<FileItem>]
+    let nameLeadingInset: CGFloat
     let scale: CGFloat
     let striped: Bool
     let compact: Bool
@@ -106,7 +107,8 @@ struct FileTableView: NSViewRepresentable {
         c.parent = self
         guard let table = c.table else { return }
 
-        let settings = [scale, striped ? 1 : 0, compact ? 1 : 0, iconSize, showExtensions ? 1 : 0, previews ? 1 : 0, themed ? 1 : 0, CGFloat(tint)]
+        let settings = [scale, striped ? 1 : 0, compact ? 1 : 0, iconSize, showExtensions ? 1 : 0,
+                        previews ? 1 : 0, themed ? 1 : 0, CGFloat(tint), nameLeadingInset, pane.treeActive ? 1 : 0]
         let settingsChanged = settings != c.lastSettings
         let itemsChanged = items != c.items
         c.lastSettings = settings
@@ -160,7 +162,7 @@ struct FileTableView: NSViewRepresentable {
         let rows = IndexSet(items.indices.filter { selection.contains(items[$0].url) })
         if table.selectedRowIndexes != rows { table.selectRowIndexes(rows, byExtendingSelection: false) }
         c.syncing = false
-        c.styleHeaders()
+        if settingsChanged { c.styleHeaders() }
     }
 
     // MARK: Coordinator
@@ -440,16 +442,31 @@ struct FileTableView: NSViewRepresentable {
             return image
         }
 
+        private static let textLeadingInset: CGFloat = 6
+        private static let textTrailingInset: CGFloat = 8
+
+        private var rowFont: NSFont {
+            .systemFont(ofSize: (13 + max(0, parent.iconSize - 17) * 0.2) * parent.scale)
+        }
+
+        private var iconSide: CGFloat { parent.iconSize * parent.scale }
+        private var disclosureLeadingInset: CGFloat { parent.nameLeadingInset + 4 }
+        private var disclosureWidth: CGFloat { 16 * parent.scale }
+
+        private var nameIconLeadingInset: CGFloat {
+            parent.pane.treeActive ? disclosureLeadingInset + disclosureWidth + 2 : parent.nameLeadingInset + 8
+        }
+
         func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
             guard let col = tableColumn, row < items.count else { return nil }
             let item = items[row]
             let s = parent.scale
-            let font = NSFont.systemFont(ofSize: (13 + max(0, parent.iconSize - 17) * 0.2) * s)
             let id = col.identifier
 
             let cell = NSTableCellView()
             let text = NSTextField(labelWithString: "")
-            text.font = font
+            text.font = rowFont
+            text.alignment = col.headerCell.alignment
             text.lineBreakMode = .byTruncatingTail
             text.translatesAutoresizingMaskIntoConstraints = false
             cell.addSubview(text)
@@ -460,7 +477,6 @@ struct FileTableView: NSViewRepresentable {
                 let icon = NSImageView()
                 icon.imageScaling = .scaleProportionallyUpOrDown
                 icon.image = Self.rowIcon(for: item)
-                let iconSide = parent.iconSize * s
                 if parent.themed, let style = ThemedFolderIcon.style(for: item) {
                     icon.image = ThemedFolderIcon.image(style.theme, side: iconSide, link: style.link)
                 }
@@ -472,10 +488,9 @@ struct FileTableView: NSViewRepresentable {
                 cell.imageView = icon
                 text.stringValue = item.displayName(showExtension: parent.showExtensions)
                 // In the plain list, folders open in place: a small arrow in front of the icon, one step in per level.
-                var iconLeading: CGFloat = 8
+                let indentation = CGFloat(parent.pane.level(of: item.url)) * 18 * s
                 if parent.pane.treeActive {
-                    let x0 = 4 + CGFloat(parent.pane.level(of: item.url)) * 18 * s
-                    iconLeading = x0 + 16 * s + 2
+                    let x0 = disclosureLeadingInset + indentation
                     if item.expandable, parent.pane.loading.contains(item.url) {
                         let spinner = NSProgressIndicator()
                         spinner.style = .spinning
@@ -506,13 +521,13 @@ struct FileTableView: NSViewRepresentable {
                         NSLayoutConstraint.activate([
                             arrow.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: x0),
                             arrow.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
-                            arrow.widthAnchor.constraint(equalToConstant: 16 * s),
+                            arrow.widthAnchor.constraint(equalToConstant: disclosureWidth),
                             arrow.heightAnchor.constraint(equalToConstant: 16 * s),
                         ])
                     }
                 }
                 NSLayoutConstraint.activate([
-                    icon.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: iconLeading),
+                    icon.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: nameIconLeadingInset + indentation),
                     icon.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
                     icon.widthAnchor.constraint(equalToConstant: iconSide),
                     icon.heightAnchor.constraint(equalToConstant: iconSide),
@@ -529,22 +544,29 @@ struct FileTableView: NSViewRepresentable {
                 text.stringValue = names.joined(separator: " ")
                 text.textColor = .secondaryLabelColor
                 cell.toolTip = item.tags.isEmpty ? nil : item.tags.joined(separator: ", ")
-                var leading = text.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 4)
+                var trailing = text.trailingAnchor.constraint(lessThanOrEqualTo: cell.trailingAnchor, constant: -Self.textTrailingInset)
                 if !colors.isEmpty {
                     let dots = TagDotsView(colors: colors, scale: s)
                     dots.translatesAutoresizingMaskIntoConstraints = false
                     cell.addSubview(dots)
+                    let dotsLeading = names.isEmpty
+                        ? dots.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: Self.textLeadingInset)
+                        : dots.leadingAnchor.constraint(equalTo: text.trailingAnchor, constant: 5)
                     NSLayoutConstraint.activate([
-                        dots.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 4),
+                        dotsLeading,
                         dots.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
                         dots.widthAnchor.constraint(equalToConstant: dots.contentWidth),
                         dots.heightAnchor.constraint(equalToConstant: 14 * s),
                     ])
-                    leading = text.leadingAnchor.constraint(equalTo: dots.trailingAnchor, constant: names.isEmpty ? 0 : 5)
+                    if !names.isEmpty {
+                        trailing = dots.trailingAnchor.constraint(lessThanOrEqualTo: cell.trailingAnchor, constant: -Self.textTrailingInset)
+                        trailing.priority = .defaultHigh
+                        text.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+                    }
                 }
                 NSLayoutConstraint.activate([
-                    leading,
-                    text.trailingAnchor.constraint(lessThanOrEqualTo: cell.trailingAnchor, constant: -8),
+                    text.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: Self.textLeadingInset),
+                    trailing,
                     text.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
                 ])
             case "size":
@@ -554,7 +576,6 @@ struct FileTableView: NSViewRepresentable {
                     text.stringValue = ByteCountFormatter.string(fromByteCount: item.size, countStyle: .file)
                 }
                 text.textColor = .secondaryLabelColor
-                text.alignment = .right
                 pin(text, in: cell)
             case "folder":
                 text.stringValue = item.folder
@@ -577,8 +598,8 @@ struct FileTableView: NSViewRepresentable {
 
         private func pin(_ text: NSTextField, in cell: NSView) {
             NSLayoutConstraint.activate([
-                text.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 4),
-                text.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -8),
+                text.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: Self.textLeadingInset),
+                text.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -Self.textTrailingInset),
                 text.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
             ])
         }
@@ -604,8 +625,31 @@ struct FileTableView: NSViewRepresentable {
         func styleHeaders() {
             guard let table else { return }
             let active = table.sortDescriptors.first?.key
+            let rowLabel = NSTextField(labelWithString: "")
+            rowLabel.font = rowFont
             for col in table.tableColumns {
-                col.headerCell.textColor = col.identifier.rawValue == active ? .labelColor : NSColor.labelColor.withAlphaComponent(0.45)
+                let id = col.identifier.rawValue
+                let cell = col.headerCell
+                let color = id == active ? NSColor.labelColor : NSColor.labelColor.withAlphaComponent(0.45)
+                cell.textColor = color
+
+                let paragraph = NSMutableParagraphStyle()
+                paragraph.alignment = cell.alignment
+                paragraph.lineBreakMode = cell.lineBreakMode
+
+                // Header cells and row labels have their own text margins inside their frames.
+                let rowBounds = NSRect(x: 0, y: 0, width: col.width, height: table.rowHeight)
+                let headerBounds = NSRect(x: 0, y: 0, width: col.width, height: table.headerView?.bounds.height ?? table.rowHeight)
+                let rowText = rowLabel.cell?.titleRect(forBounds: rowBounds) ?? rowBounds
+                let headerText = cell.titleRect(forBounds: headerBounds)
+                let leadingEdge = id == "name" ? nameIconLeadingInset : Self.textLeadingInset + rowText.minX
+                paragraph.firstLineHeadIndent = max(0, leadingEdge - headerText.minX)
+                paragraph.tailIndent = min(0, rowText.maxX - Self.textTrailingInset - headerText.maxX)
+
+                let title = NSMutableAttributedString(attributedString: cell.attributedStringValue)
+                title.addAttributes([.paragraphStyle: paragraph, .foregroundColor: color],
+                                    range: NSRange(location: 0, length: title.length))
+                cell.attributedStringValue = title
             }
             table.headerView?.needsDisplay = true
         }

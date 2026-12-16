@@ -15,6 +15,7 @@ struct FileListView: View {
     @AppStorage("folderColor") private var folderColor = "multi"
     @State private var freeText = ""
     var isActive = false
+    var isBesideSidebar = false
     var onNewTab: () -> Void = {}
 
     /// Icon size in the icon view follows the Row size slider (14...40 maps to 32...128).
@@ -93,6 +94,7 @@ struct FileListView: View {
             items: pane.sortedItems,
             selection: pane.selection,
             sortOrder: pane.sortOrder,
+            nameLeadingInset: isBesideSidebar ? 4 : 0,
             scale: scale,
             striped: striped,
             compact: false,
