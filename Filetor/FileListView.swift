@@ -15,7 +15,7 @@ struct FileListView: View {
     @AppStorage("themedFolders") private var themedFolders = false
     @AppStorage("folderColor") private var folderColor = "multi"
     @AppStorage("hiddenSidebarSections") private var hiddenSidebarSections = ""
-    @State private var freeText = ""
+    @State private var freeSpace: (url: URL, text: String)?
     @FocusState private var fileAreaFocused: Bool
     var isActive = false
     var isBesideSidebar = false
@@ -28,8 +28,13 @@ struct FileListView: View {
 
     var body: some View {
         let _ = foldersFirst   // re-sort the lists as soon as the setting changes
+        let freeSpaceURL = statusBar && !pane.showsNetwork && pane.tagFilter == nil && !pane.searchActive
+            ? pane.currentURL : nil
         VStack(alignment: .leading, spacing: 0) {
-            BreadcrumbBar(pane: pane, app: app, onNewTab: onNewTab)
+            PaneHeader(
+                pane: pane, app: app, status: statusBar || pane.searchActive ? statusText : nil,
+                onNewTab: onNewTab
+            )
             Group {
                 if isActive {
                     Rectangle()
@@ -45,33 +50,13 @@ struct FileListView: View {
             }
             AIQueryBar(pane: pane, scale: scale)
             table
-            if statusBar || pane.searchActive {
-                let status = statusText
-                Divider()
-                HStack(spacing: 10) {
-                    if pane.searching { ProgressView().controlSize(.small) }
-                    Text(status)
-                        .lineLimit(1)
-                        .help(status)
-                    if pane.searching {
-                        Button("Stop") { pane.stopSearch() }
-                            .controlSize(.small)
-                            .fixedSize()
-                    }
-                }
-                .font(.system(size: 13 * scale))
-                .foregroundStyle(Color.primary.opacity(0.55))
-                .padding(.horizontal, 8)
-                .padding(.vertical, 7 * scale)
-                .frame(minWidth: 0, maxWidth: .infinity)
-                .background(Color.primary.opacity(0.025))
-            }
         }
-        .task(id: pane.currentURL) {
+        .task(id: freeSpaceURL) {
+            guard let url = freeSpaceURL else { return }
             while !Task.isCancelled {
-                let url = pane.currentURL
                 let text = await Task.detached(priority: .utility) { Self.readFreeSpace(url) }.value
-                if freeText != text { freeText = text }
+                guard !Task.isCancelled else { return }
+                if freeSpace?.url != url || freeSpace?.text != text { freeSpace = (url, text) }
                 try? await Task.sleep(for: .seconds(10))
             }
         }
@@ -174,22 +159,63 @@ struct FileListView: View {
             return n == 1 ? "1 server" : "\(n) servers"
         }
         if let tag = pane.tagFilter {
-            let n = pane.sortedItems.count
-            let count = n == 1 ? "1 item" : "\(n) items"
-            return (pane.tagSearching ? "Searching, " : "") + (pane.savedSearchID != nil ? "\(count) in \(tag)" : "\(count) tagged \(tag)")
+            let items = pane.sortedItems
+            let count = items.count == 1 ? "1 item" : "\(items.count.formatted()) items"
+            let results = pane.savedSearchID != nil ? "\(count) in \(tag)" : "\(count) tagged \(tag)"
+            let selected = selectionStatus(in: items).map { ", " + $0 } ?? ""
+            return (pane.tagSearching ? "Searching, " : "") + results + selected
         }
         if pane.searchActive {
             let n = pane.searchResults.count
-            let results = n == 1 ? "1 result" : "\(n) results"
+            let results = n == 1 ? "1 result" : "\(n.formatted()) results"
             let folders = pane.foldersScanned.formatted()
-            return pane.searching ? "\(results), searching (\(folders) folders)" : "\(results) in \(folders) folders"
+            let progress = pane.searching ? "\(results), searching (\(folders) folders)" : "\(results) in \(folders) folders"
+            return progress + (selectionStatus(in: pane.searchResults).map { ", " + $0 } ?? "")
         }
-        let total = pane.sortedItems.count
-        let selected = pane.selection.count
-        let items = total == 1 ? "1 item" : "\(total) items"
-        var text = selected > 0 ? "\(selected) of \(items) selected" : items
-        let free = freeText
-        if !free.isEmpty { text += ", " + free }
+
+        let items: [FileItem]
+        let total: Int
+        if pane.viewMode == 2, let column = pane.columnSelection, pane.selection == [column.item.url] {
+            items = [column.item]
+            total = column.count
+        } else {
+            items = pane.sortedItems
+            total = items.count
+        }
+        let count = total == 1 ? "1 item" : "\(total.formatted()) items"
+        let status = selectionStatus(in: items, total: total) ?? count
+        if let freeSpace, freeSpace.url == pane.currentURL, !freeSpace.text.isEmpty {
+            return status + ", " + freeSpace.text
+        }
+        return status
+    }
+
+    private func selectionStatus(in items: [FileItem], total: Int? = nil) -> String? {
+        let selection = pane.selection
+        guard !selection.isEmpty else { return nil }
+        var text = selection.count.formatted()
+        if let total { text += " of \(total.formatted())" }
+        text += " selected"
+
+        var remaining = selection
+        var bytes: Int64 = 0
+        for item in items where !item.isDirectory || item.sizeCalculated {
+            guard remaining.remove(item.url) != nil else { continue }
+            bytes += item.size
+        }
+        // Columns and search results can carry a separate copy of a folder listed in the pane.
+        if !remaining.isEmpty {
+            for item in pane.items where item.sizeCalculated {
+                guard remaining.remove(item.url) != nil else { continue }
+                bytes += item.size
+            }
+        }
+
+        let sizedCount = selection.count - remaining.count
+        if sizedCount > 0 {
+            let size = ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+            text += remaining.isEmpty ? " (\(size))" : " (\(size) for \(sizedCount.formatted()) of \(selection.count.formatted()))"
+        }
         return text
     }
 }

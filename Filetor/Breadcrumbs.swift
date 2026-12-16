@@ -1,9 +1,10 @@
 import SwiftUI
 
-/// Clickable path above each pane, Paths style. The + at the right opens a new tab.
-struct BreadcrumbBar: View {
+/// Clickable path and status above the file list.
+struct PaneHeader: View {
     let pane: PaneModel
     let app: AppModel
+    let status: String?
     let onNewTab: () -> Void
     @AppStorage("textSize") private var textSize = 1
     @AppStorage("themedFolders") private var themedFolders = false
@@ -43,23 +44,19 @@ struct BreadcrumbBar: View {
         return v
     }
 
-    /// Cloud provider folder (iCloud Drive, Google Drive, ...) the pane is in, if any. Its crumbs start at the provider.
-    private var cloudRoot: CloudLocation? { CloudLocation.containing(pane.currentURL) }
-
-    private var rootIcon: String {
-        if let c = cloudRoot { return c.icon }
-        guard let v = volumeRoot else { return "internaldrive" }
-        let local = (try? v.resourceValues(forKeys: [.volumeIsLocalKey]))?.volumeIsLocal ?? true
-        return local ? "externaldrive" : "externaldrive.connected.to.line.below"
+    private var root: (url: URL, name: String, icon: String, ejectable: Bool) {
+        if let cloud = CloudLocation.containing(pane.currentURL) {
+            return (cloud.url, cloud.name, cloud.icon, false)
+        }
+        if let volume = volumeRoot {
+            let local = (try? volume.resourceValues(forKeys: [.volumeIsLocalKey]))?.volumeIsLocal ?? true
+            let icon = local ? "externaldrive" : "externaldrive.connected.to.line.below"
+            return (volume, volume.lastPathComponent, icon, true)
+        }
+        return (URL(filePath: "/"), FileManager.default.displayName(atPath: "/"), "internaldrive", false)
     }
 
-    private var rootName: String {
-        if let c = cloudRoot { return c.name }
-        return volumeRoot?.lastPathComponent ?? FileManager.default.displayName(atPath: "/")
-    }
-
-    private var crumbs: [URL] {
-        let base = cloudRoot?.url ?? volumeRoot ?? URL(filePath: "/")
+    private func crumbs(from base: URL) -> [URL] {
         var list: [URL] = [base]
         var cur = base
         let skip = base.standardizedFileURL.pathComponents.count
@@ -71,7 +68,7 @@ struct BreadcrumbBar: View {
     }
 
     /// Right-click menu of a crumb (folder or disk in the path).
-    @ViewBuilder private func crumbMenu(_ url: URL, isRoot: Bool) -> some View {
+    @ViewBuilder private func crumbMenu(_ url: URL, ejectable: Bool) -> some View {
         let ownGroup = app.groups.first { g in g.tabs.contains { $0 === pane } }
         let otherGroup = app.groups.first { $0 !== ownGroup }
         Button("Open") { pane.navigate(to: url) }
@@ -95,68 +92,46 @@ struct BreadcrumbBar: View {
         }
         Divider()
         Button("Add to Favorites") { app.favorites.insert([url], before: nil) }
-        if isRoot, let v = volumeRoot {
+        if ejectable {
             Divider()
-            Button("Eject") { app.eject(v) }
+            Button("Eject") { app.eject(url) }
         }
     }
 
     var body: some View {
+        let location = root
         HStack(spacing: 0) {
-            ScrollViewReader { proxy in
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 0) {
-                Color.clear.frame(width: 0, height: 1).id("start")
-                HStack(spacing: 6 * s) {
-                    ForEach(Array(crumbs.enumerated()), id: \.offset) { i, url in
-                        if i > 0 {
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 9 * s, weight: .semibold))
-                                .foregroundStyle(Color.primary.opacity(0.35))
+            Button { pane.navigate(to: location.url) } label: {
+                Image(systemName: location.icon)
+                    .font(.system(size: 26 * s))
+                    .foregroundStyle(Color.primary.opacity(0.55))
+                    .frame(width: 32 * s)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(location.name)
+            .contextMenu { crumbMenu(location.url, ejectable: location.ejectable) }
+            .padding(.leading, 14)
+
+            VStack(alignment: .leading, spacing: 2 * s) {
+                pathBar(base: location.url, name: location.name, ejectable: location.ejectable)
+                if let status {
+                    HStack(spacing: 10) {
+                        if pane.searching { ProgressView().controlSize(.small) }
+                        Text(status)
+                            .lineLimit(1)
+                            .help(status)
+                        if pane.searching {
+                            Button("Stop") { pane.stopSearch() }
+                                .controlSize(.small)
+                                .fixedSize()
                         }
-                        Button { pane.navigate(to: url) } label: {
-                            HStack(spacing: 5 * s) {
-                                if i == 0 {
-                                    Image(systemName: rootIcon)
-                                        .font(.system(size: 12 * s))
-                                        .foregroundStyle(Color.primary.opacity(0.55))
-                                } else {
-                                    Image(nsImage: crumbIcon(url))
-                                        .resizable()
-                                        .interpolation(.high)
-                                        .frame(width: 15 * s, height: 15 * s)
-                                }
-                                Text(i == 0 ? rootName : url.lastPathComponent)
-                                    .font(.system(size: 14 * s))
-                                    .lineLimit(1)
-                            }
-                        }
-                        .buttonStyle(.plain)
-                        .contextMenu { crumbMenu(url, isRoot: i == 0) }
-                        .id(i)
                     }
+                    .font(.system(size: 13 * s))
+                    .foregroundStyle(Color.primary.opacity(0.55))
+                    .padding(.leading, 8 * s)
                 }
-                .padding(.horizontal, 14)
-                Color.clear.frame(width: 0, height: 1).id("end")
-                }
-                .background(GeometryReader { g in
-                    Color.clear.onChange(of: g.size.width, initial: true) { _, w in contentWidth = w; align(proxy) }
-                })
             }
-            .background(GeometryReader { g in
-                Color.clear.onChange(of: g.size.width, initial: true) { _, w in viewWidth = w; align(proxy) }
-            })
-            // Soft fade at the left edge, so a long path that scrolls under it never ends hard against the border.
-            .mask(
-                HStack(spacing: 0) {
-                    LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing)
-                        .frame(width: 24 * s)
-                    Rectangle()
-                }
-            )
-            .onChange(of: pane.currentURL) { _, _ in align(proxy) }
-            }
-            .help(pane.currentURL.path)
+
             Button(action: onNewTab) {
                 Image(systemName: "plus")
                     .font(.system(size: 14 * s))
@@ -168,7 +143,62 @@ struct BreadcrumbBar: View {
             .focusEffectDisabled()
             .help("New Tab")
         }
-        .frame(height: 44 * s)
+        .padding(.vertical, 4 * s)
+        .frame(minHeight: 44 * s)
+    }
+
+    private func pathBar(base: URL, name: String, ejectable: Bool) -> some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 0) {
+                    Color.clear.frame(width: 0, height: 1).id("start")
+                    HStack(spacing: 6 * s) {
+                        ForEach(Array(crumbs(from: base).enumerated()), id: \.element) { index, url in
+                            if index > 0 {
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 9 * s, weight: .semibold))
+                                    .foregroundStyle(Color.primary.opacity(0.35))
+                                    .accessibilityHidden(true)
+                            }
+                            Button { pane.navigate(to: url) } label: {
+                                HStack(spacing: 5 * s) {
+                                    if index > 0 {
+                                        Image(nsImage: crumbIcon(url))
+                                            .resizable()
+                                            .interpolation(.high)
+                                            .frame(width: 15 * s, height: 15 * s)
+                                    }
+                                    Text(index == 0 ? name : url.lastPathComponent)
+                                        .font(.system(size: 14 * s))
+                                        .lineLimit(1)
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .contextMenu { crumbMenu(url, ejectable: index == 0 && ejectable) }
+                        }
+                    }
+                    .padding(.leading, 8 * s)
+                    .padding(.trailing, 14)
+                    Color.clear.frame(width: 0, height: 1).id("end")
+                }
+                .background(GeometryReader { g in
+                    Color.clear.onChange(of: g.size.width, initial: true) { _, w in contentWidth = w; align(proxy) }
+                })
+            }
+            .background(GeometryReader { g in
+                Color.clear.onChange(of: g.size.width, initial: true) { _, w in viewWidth = w; align(proxy) }
+            })
+            .mask {
+                HStack(spacing: 0) {
+                    LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing)
+                        .frame(width: 12 * s)
+                    Rectangle()
+                }
+            }
+            .onChange(of: pane.currentURL) { _, _ in align(proxy) }
+        }
+        .frame(height: 19 * s)
+        .help(pane.currentURL.path)
     }
 }
 

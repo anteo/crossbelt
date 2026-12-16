@@ -122,6 +122,8 @@ final class PaneModel: Identifiable {
     }
     /// 0 = list, 1 = icons, 2 = columns (columns not built yet, shows the list)
     var viewMode = 0
+    /// Selection metadata from the active column, whose files may be outside the pane's current folder.
+    var columnSelection: (item: FileItem, count: Int)?
     var fileAreaFocusRequest = 0
     var showHidden = UserDefaults.standard.bool(forKey: "showHidden")
 
