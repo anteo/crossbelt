@@ -384,10 +384,14 @@ struct GoToFolderPopup: View {
             app.goToPrefill = nil
             initialText = prefill ?? abbreviated(app.active.currentURL.path) + "/"
             text = initialText
-            focused = true
-            if prefill != nil {
-                // The caret goes after "smb://" instead of the whole text being selected.
-                placeCaretAtEnd()
+            // Let the menu key equivalent finish dispatching before focusing the new field.
+            DispatchQueue.main.async {
+                guard app.showGoTo else { return }
+                focused = true
+                if prefill != nil {
+                    // The caret goes after "smb://" instead of the whole text being selected.
+                    placeCaretAtEnd()
+                }
             }
             withAnimation(.easeOut(duration: 0.16)) { appeared = true }
         }
