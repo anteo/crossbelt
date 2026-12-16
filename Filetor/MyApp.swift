@@ -40,6 +40,9 @@ struct WindowRoot: View {
 struct FiletorCommands: Commands {
     @FocusedValue(\.appModel) private var focused: AppModel?
     @AppStorage("hiddenSidebarSections") private var hiddenSidebarSections = ""
+    @AppStorage("textSize") private var textSize = 1
+
+    private var scaleIndex: Int { UIScale.clampedIndex(textSize) }
 
     var body: some Commands {
         CommandGroup(after: .newItem) {
@@ -79,6 +82,12 @@ struct FiletorCommands: Commands {
             }
         }
         CommandGroup(after: .toolbar) {
+            Button("Increase Interface Size") { textSize = UIScale.clampedIndex(scaleIndex + 1) }
+                .keyboardShortcut("+", modifiers: .command)
+                .disabled(scaleIndex == UIScale.factors.count - 1)
+            Button("Decrease Interface Size") { textSize = UIScale.clampedIndex(scaleIndex - 1) }
+                .keyboardShortcut("-", modifiers: .command)
+                .disabled(scaleIndex == 0)
             if let app = focused {
                 Button(app.showInfo ? "Hide Info Panel" : "Show Info Panel") { app.showInfo.toggle() }
                     .keyboardShortcut("i", modifiers: [.command, .option])

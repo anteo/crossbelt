@@ -129,7 +129,12 @@ struct FileTableView: NSViewRepresentable {
         // A larger icon makes the row taller. At the default size the rows stay as they were.
         // The row grows with the icon and keeps some air above and below: 8 pt at the default size, 0.4 pt more per extra point.
         let rowPadding = 8 + max(0, iconSize - 17) * 0.4
-        table.rowHeight = max((compact ? 20 : 25) * scale, iconSize > 17 ? (iconSize + rowPadding) * scale : 0)
+        let rowHeight = max((compact ? 20 : 25) * scale, iconSize > 17 ? (iconSize + rowPadding) * scale : 0)
+        if table.rowHeight != rowHeight {
+            table.rowHeight = rowHeight
+            // Redraw the alternating background below the last file at the new row height.
+            table.needsDisplay = true
+        }
 
         c.syncing = true
         if let first = sortOrder.first {

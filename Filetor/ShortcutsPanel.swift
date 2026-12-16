@@ -58,6 +58,8 @@ enum Shortcuts {
             ("Synchronize", "—"),
         ]),
         ShortcutGroup(title: "View", entries: [
+            ("Increase Interface Size", "⌘ +"),
+            ("Decrease Interface Size", "⌘ −"),
             ("Show or Hide Info Panel", "⌥ ⌘ I"),
             ("Actions", "⌘ K"),
             ("Keyboard Shortcuts", "⌥ ⌘ K"),
