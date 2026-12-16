@@ -203,11 +203,13 @@ struct PaneContainer: View {
 
     var body: some View {
         let group = app.groups[index]
-        VStack(spacing: 0) {
+        VStack(alignment: .leading, spacing: 0) {
             if group.tabs.count > 1 { TabStrip(group: group) }
             FileListView(pane: group.current, app: app, isActive: app.dual && app.activeIndex == index, onNewTab: { group.newTab() })
         }
-        .frame(minWidth: 280)
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+        .clipped()
+        .contentShape(Rectangle())
         .simultaneousGesture(TapGesture().onEnded { app.activeIndex = index })
     }
 }
@@ -254,23 +256,24 @@ struct TabStrip: View {
 
 struct DualPaneView: View {
     let app: AppModel
-    @State private var ratio: Double = 0.5
+    @State private var ratio: CGFloat = 0.5
 
-    private let handle: CGFloat = 7
-    private let minPane: CGFloat = 280
+    private let handleWidth: CGFloat = 7
+    private let minPaneWidth: CGFloat = 280
 
     var body: some View {
         GeometryReader { geo in
-            let usable = max(geo.size.width - handle, 1)
             if app.dual {
-                let lo = min(minPane / usable, 0.5)
-                let r = min(max(ratio, lo), 1 - lo)
+                let dividerWidth = min(handleWidth, geo.size.width)
+                let usableWidth = geo.size.width - dividerWidth
+                let minRatio = minPaneWidth / max(usableWidth, 2 * minPaneWidth)
+                let leftWidth = usableWidth * min(max(ratio, minRatio), 1 - minRatio)
                 HStack(spacing: 0) {
                     PaneContainer(app: app, index: 0)
-                        .frame(width: usable * r)
+                        .frame(width: leftWidth)
                     Rectangle()
                         .fill(Color.clear)
-                        .frame(width: handle)
+                        .frame(width: dividerWidth)
                         .overlay { Divider() }
                         .contentShape(Rectangle())
                         .onHover { inside in
@@ -279,12 +282,14 @@ struct DualPaneView: View {
                         .gesture(
                             DragGesture(minimumDistance: 1, coordinateSpace: .named("dualSplit"))
                                 .onChanged { v in
-                                    ratio = min(max((v.location.x - handle / 2) / usable, lo), 1 - lo)
+                                    guard minRatio < 0.5 else { return }
+                                    let dragRatio = (v.location.x - dividerWidth / 2) / usableWidth
+                                    ratio = min(max(dragRatio, minRatio), 1 - minRatio)
                                 }
                         )
                         .onTapGesture(count: 2) { ratio = 0.5 }
                     PaneContainer(app: app, index: 1)
-                        .frame(width: usable * (1 - r))
+                        .frame(width: usableWidth - leftWidth)
                 }
                 .coordinateSpace(name: "dualSplit")
             } else {
