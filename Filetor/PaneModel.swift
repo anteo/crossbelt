@@ -7,6 +7,11 @@ final class PaneModel: Identifiable {
     var currentURL: URL = FileManager.default.homeDirectoryForCurrentUser
     var items: [FileItem] = []
     var selection = Set<URL>()
+    private var enclosingFolderSelection: URL?
+    var folderToReveal: URL? {
+        guard let enclosingFolderSelection, selection.contains(enclosingFolderSelection) else { return nil }
+        return enclosingFolderSelection
+    }
     /// Kept between launches: the sort stays as the user last set it, in every pane and tab.
     var sortOrder: [KeyPathComparator<FileItem>] = PaneModel.savedSortOrder() {
         didSet {
@@ -226,7 +231,7 @@ final class PaneModel: Identifiable {
         load()
     }
 
-    func navigate(to url: URL) {
+    func navigate(to url: URL, selecting child: URL? = nil) {
         showsNetwork = false
         let target = url.standardizedFileURL
         if tagFilter != nil {
@@ -240,7 +245,7 @@ final class PaneModel: Identifiable {
         filter = ""
         aiQuery = nil
         aiMessage = nil
-        loadInBackground()
+        loadInBackground(selecting: child)
     }
 
     func goBack() {
@@ -263,7 +268,8 @@ final class PaneModel: Identifiable {
 
     func goUp() {
         guard canGoUp else { return }
-        navigate(to: currentURL.deletingLastPathComponent())
+        let child = currentURL
+        navigate(to: child.deletingLastPathComponent(), selecting: child)
     }
 
     func open(_ urls: Set<URL>) {
@@ -292,12 +298,14 @@ final class PaneModel: Identifiable {
 
     /// Opens the folder shown now without blocking the window: it is read off the main thread, and the old rows
     /// stay until the new ones are ready. A network disk (especially while it is busy with a copy) can take seconds.
-    func loadInBackground() {
+    func loadInBackground(selecting child: URL? = nil) {
         selection.removeAll()
+        enclosingFolderSelection = nil
         loadGeneration += 1
         let generation = loadGeneration
         let dir = currentURL
         let hidden = showHidden
+        let childPath = child?.standardizedFileURL.path
         // A quick folder keeps the old rows until the new ones arrive (no flicker); a slow one clears the list
         // so the old rows are not shown under the new path.
         Task { [weak self] in
@@ -322,6 +330,10 @@ final class PaneModel: Identifiable {
                 errorMessage = error
             } else {
                 items = listing.items
+                if let childPath, let child = listing.items.first(where: { $0.url.path == childPath }) {
+                    selection = [child.url]
+                    enclosingFolderSelection = child.url
+                }
                 rebuildChildren()
                 TagStore.shared.remember(items.flatMap(\.tags))
                 lastSignature = listing.signature

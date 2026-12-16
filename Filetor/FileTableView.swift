@@ -10,6 +10,7 @@ struct FileTableView: NSViewRepresentable {
     let app: AppModel
     let items: [FileItem]
     let selection: Set<URL>
+    let folderToReveal: URL?
     let sortOrder: [KeyPathComparator<FileItem>]
     let scale: CGFloat
     let striped: Bool
@@ -159,6 +160,12 @@ struct FileTableView: NSViewRepresentable {
         }
         let rows = IndexSet(items.indices.filter { selection.contains(items[$0].url) })
         if table.selectedRowIndexes != rows { table.selectRowIndexes(rows, byExtendingSelection: false) }
+        if c.lastFolderToReveal != folderToReveal {
+            c.lastFolderToReveal = folderToReveal
+            if let folderToReveal, let row = items.firstIndex(where: { $0.url == folderToReveal }) {
+                table.scrollRowToVisible(row)
+            }
+        }
         c.syncing = false
         c.styleHeaders()
     }
@@ -171,6 +178,7 @@ struct FileTableView: NSViewRepresentable {
         weak var table: NSTableView?
         var items: [FileItem] = []
         var lastSettings: [CGFloat] = []
+        var lastFolderToReveal: URL?
         var syncing = false
 
         private var lastClipWidth: CGFloat = 0
