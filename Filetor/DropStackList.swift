@@ -6,7 +6,9 @@ import AppKit
 struct DropStackList: NSViewRepresentable {
     let urls: [URL]
     let scale: CGFloat
+    let focusRequest: Int
     let onTab: () -> Bool
+    let onFocusChange: (Bool) -> Void
     let onRemove: (Set<URL>) -> Void
 
     static func rowHeight(_ s: CGFloat) -> CGFloat { 24 * s }
@@ -14,6 +16,26 @@ struct DropStackList: NSViewRepresentable {
     final class StackTable: NSTableView {
         var onDelete: (() -> Void)?
         var onTab: (() -> Bool)?
+        var onFocusChange: ((Bool) -> Void)?
+
+        override func becomeFirstResponder() -> Bool {
+            guard super.becomeFirstResponder() else { return false }
+            reportFocusChange()
+            return true
+        }
+
+        override func resignFirstResponder() -> Bool {
+            guard super.resignFirstResponder() else { return false }
+            reportFocusChange()
+            return true
+        }
+
+        private func reportFocusChange() {
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                onFocusChange?(window?.firstResponder === self)
+            }
+        }
 
         override func keyDown(with event: NSEvent) {
             if event.isPlainTab, event.isARepeat || onTab?() == true { return }
@@ -34,6 +56,8 @@ struct DropStackList: NSViewRepresentable {
         table.allowsMultipleSelection = true
         table.allowsEmptySelection = true
         table.intercellSpacing = .zero
+        table.focusRingType = .none
+        table.setAccessibilityLabel("Drop Stack")
         table.selectionHighlightStyle = .regular
         table.dataSource = c
         table.delegate = c
@@ -45,6 +69,7 @@ struct DropStackList: NSViewRepresentable {
         table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
         table.onDelete = { [weak c] in c?.removeSelected() }
         table.onTab = { [weak c] in c?.parent.onTab() ?? false }
+        table.onFocusChange = { [weak c] focused in c?.parent.onFocusChange(focused) }
 
         let menu = NSMenu()
         menu.addItem(withTitle: "Remove from Drop Stack", action: #selector(Coordinator.removeSelectedAction), keyEquivalent: "").target = c
@@ -61,6 +86,7 @@ struct DropStackList: NSViewRepresentable {
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         let c = context.coordinator
+        let shouldFocus = c.parent.focusRequest != focusRequest
         c.parent = self
         guard let table = c.table else { return }
         table.rowHeight = Self.rowHeight(scale)
@@ -72,6 +98,12 @@ struct DropStackList: NSViewRepresentable {
             table.selectRowIndexes(IndexSet(urls.indices.filter { keep.contains(urls[$0]) }), byExtendingSelection: false)
         } else {
             table.reloadData()
+        }
+        if shouldFocus {
+            DispatchQueue.main.async { [weak table] in
+                guard let table, let window = table.window, window.isKeyWindow else { return }
+                window.makeFirstResponder(table)
+            }
         }
     }
 

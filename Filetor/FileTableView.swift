@@ -998,6 +998,8 @@ final class QLTableView: NSTableView {
     }
 
     override func keyDown(with event: NSEvent) {
+        if event.isShiftTab, window?.firstResponder === self, let source = qlSource, !source.renaming,
+           source.parent.app.focusDropStack(from: source.parent.pane) { return }
         if event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty {
             if event.isPlainTab, let source = qlSource, source.parent.app.dual {
                 // Holding Tab after confirming a rename must not switch panes.

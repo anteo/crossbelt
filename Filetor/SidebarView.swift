@@ -10,6 +10,7 @@ struct Place: Identifiable, Hashable {
 
 struct SidebarView: View {
     let app: AppModel
+    @Environment(\.appearsActive) private var appearsActive
     @AppStorage("textSize") private var textSize = 1
     @AppStorage("themedFolders") private var themedFolders = false
     @AppStorage("folderColor") private var folderColor = "multi"
@@ -281,18 +282,25 @@ struct SidebarView: View {
     private var s: CGFloat { UIScale.value(textSize) }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14 * s) {
-                dropStack
-                ForEach(order, id: \.self) { title in
-                    sectionView(title)
+        ScrollViewReader { reader in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14 * s) {
+                    if app.isDropStackVisible(hiddenSections: hiddenRaw) {
+                        dropStack.id(AppModel.dropStackSection)
+                    }
+                    ForEach(order, id: \.self) { title in
+                        sectionView(title)
+                    }
                 }
+                .padding(.horizontal, 10)
+                .padding(.top, 4)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(.horizontal, 10)
-            .padding(.top, 4)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .scrollContentBackground(.hidden)
+            .onChange(of: app.dropStackFocusRequest) { _, _ in
+                reader.scrollTo(AppModel.dropStackSection, anchor: .top)
+            }
         }
-        .scrollContentBackground(.hidden)
         .contextMenu { sectionsMenu }
         .background(Color.primary.opacity(0.04))
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { sidebarFrame = $0 }
@@ -483,32 +491,44 @@ struct SidebarView: View {
     }
 
     @State private var dropTargeted = false
+    @State private var dropStackFocused = false
 
     private var dropStack: some View {
-        VStack(alignment: .leading, spacing: 6 * s) {
+        let urls = app.dropStack
+        let focused = dropStackFocused && appearsActive
+        let list = DropStackList(
+            urls: urls, scale: s, focusRequest: app.dropStackFocusRequest,
+            onTab: app.focusActiveFileArea, onFocusChange: { dropStackFocused = $0 },
+            onRemove: { removed in app.dropStack.removeAll { removed.contains($0) } }
+        )
+
+        return VStack(alignment: .leading, spacing: 6 * s) {
             Text("Drop Stack")
                 .font(.system(size: 11.5 * s, weight: .semibold))
                 .foregroundStyle(Color.primary.opacity(0.4))
                 .padding(.horizontal, 8)
-            if app.dropStack.isEmpty {
-                VStack(spacing: 4 * s) {
-                    Image(systemName: "square.3.layers.3d")
-                        .font(.system(size: 16 * s, weight: .light))
-                    Text("Drag files here to collect them")
-                        .font(.system(size: 13 * s))
-                        .multilineTextAlignment(.center)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .foregroundStyle(Color.primary.opacity(0.5))
-                .padding(.horizontal, 16)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 12 * s)
-            } else {
-                VStack(spacing: 0) {
-                    DropStackList(urls: app.dropStack, scale: s, onTab: app.focusActiveFileArea) { removed in
-                        app.dropStack.removeAll { removed.contains($0) }
+            VStack(spacing: 0) {
+                ZStack {
+                    if urls.isEmpty {
+                        VStack(spacing: 4 * s) {
+                            Image(systemName: "square.3.layers.3d")
+                                .font(.system(size: 16 * s, weight: .light))
+                            Text("Drag files here to collect them")
+                                .font(.system(size: 13 * s))
+                                .multilineTextAlignment(.center)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .foregroundStyle(Color.primary.opacity(0.5))
+                        .padding(.horizontal, 16)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12 * s)
+                    } else {
+                        Color.clear.frame(height: DropStackList.rowHeight(s) * CGFloat(urls.count))
                     }
-                    .frame(height: DropStackList.rowHeight(s) * CGFloat(app.dropStack.count))
+                }
+                .overlay { list }
+
+                if !urls.isEmpty {
                     Button("Clear") { app.dropStack.removeAll() }
                         .buttonStyle(.plain)
                         .font(.system(size: 11.5 * s))
@@ -517,19 +537,22 @@ struct SidebarView: View {
                         .frame(maxWidth: .infinity, alignment: .trailing)
                         .padding(.horizontal, 8)
                 }
-                .padding(.vertical, 6 * s)
             }
+            .padding(.vertical, urls.isEmpty ? 0 : 6 * s)
         }
-        .overlay(
+        .overlay {
             RoundedRectangle(cornerRadius: 8)
-                .strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
-                .foregroundStyle(dropTargeted ? Color.filetor : Color.primary.opacity(0.3))
+                .strokeBorder(style: StrokeStyle(lineWidth: focused ? 2 : 1, dash: focused ? [] : [4, 3]))
+                .foregroundStyle(focused || dropTargeted ? Color.filetor : Color.primary.opacity(0.3))
                 .padding(.top, 20 * s)
-        )
+                .allowsHitTesting(false)
+        }
+        .contentShape(Rectangle())
         .dropDestination(for: URL.self) { urls, _ in
             for u in urls where !app.dropStack.contains(u) { app.dropStack.append(u) }
             return true
         } isTargeted: { dropTargeted = $0 }
+        .onDisappear { dropStackFocused = false }
     }
 }
 
