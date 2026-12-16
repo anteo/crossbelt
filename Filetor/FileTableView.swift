@@ -390,13 +390,24 @@ struct FileTableView: NSViewRepresentable {
         }
 
         private func handleRenameEvent(_ event: NSEvent) -> NSEvent? {
-            guard let field = inlineRename?.field else { return event }
+            guard let edit = inlineRename else { return event }
+            let field = edit.field
             let window = field.window
             if event.type == .keyDown {
-                guard event.window === window, event.keyCode == 53 else { return event }
-                cancelInlineRename()
-                window?.makeFirstResponder(table)
-                return nil
+                guard event.window === window else { return event }
+                if event.keyCode == 53 {
+                    cancelInlineRename()
+                    window?.makeFirstResponder(table)
+                    return nil
+                }
+                if event.isPlainTab, let editor = field.currentEditor(), window?.firstResponder === editor {
+                    let name = editor.string
+                    field.delegate = nil
+                    field.abortEditing()
+                    confirmInlineRename(edit, name: name)
+                    return nil
+                }
+                return event
             }
             if event.window !== window || !field.visibleRect.contains(field.convert(event.locationInWindow, from: nil)) {
                 cancelInlineRename()
@@ -416,15 +427,19 @@ struct FileTableView: NSViewRepresentable {
             let movement = (obj.userInfo?["NSTextMovement"] as? Int).flatMap(NSTextMovement.init(rawValue:))
             switch movement {
             case .return, .tab, .backtab:
-                var name = field.stringValue
-                if !edit.hiddenExtension.isEmpty, !name.lowercased().hasSuffix(edit.hiddenExtension.lowercased()) {
-                    name += edit.hiddenExtension
-                }
-                finishInlineRename(edit, newName: name)
-                table?.window?.makeFirstResponder(table)
+                confirmInlineRename(edit, name: field.stringValue)
             default:
                 finishInlineRename(edit, newName: nil)
             }
+        }
+
+        private func confirmInlineRename(_ edit: InlineRename, name: String) {
+            var newName = name
+            if !edit.hiddenExtension.isEmpty, !newName.lowercased().hasSuffix(edit.hiddenExtension.lowercased()) {
+                newName += edit.hiddenExtension
+            }
+            finishInlineRename(edit, newName: newName)
+            table?.window?.makeFirstResponder(table)
         }
 
         private func finishInlineRename(_ edit: InlineRename, newName: String?) {
@@ -1062,8 +1077,11 @@ final class QLTableView: NSTableView {
 
     override func keyDown(with event: NSEvent) {
         if event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty {
-            if event.isPlainTab, let source = qlSource,
-               source.parent.app.focusOtherPane(from: source.parent.pane) { return }
+            if event.isPlainTab, let source = qlSource, source.parent.app.dual {
+                // Holding Tab after confirming a rename must not switch panes.
+                if source.renaming || event.isARepeat { return }
+                if source.parent.app.focusOtherPane(from: source.parent.pane) { return }
+            }
             if event.keyCode == 124, qlSource?.expandSelected() == true { return }
             if event.keyCode == 123, qlSource?.collapseSelected() == true { return }
         }
