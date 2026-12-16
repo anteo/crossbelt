@@ -505,10 +505,11 @@ struct SidebarView: View {
                 .padding(.vertical, 12 * s)
             } else {
                 VStack(spacing: 0) {
-                    DropStackList(urls: app.dropStack, scale: s) { removed in
+                    let list = DropStackList(urls: app.dropStack, scale: s, themedFolders: themedFolders, folderColor: folderColor) { removed in
                         app.dropStack.removeAll { removed.contains($0) }
                     }
-                    .frame(height: DropStackList.rowHeight(s) * CGFloat(app.dropStack.count))
+                    // Bound AppKit's visible area so it only creates the rows around that area.
+                    list.frame(height: list.height)
                     Button("Clear") { app.dropStack.removeAll() }
                         .buttonStyle(.plain)
                         .font(.system(size: 11.5 * s))
@@ -527,7 +528,9 @@ struct SidebarView: View {
                 .padding(.top, 20 * s)
         )
         .dropDestination(for: URL.self) { urls, _ in
-            for u in urls where !app.dropStack.contains(u) { app.dropStack.append(u) }
+            var seen = Set(app.dropStack)
+            let added = urls.filter { seen.insert($0).inserted }
+            if !added.isEmpty { app.dropStack.append(contentsOf: added) }
             return true
         } isTargeted: { dropTargeted = $0 }
     }

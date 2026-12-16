@@ -6,9 +6,14 @@ import AppKit
 struct DropStackList: NSViewRepresentable {
     let urls: [URL]
     let scale: CGFloat
+    let themedFolders: Bool
+    let folderColor: String
     let onRemove: (Set<URL>) -> Void
 
-    static func rowHeight(_ s: CGFloat) -> CGFloat { 24 * s }
+    private static let visibleRowLimit = 8
+    private var rowHeight: CGFloat { 24 * scale }
+    private var needsScrolling: Bool { urls.count > Self.visibleRowLimit }
+    var height: CGFloat { rowHeight * CGFloat(min(urls.count, Self.visibleRowLimit)) }
 
     final class StackTable: NSTableView {
         var onDelete: (() -> Void)?
@@ -26,6 +31,7 @@ struct DropStackList: NSViewRepresentable {
         table.allowsMultipleSelection = true
         table.allowsEmptySelection = true
         table.intercellSpacing = .zero
+        table.rowHeight = rowHeight
         table.selectionHighlightStyle = .regular
         table.dataSource = c
         table.delegate = c
@@ -44,24 +50,30 @@ struct DropStackList: NSViewRepresentable {
         let scroll = NSScrollView()
         scroll.documentView = table
         scroll.drawsBackground = false
-        scroll.hasVerticalScroller = false
+        scroll.hasVerticalScroller = needsScrolling
         scroll.hasHorizontalScroller = false
+        scroll.autohidesScrollers = true
         c.table = table
+        table.reloadData()
         return scroll
     }
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         let c = context.coordinator
+        let urlsChanged = c.urls != urls
+        let scaleChanged = c.parent.scale != scale
+        let iconsChanged = c.parent.themedFolders != themedFolders || (themedFolders && c.parent.folderColor != folderColor)
         c.parent = self
         guard let table = c.table else { return }
-        table.rowHeight = Self.rowHeight(scale)
-        if c.urls != urls {
+        if scaleChanged { table.rowHeight = rowHeight }
+        if urlsChanged {
             // Keep the selection of files that are still in the list.
             let keep = Set(table.selectedRowIndexes.compactMap { c.urls.indices.contains($0) ? c.urls[$0] : nil })
             c.urls = urls
+            if scroll.hasVerticalScroller != needsScrolling { scroll.hasVerticalScroller = needsScrolling }
             table.reloadData()
             table.selectRowIndexes(IndexSet(urls.indices.filter { keep.contains(urls[$0]) }), byExtendingSelection: false)
-        } else {
+        } else if scaleChanged || iconsChanged {
             table.reloadData()
         }
     }
@@ -86,14 +98,24 @@ struct DropStackList: NSViewRepresentable {
 
         func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
             guard urls.indices.contains(row) else { return nil }
-            let s = parent.scale
             let url = urls[row]
-            let cell = NSTableCellView()
+            let s = parent.scale
+            let identifier = NSUserInterfaceItemIdentifier("DropStackCell-\(s)")
+            let cell = tableView.makeView(withIdentifier: identifier, owner: self) as? NSTableCellView
+                ?? makeCell(identifier: identifier, scale: s)
+            cell.imageView?.image = ThemedFolderIcon.icon(forFile: url, side: 20 * s)
+            cell.textField?.stringValue = url.lastPathComponent
+            return cell
+        }
 
-            let icon = NSImageView(image: ThemedFolderIcon.icon(forFile: url, side: 20 * s))
+        private func makeCell(identifier: NSUserInterfaceItemIdentifier, scale s: CGFloat) -> NSTableCellView {
+            let cell = NSTableCellView()
+            cell.identifier = identifier
+
+            let icon = NSImageView()
             icon.translatesAutoresizingMaskIntoConstraints = false
 
-            let text = NSTextField(labelWithString: url.lastPathComponent)
+            let text = NSTextField(labelWithString: "")
             text.font = .systemFont(ofSize: 13 * s)
             text.lineBreakMode = .byTruncatingTail
             text.translatesAutoresizingMaskIntoConstraints = false
@@ -106,10 +128,13 @@ struct DropStackList: NSViewRepresentable {
             remove.toolTip = "Remove from Drop Stack"
             remove.target = self
             remove.action = #selector(removeOne(_:))
-            remove.tag = row
             remove.translatesAutoresizingMaskIntoConstraints = false
 
-            cell.addSubview(icon); cell.addSubview(text); cell.addSubview(remove)
+            cell.addSubview(icon)
+            cell.addSubview(text)
+            cell.addSubview(remove)
+            cell.imageView = icon
+            cell.textField = text
             NSLayoutConstraint.activate([
                 icon.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 6),
                 icon.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
@@ -126,8 +151,8 @@ struct DropStackList: NSViewRepresentable {
         }
 
         @objc func removeOne(_ sender: NSButton) {
-            guard urls.indices.contains(sender.tag) else { return }
-            parent.onRemove([urls[sender.tag]])
+            guard let row = table?.row(for: sender), urls.indices.contains(row) else { return }
+            parent.onRemove([urls[row]])
         }
 
         func removeSelected() {
