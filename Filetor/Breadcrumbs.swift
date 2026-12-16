@@ -156,6 +156,7 @@ struct BreadcrumbBar: View {
             )
             .onChange(of: pane.currentURL) { _, _ in align(proxy) }
             }
+            .help(pane.currentURL.path)
             Button(action: onNewTab) {
                 Image(systemName: "plus")
                     .font(.system(size: 14 * s))
