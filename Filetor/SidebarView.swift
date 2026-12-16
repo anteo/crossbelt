@@ -38,12 +38,11 @@ struct SidebarView: View {
 
     /// Sections that can be dragged; Locations holds Cloud, Disks and Network.
     private static let allSections = ["Favorites", "Locations", "Searches", "Tags"]
-    private static let dropStackSection = "Drop Stack"
     /// Entry types that can be shown or hidden from the sidebar's context menu.
     private static let hideable: [(id: String, title: String)] = [
         ("Favorites", "Favorites"), ("Cloud", "Cloud Storage"), ("Disks", "Disks"),
         ("Network", "Network"), ("Searches", "Searches"), ("Tags", "Tags"),
-        (dropStackSection, "Drop Stack")]
+        (AppModel.dropStackSection, "Drop Stack")]
     private var locationsVisible: Bool {
         ["Cloud", "Disks", "Network"].contains { !hiddenSections.contains($0) }
     }
@@ -298,7 +297,7 @@ struct SidebarView: View {
                 .scrollContentBackground(.hidden)
                 .frame(maxHeight: .infinity)
 
-                if !hiddenSections.contains(Self.dropStackSection) {
+                if app.isDropStackVisible(hiddenSections: hiddenRaw) {
                     dropStack(maximumListHeight: geometry.size.height * 0.45)
                         .padding(.horizontal, 10)
                         .padding(.bottom, 10)
@@ -537,9 +536,7 @@ struct SidebarView: View {
         }
         .contentShape(Rectangle())
         .dropDestination(for: URL.self) { urls, _ in
-            var seen = Set(app.dropStack)
-            let added = urls.filter { seen.insert($0).inserted }
-            if !added.isEmpty { app.dropStack.append(contentsOf: added) }
+            app.addToDropStack(urls)
             return true
         } isTargeted: { dropTargeted = $0 }
     }

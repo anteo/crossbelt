@@ -13,6 +13,7 @@ struct FileListView: View {
     @AppStorage("iconPreviews") private var iconPreviews = false
     @AppStorage("themedFolders") private var themedFolders = false
     @AppStorage("folderColor") private var folderColor = "multi"
+    @AppStorage("hiddenSidebarSections") private var hiddenSidebarSections = ""
     @State private var freeText = ""
     var isActive = false
     var onNewTab: () -> Void = {}
@@ -78,10 +79,16 @@ struct FileListView: View {
 
     @ViewBuilder
     private var tableContent: some View {
+        let addToDropStack: (([URL]) -> Void)? = app.isDropStackVisible(hiddenSections: hiddenSidebarSections)
+            ? { app.addToDropStack($0) } : nil
         if pane.viewMode == 1 {
-            IconGridView(pane: pane, scale: scale, foldersFirst: foldersFirst, gridIconSize: gridIconSide, showExtensions: showExtensions, iconPreviews: iconPreviews, themed: themedFolders, tint: FolderTint.index(folderColor))
+            IconGridView(
+                pane: pane, scale: scale, foldersFirst: foldersFirst, gridIconSize: gridIconSide,
+                showExtensions: showExtensions, iconPreviews: iconPreviews, themed: themedFolders,
+                tint: FolderTint.index(folderColor), addToDropStack: addToDropStack
+            )
         } else if pane.viewMode == 2 {
-            ColumnsView(pane: pane, scale: scale)
+            ColumnsView(pane: pane, scale: scale, addToDropStack: addToDropStack)
         } else {
             listTable
         }

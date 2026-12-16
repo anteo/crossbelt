@@ -35,6 +35,7 @@ enum Shortcuts {
             ("Quick Look", "Space"),
             ("Copy to Other Pane", "F5"),
             ("Move to Other Pane", "F6"),
+            ("Add to Drop Stack", "F9"),
         ]),
         ShortcutGroup(title: "Tools", entries: [
             ("Get Info", "⌘ I"),
@@ -74,11 +75,12 @@ struct ShortcutsPanel: View {
     @AppStorage("textSize") private var textSize = 1
 
     private var s: CGFloat { UIScale.value(textSize) }
-    private let perColumn = 4
+    private let columnCount = 3
 
     private var columns: [[(name: String, keys: String)]] {
         let entries = Shortcuts.groups.first { $0.title == selected }?.entries ?? []
-        return (0..<3).map { c in
+        let perColumn = max(4, (entries.count + columnCount - 1) / columnCount)
+        return (0..<columnCount).map { c in
             let start = c * perColumn
             guard start < entries.count else { return [] }
             return Array(entries[start..<min(start + perColumn, entries.count)])
@@ -86,6 +88,8 @@ struct ShortcutsPanel: View {
     }
 
     var body: some View {
+        let columns = self.columns
+        let extraRows = max(0, (columns.first?.count ?? 0) - 4)
         VStack(spacing: 0) {
             Divider()
             HStack(spacing: 6) {
@@ -119,7 +123,7 @@ struct ShortcutsPanel: View {
             .padding(.horizontal, 22)
             Divider()
             HStack(alignment: .top, spacing: 40) {
-                ForEach(0..<3, id: \.self) { c in
+                ForEach(columns.indices, id: \.self) { c in
                     VStack(spacing: 0) {
                         ForEach(Array(columns[c].enumerated()), id: \.offset) { _, e in
                             row(e.name, e.keys)
@@ -133,7 +137,7 @@ struct ShortcutsPanel: View {
             .padding(.top, 4)
             Spacer(minLength: 0)
         }
-        .frame(height: 232 * s)
+        .frame(height: (232 + 40 * CGFloat(extraRows)) * s)
         .background(Color(nsColor: .windowBackgroundColor))
         .shadow(color: .black.opacity(0.12), radius: 14, y: -4)
     }

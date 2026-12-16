@@ -39,6 +39,7 @@ struct WindowRoot: View {
 
 struct FiletorCommands: Commands {
     @FocusedValue(\.appModel) private var focused: AppModel?
+    @AppStorage("hiddenSidebarSections") private var hiddenSidebarSections = ""
 
     var body: some Commands {
         CommandGroup(after: .newItem) {
@@ -128,6 +129,13 @@ struct FiletorCommands: Commands {
                     .keyboardShortcut(.f5, modifiers: [])
                 Button("Move to Other Pane") { app.transfer(app.active.selection, move: true) }
                     .keyboardShortcut(.f6, modifiers: [])
+                if app.isDropStackVisible(hiddenSections: hiddenSidebarSections) {
+                    Button("Add to Drop Stack") {
+                        app.addToDropStack(app.active.selection.sorted { $0.path < $1.path })
+                    }
+                    .keyboardShortcut(.f9, modifiers: [])
+                    .disabled(app.active.selection.isEmpty)
+                }
                 Divider()
                 Button("Get Info") { app.getInfo(app.active.selection) }
                     .keyboardShortcut("i", modifiers: .command)

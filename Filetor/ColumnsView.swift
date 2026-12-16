@@ -4,6 +4,7 @@ import SwiftUI
 struct ColumnsView: View {
     let pane: PaneModel
     let scale: CGFloat
+    let addToDropStack: (([URL]) -> Void)?
     /// Folders opened to the right of the first column (the first column is the pane's current folder).
     @State private var chain: [URL] = []
     @State private var picked: [Int: URL] = [:]
@@ -15,7 +16,7 @@ struct ColumnsView: View {
             ScrollView(.horizontal) {
                 HStack(spacing: 0) {
                     ForEach(Array(roots.enumerated()), id: \.offset) { i, url in
-                        ColumnList(url: url, scale: scale, showHidden: pane.showHidden, selected: picked[i]) { item in
+                        ColumnList(url: url, scale: scale, showHidden: pane.showHidden, selected: picked[i], addToDropStack: addToDropStack) { item in
                             choose(item, in: i)
                         } open: { item in
                             pane.open([item.url])
@@ -48,6 +49,7 @@ private struct ColumnList: View {
     let scale: CGFloat
     let showHidden: Bool
     let selected: URL?
+    let addToDropStack: (([URL]) -> Void)?
     let onSelect: (FileItem) -> Void
     let open: (FileItem) -> Void
     @AppStorage("themedFolders") private var themedFolders = false
@@ -88,6 +90,11 @@ private struct ColumnList: View {
                     .draggable(item.url)
                     .onTapGesture(count: 2) { open(item) }
                     .onTapGesture { onSelect(item) }
+                    .contextMenu {
+                        if let addToDropStack {
+                            Button("Add to Drop Stack") { addToDropStack([item.url]) }
+                        }
+                    }
                 }
             }
         }
