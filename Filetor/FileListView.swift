@@ -24,7 +24,7 @@ struct FileListView: View {
 
     var body: some View {
         let _ = foldersFirst   // re-sort the lists as soon as the setting changes
-        VStack(spacing: 0) {
+        VStack(alignment: .leading, spacing: 0) {
             BreadcrumbBar(pane: pane, app: app, onNewTab: onNewTab)
             Divider()
             if app.showFilterBar && pane === app.active && !app.searchFieldVisible {
@@ -34,18 +34,24 @@ struct FileListView: View {
             AIQueryBar(pane: pane, scale: scale)
             table
             if statusBar || pane.searchActive {
+                let status = statusText
                 Divider()
                 HStack(spacing: 10) {
                     if pane.searching { ProgressView().controlSize(.small) }
-                    Text(statusText)
+                    Text(status)
+                        .lineLimit(1)
+                        .help(status)
                     if pane.searching {
-                        Button("Stop") { pane.stopSearch() }.controlSize(.small)
+                        Button("Stop") { pane.stopSearch() }
+                            .controlSize(.small)
+                            .fixedSize()
                     }
                 }
                 .font(.system(size: 13 * scale))
                 .foregroundStyle(Color.primary.opacity(0.55))
-                .frame(maxWidth: .infinity)
+                .padding(.horizontal, 8)
                 .padding(.vertical, 7 * scale)
+                .frame(minWidth: 0, maxWidth: .infinity)
                 .background(isActive ? Color.filetor.opacity(0.16) : Color.primary.opacity(0.025))
             }
         }
