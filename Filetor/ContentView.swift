@@ -260,6 +260,7 @@ struct DualPaneView: View {
 
     private let handleWidth: CGFloat = 7
     private let minPaneWidth: CGFloat = 280
+    private let centerSnapDistance: CGFloat = 50
 
     var body: some View {
         GeometryReader { geo in
@@ -283,6 +284,10 @@ struct DualPaneView: View {
                             DragGesture(minimumDistance: 1, coordinateSpace: .named("dualSplit"))
                                 .onChanged { v in
                                     guard minRatio < 0.5 else { return }
+                                    if abs(v.location.x - geo.size.width / 2) <= centerSnapDistance {
+                                        ratio = 0.5
+                                        return
+                                    }
                                     let dragRatio = (v.location.x - dividerWidth / 2) / usableWidth
                                     ratio = min(max(dragRatio, minRatio), 1 - minRatio)
                                 }
