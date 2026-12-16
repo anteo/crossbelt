@@ -11,6 +11,7 @@ struct FileTableView: NSViewRepresentable {
     let items: [FileItem]
     let selection: Set<URL>
     let folderToReveal: URL?
+    let selectionColor: Color?
     let sortOrder: [KeyPathComparator<FileItem>]
     let scale: CGFloat
     let striped: Bool
@@ -19,7 +20,7 @@ struct FileTableView: NSViewRepresentable {
     let showExtensions: Bool
     let previews: Bool
     let themed: Bool
-    let tint: Int
+    let tint: FolderTint
     let loading: Set<URL>
     let focusRequest: Int
     var showFolder = false
@@ -106,11 +107,20 @@ struct FileTableView: NSViewRepresentable {
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         let c = context.coordinator
         let shouldFocus = focusRequest > 0 && focusRequest != c.parent.focusRequest
+        let tintChanged = themed && tint != c.parent.tint
+        let selectionColorChanged = selectionColor != c.parent.selectionColor
         c.parent = self
         guard let table = c.table else { return }
 
-        let settings = [scale, striped ? 1 : 0, compact ? 1 : 0, iconSize, showExtensions ? 1 : 0, previews ? 1 : 0, themed ? 1 : 0, CGFloat(tint)]
-        let settingsChanged = settings != c.lastSettings
+        if selectionColorChanged {
+            let color = selectionColor.map { NSColor($0) }
+            table.enumerateAvailableRowViews { row, _ in
+                (row as? FileSelectionRowView)?.selectionColor = color
+            }
+        }
+
+        let settings = [scale, striped ? 1 : 0, compact ? 1 : 0, iconSize, showExtensions ? 1 : 0, previews ? 1 : 0, themed ? 1 : 0]
+        let settingsChanged = settings != c.lastSettings || tintChanged
         let itemsChanged = items != c.items
         c.lastSettings = settings
         let oldItems = c.items
@@ -535,6 +545,15 @@ struct FileTableView: NSViewRepresentable {
             return image
         }
 
+        func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
+            let identifier = NSUserInterfaceItemIdentifier("FileSelectionRow")
+            let view = tableView.makeView(withIdentifier: identifier, owner: self) as? FileSelectionRowView
+                ?? FileSelectionRowView(frame: .zero)
+            view.identifier = identifier
+            view.selectionColor = parent.selectionColor.map { NSColor($0) }
+            return view
+        }
+
         func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
             guard let col = tableColumn, row < items.count else { return nil }
             let item = items[row]
@@ -557,7 +576,7 @@ struct FileTableView: NSViewRepresentable {
                 icon.image = Self.rowIcon(for: item)
                 let iconSide = parent.iconSize * s
                 if parent.themed, let style = ThemedFolderIcon.style(for: item) {
-                    icon.image = ThemedFolderIcon.image(style.theme, side: iconSide, link: style.link)
+                    icon.image = ThemedFolderIcon.image(style.theme, side: iconSide, link: style.link, tint: parent.tint)
                 }
                 if parent.previews, !item.isDirectory {
                     Self.loadPreview(of: item, side: iconSide, into: icon)
@@ -1059,6 +1078,23 @@ struct FileTableView: NSViewRepresentable {
     }
 }
 
+
+private final class FileSelectionRowView: NSTableRowView {
+    var selectionColor: NSColor? {
+        didSet {
+            if isSelected, oldValue != selectionColor { needsDisplay = true }
+        }
+    }
+
+    override func drawSelection(in dirtyRect: NSRect) {
+        guard isEmphasized, selectionHighlightStyle != .none, let selectionColor else {
+            super.drawSelection(in: dirtyRect)
+            return
+        }
+        selectionColor.setFill()
+        NSBezierPath(rect: dirtyRect.intersection(bounds)).fill()
+    }
+}
 
 /// Table that handles the space bar as Quick Look, like Finder.
 final class QLTableView: NSTableView {

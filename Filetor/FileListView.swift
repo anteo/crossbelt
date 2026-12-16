@@ -28,7 +28,15 @@ struct FileListView: View {
         let _ = foldersFirst   // re-sort the lists as soon as the setting changes
         VStack(alignment: .leading, spacing: 0) {
             BreadcrumbBar(pane: pane, app: app, onNewTab: onNewTab)
-            Divider()
+            Group {
+                if isActive {
+                    Rectangle()
+                        .fill(Color.filetor)
+                } else {
+                    Divider()
+                }
+            }
+            .frame(height: app.dual ? 2 : nil)
             if app.showFilterBar && pane === app.active && !app.searchFieldVisible {
                 FilterBar(pane: pane, app: app, scale: scale)
                 Divider()
@@ -54,7 +62,7 @@ struct FileListView: View {
                 .padding(.horizontal, 8)
                 .padding(.vertical, 7 * scale)
                 .frame(minWidth: 0, maxWidth: .infinity)
-                .background(isActive ? Color.filetor.opacity(0.16) : Color.primary.opacity(0.025))
+                .background(Color.primary.opacity(0.025))
             }
         }
         .task(id: pane.currentURL) {
@@ -102,7 +110,7 @@ struct FileListView: View {
     @ViewBuilder
     private var tableContent: some View {
         if pane.viewMode == 1 {
-            IconGridView(pane: pane, scale: scale, foldersFirst: foldersFirst, gridIconSize: gridIconSide, showExtensions: showExtensions, iconPreviews: iconPreviews, themed: themedFolders, tint: FolderTint.index(folderColor))
+            IconGridView(pane: pane, scale: scale, foldersFirst: foldersFirst, gridIconSize: gridIconSide, showExtensions: showExtensions, iconPreviews: iconPreviews, themed: themedFolders, tint: FolderTint(folderColor))
         } else if pane.viewMode == 2 {
             ColumnsView(pane: pane, scale: scale)
         } else {
@@ -116,6 +124,7 @@ struct FileListView: View {
             items: pane.sortedItems,
             selection: pane.selection,
             folderToReveal: pane.folderToReveal,
+            selectionColor: AccentStore.shared.customColor,
             sortOrder: pane.sortOrder,
             scale: scale,
             striped: striped,
@@ -124,7 +133,7 @@ struct FileListView: View {
             showExtensions: showExtensions,
             previews: iconPreviews,
             themed: themedFolders,
-            tint: FolderTint.index(folderColor),
+            tint: FolderTint(folderColor),
             loading: pane.loading,
             focusRequest: pane.fileAreaFocusRequest,
             showFolder: pane.searchActive || pane.tagFilter != nil

@@ -4,7 +4,6 @@ import UniformTypeIdentifiers
 struct ContentView: View {
     let app: AppModel
     @AppStorage("appearance") private var appearance = 0
-    @AppStorage("accent") private var accent = 0
     @AppStorage("showSidebar") private var showSidebar = true
     @AppStorage("textSize") private var textSize = 1
 
@@ -98,7 +97,7 @@ struct ContentView: View {
         }
         .onChange(of: appearance) { _, v in Self.applyAppearance(v) }
         .onChange(of: app.transfers.jobs.isEmpty) { _, empty in if empty { app.showTransfers = false } }
-        .tint(SettingsSheet.accents[min(max(accent, 0), SettingsSheet.accents.count - 1)])
+        .tint(Color.filetor)
         .navigationTitle(pane.title)
         .toolbar(removing: .sidebarToggle)
         .background(NativeToolbarRemover(trigger: "\(app.sidebarVisibility)"))
