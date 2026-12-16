@@ -271,6 +271,7 @@ struct TabStrip: View {
 struct DualPaneView: View {
     let app: AppModel
     @State private var ratio: Double = 0.5
+    @State private var requestedInitialFocus = false
 
     private let handle: CGFloat = 7
     private let minPane: CGFloat = 280
@@ -305,6 +306,13 @@ struct DualPaneView: View {
                 .coordinateSpace(name: "dualSplit")
             } else {
                 PaneContainer(app: app, index: 0)
+            }
+        }
+        .onAppear {
+            guard !requestedInitialFocus else { return }
+            requestedInitialFocus = true
+            DispatchQueue.main.async {
+                app.active.fileAreaFocusRequest += 1
             }
         }
     }

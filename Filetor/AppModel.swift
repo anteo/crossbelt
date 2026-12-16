@@ -219,7 +219,7 @@ final class AppModel {
             let sel = i < selected.count ? selected[i] : 0
             groups[i].selected = min(max(sel, 0), urls.count - 1)
         }
-        if let a = data["active"] as? Int, groups.indices.contains(a) { activeIndex = a }
+        if dual, let a = data["active"] as? Int, groups.indices.contains(a) { activeIndex = a }
     }
 
     var activeGroup: PaneGroup { groups[activeIndex] }
