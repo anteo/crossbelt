@@ -10,6 +10,7 @@ struct DropStackList: NSViewRepresentable {
     let tint: FolderTint
     let maximumHeight: CGFloat
     let selectAllRequest: Int
+    let onTab: () -> Bool
     let onRemove: (Set<URL>) -> Void
 
     private static let visibleRowLimit = 8
@@ -18,8 +19,15 @@ struct DropStackList: NSViewRepresentable {
 
     final class StackTable: NSTableView {
         var onDelete: (() -> Void)?
+        var onTab: (() -> Bool)?
+
         override func keyDown(with event: NSEvent) {
-            if event.keyCode == 51 || event.keyCode == 117 { onDelete?() } else { super.keyDown(with: event) }
+            if event.isPlainTab, event.isARepeat || onTab?() == true { return }
+            if event.keyCode == 51 || event.keyCode == 117 {
+                onDelete?()
+                return
+            }
+            super.keyDown(with: event)
         }
     }
 
@@ -43,6 +51,7 @@ struct DropStackList: NSViewRepresentable {
         table.addTableColumn(col)
         table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
         table.onDelete = { [weak c] in c?.removeSelected() }
+        table.onTab = { [weak c] in c?.parent.onTab() ?? false }
 
         let menu = NSMenu()
         menu.addItem(withTitle: "Remove from Drop Stack", action: #selector(Coordinator.removeSelectedAction), keyEquivalent: "").target = c
