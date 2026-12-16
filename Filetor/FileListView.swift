@@ -26,7 +26,15 @@ struct FileListView: View {
         let _ = foldersFirst   // re-sort the lists as soon as the setting changes
         VStack(spacing: 0) {
             BreadcrumbBar(pane: pane, app: app, onNewTab: onNewTab)
-            Divider()
+            Group {
+                if isActive {
+                    Rectangle()
+                        .fill(Color.filetor)
+                } else {
+                    Divider()
+                }
+            }
+            .frame(height: app.dual ? 2 : nil)
             if app.showFilterBar && pane === app.active && !app.searchFieldVisible {
                 FilterBar(pane: pane, app: app, scale: scale)
                 Divider()
@@ -46,7 +54,7 @@ struct FileListView: View {
                 .foregroundStyle(Color.primary.opacity(0.55))
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 7 * scale)
-                .background(isActive ? Color.filetor.opacity(0.16) : Color.primary.opacity(0.025))
+                .background(Color.primary.opacity(0.025))
             }
         }
         .task(id: pane.currentURL) {
