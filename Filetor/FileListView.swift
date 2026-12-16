@@ -115,6 +115,7 @@ struct FileListView: View {
             pane: pane, app: app,
             items: pane.sortedItems,
             selection: pane.selection,
+            folderToReveal: pane.folderToReveal,
             sortOrder: pane.sortOrder,
             scale: scale,
             striped: striped,

@@ -13,6 +13,15 @@ struct IconGridView: View {
     let tint: Int
 
     var body: some View {
+        ScrollViewReader { proxy in
+            grid
+                .onChange(of: pane.folderToReveal, initial: true) { _, folder in
+                    if let folder { proxy.scrollTo(folder) }
+                }
+        }
+    }
+
+    private var grid: some View {
         ScrollView {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: max(96, gridIconSize + 44) * scale), spacing: 6)], spacing: 10) {
                 ForEach(pane.sortedItems) { item in

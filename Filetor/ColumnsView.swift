@@ -15,7 +15,9 @@ struct ColumnsView: View {
             ScrollView(.horizontal) {
                 HStack(spacing: 0) {
                     ForEach(Array(roots.enumerated()), id: \.offset) { i, url in
-                        ColumnList(url: url, scale: scale, showHidden: pane.showHidden, selected: picked[i]) { item in
+                        let folderToReveal = i == 0 ? pane.folderToReveal : nil
+                        ColumnList(url: url, scale: scale, showHidden: pane.showHidden,
+                                   selected: picked[i] ?? folderToReveal, folderToReveal: folderToReveal) { item in
                             choose(item, in: i)
                         } open: { item in
                             pane.open([item.url])
@@ -48,6 +50,7 @@ private struct ColumnList: View {
     let scale: CGFloat
     let showHidden: Bool
     let selected: URL?
+    let folderToReveal: URL?
     let onSelect: (FileItem) -> Void
     let open: (FileItem) -> Void
     @AppStorage("themedFolders") private var themedFolders = false
@@ -62,6 +65,15 @@ private struct ColumnList: View {
     }
 
     var body: some View {
+        ScrollViewReader { proxy in
+            list
+                .onChange(of: folderToReveal, initial: true) { _, folder in
+                    if let folder { proxy.scrollTo(folder) }
+                }
+        }
+    }
+
+    private var list: some View {
         ScrollView {
             LazyVStack(spacing: 0) {
                 ForEach(items) { item in
