@@ -225,6 +225,19 @@ final class AppModel {
     var activeGroup: PaneGroup { groups[activeIndex] }
     var active: PaneModel { activeGroup.current }
 
+    func focusOtherPane(from pane: PaneModel) -> Bool {
+        guard dual, let index = groups.firstIndex(where: { $0.current === pane }) else { return false }
+        activeIndex = index == 0 ? 1 : 0
+        active.fileAreaFocusRequest += 1
+        return true
+    }
+
+    func focusFilesFromFilter() -> Bool {
+        guard !showSearchPopup, !showPalette, !showGoTo, !showTransfers else { return false }
+        active.fileAreaFocusRequest += 1
+        return true
+    }
+
     func newTab() { activeGroup.newTab() }
 
     func copyPath() {
