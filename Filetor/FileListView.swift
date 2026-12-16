@@ -14,8 +14,8 @@ struct FileListView: View {
     @AppStorage("iconPreviews") private var iconPreviews = false
     @AppStorage("themedFolders") private var themedFolders = false
     @AppStorage("folderColor") private var folderColor = "multi"
-    @AppStorage("hiddenSidebarSections") private var hiddenSidebarSections = ""
     @State private var freeSpace: (url: URL, text: String)?
+    @State private var columnStatus: ColumnStatus?
     @FocusState private var fileAreaFocused: Bool
     var isActive = false
     var isBesideSidebar = false
@@ -28,6 +28,7 @@ struct FileListView: View {
 
     var body: some View {
         let _ = foldersFirst   // re-sort the lists as soon as the setting changes
+        @Bindable var model = app
         let freeSpaceURL = statusBar && !pane.showsNetwork && pane.tagFilter == nil && !pane.searchActive
             ? pane.currentURL : nil
         VStack(alignment: .leading, spacing: 0) {
@@ -49,7 +50,15 @@ struct FileListView: View {
                 Divider()
             }
             AIQueryBar(pane: pane, scale: scale)
-            table
+            table.focusEffectDisabled()
+        }
+        .alert("Rename", isPresented: Binding(
+            get: { app.active === pane && pane.viewMode != 0 && !pane.showsNetwork && app.renameTarget != nil },
+            set: { _ in }
+        )) {
+            TextField("Name", text: $model.renameText)
+            Button("Cancel", role: .cancel) { app.renameTarget = nil }
+            Button("Rename") { app.commitRename() }
         }
         .task(id: freeSpaceURL) {
             guard let url = freeSpaceURL else { return }
@@ -99,20 +108,17 @@ struct FileListView: View {
         }
     }
 
-    private var usesSwiftUIFileFocus: Bool { pane.viewMode != 0 || pane.showsNetwork }
+    private var usesSwiftUIFileFocus: Bool { pane.showsNetwork }
 
     @ViewBuilder
     private var tableContent: some View {
-        let addToDropStack: (([URL]) -> Void)? = app.isDropStackVisible(hiddenSections: hiddenSidebarSections)
-            ? { app.addToDropStack($0) } : nil
         if pane.viewMode == 1 {
             IconGridView(
-                pane: pane, scale: scale, foldersFirst: foldersFirst, gridIconSize: gridIconSide,
-                showExtensions: showExtensions, iconPreviews: iconPreviews, themed: themedFolders,
-                tint: FolderTint(folderColor), addToDropStack: addToDropStack
+                pane: pane, app: app, scale: scale, gridIconSize: gridIconSide,
+                showExtensions: showExtensions, iconPreviews: iconPreviews
             )
         } else if pane.viewMode == 2 {
-            ColumnsView(pane: pane, scale: scale, addToDropStack: addToDropStack)
+            ColumnsView(pane: pane, app: app, scale: scale) { columnStatus = $0 }
         } else {
             listTable
         }
@@ -175,23 +181,26 @@ struct FileListView: View {
 
         let items: [FileItem]
         let total: Int
-        if pane.viewMode == 2, let column = pane.columnSelection, pane.selection == [column.item.url] {
-            items = [column.item]
-            total = column.count
+        if pane.viewMode == 2 {
+            guard let columnStatus, columnStatus.paneID == pane.id, columnStatus.root == pane.currentURL,
+                  let columnTotal = columnStatus.total else { return "Loading…" }
+            items = columnStatus.selectedItems
+            total = columnTotal
         } else {
             items = pane.sortedItems
             total = items.count
         }
         let count = total == 1 ? "1 item" : "\(total.formatted()) items"
-        let status = selectionStatus(in: items, total: total) ?? count
+        let selection = pane.viewMode == 2 ? Set(items.map(\.url)) : pane.selection
+        let status = selectionStatus(in: items, total: total, selection: selection) ?? count
         if let freeSpace, freeSpace.url == pane.currentURL, !freeSpace.text.isEmpty {
             return status + ", " + freeSpace.text
         }
         return status
     }
 
-    private func selectionStatus(in items: [FileItem], total: Int? = nil) -> String? {
-        let selection = pane.selection
+    private func selectionStatus(in items: [FileItem], total: Int? = nil, selection: Set<URL>? = nil) -> String? {
+        let selection = selection ?? pane.selection
         guard !selection.isEmpty else { return nil }
         var text = selection.count.formatted()
         if let total { text += " of \(total.formatted())" }

@@ -24,6 +24,8 @@ enum Shortcuts {
             ("Search", "⌘ F"),
         ]),
         ShortcutGroup(title: "Files", entries: [
+            ("Select All", "⌘ A"),
+            ("Open", "⌘ ↓"),
             ("New Folder", "⇧ ⌘ N"),
             ("New Project Folder", "—"),
             ("Rename", "F2"),

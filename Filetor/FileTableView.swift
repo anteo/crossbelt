@@ -32,12 +32,11 @@ struct FileTableView: NSViewRepresentable {
         let c = context.coordinator
         let table = QLTableView()
         table.qlSource = c
-        table.style = .plain
+        table.fileCommands.target = { [weak c] in c }
+        table.configurePaneRows()
         table.allowsMultipleSelection = true
         table.allowsColumnReordering = true
         table.columnAutoresizingStyle = .noColumnAutoresizing
-        table.intercellSpacing = NSSize(width: 0, height: 0)
-        table.gridStyleMask = []
         table.dataSource = c
         table.delegate = c
         table.target = c
@@ -48,13 +47,8 @@ struct FileTableView: NSViewRepresentable {
         table.setDraggingSourceOperationMask(.copy, forLocal: false)
 
         func add(_ id: String, _ title: String, _ width: CGFloat, min: CGFloat, right: Bool = false) {
-            let col = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(id))
-            col.title = title
-            col.width = Coordinator.savedWidth(id) ?? width
-            col.minWidth = min
-            col.sortDescriptorPrototype = NSSortDescriptor(key: id, ascending: true)
-            col.headerCell.alignment = right ? .right : .left
-            table.addTableColumn(col)
+            table.addPaneColumn(id, title: title, width: Coordinator.savedWidth(id) ?? width,
+                                minWidth: min, alignment: right ? .right : .left)
         }
         add("name", "Name", 320, min: 140)
         add("folder", "Folder", 200, min: 80)
@@ -84,19 +78,11 @@ struct FileTableView: NSViewRepresentable {
         let menu = NSMenu()
         menu.delegate = c
         table.menu = menu
-        let oldHeader = table.headerView
-        table.headerView = SortHeaderView(frame: oldHeader?.frame ?? NSRect(x: 0, y: 0, width: 0, height: 28))
         let headerMenu = NSMenu()
         headerMenu.delegate = c
-        table.headerView?.menu = headerMenu
         c.headerMenu = headerMenu
 
-        let scroll = NSScrollView()
-        scroll.documentView = table
-        scroll.hasVerticalScroller = true
-        scroll.hasHorizontalScroller = true
-        scroll.autohidesScrollers = true
-        scroll.drawsBackground = true
+        let scroll = table.makePaneScrollView(headerMenu: headerMenu, allowsHorizontalScrolling: true)
         c.table = table
         // Columns can be widened freely (the list scrolls sideways); Name fills any leftover width.
         scroll.contentView.postsFrameChangedNotifications = true
@@ -138,13 +124,8 @@ struct FileTableView: NSViewRepresentable {
         }
 
         c.syncing = true
-        if let first = sortOrder.first {
-            let key = Coordinator.key(for: first)
-            let asc = first.order == .forward
-            if table.sortDescriptors.first?.key != key || table.sortDescriptors.first?.ascending != asc {
-                table.sortDescriptors = [NSSortDescriptor(key: key, ascending: asc)]
-            }
-        }
+        let sort = sortOrder.first
+        table.updatePaneSort(column: sort.map { Coordinator.key(for: $0) }, ascending: sort?.order == .forward)
         if let fc = table.tableColumn(withIdentifier: NSUserInterfaceItemIdentifier("folder")), fc.isHidden == showFolder {
             fc.isHidden = !showFolder
             c.fitName(force: true)
@@ -180,7 +161,7 @@ struct FileTableView: NSViewRepresentable {
             }
         }
         c.syncing = false
-        if settingsChanged { c.styleHeaders() }
+        c.alignHeaderTitles()
         if shouldFocus {
             DispatchQueue.main.async { [weak table] in
                 guard let table, self.app.active === self.pane, !self.pane.showsNetwork,
@@ -196,10 +177,10 @@ struct FileTableView: NSViewRepresentable {
 
     // MARK: Coordinator
 
-    final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate, NSTextFieldDelegate, QLPreviewPanelDataSource, QLPreviewPanelDelegate {
+    final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate, NSTextFieldDelegate, FilePaneCommandTarget {
         var parent: FileTableView
         var loading = Set<URL>()
-        weak var table: NSTableView?
+        weak var table: PaneTableView?
         var items: [FileItem] = []
         var lastSettings: [CGFloat] = []
         var lastFolderToReveal: URL?
@@ -319,36 +300,12 @@ struct FileTableView: NSViewRepresentable {
 
         func numberOfRows(in tableView: NSTableView) -> Int { items.count }
 
-        // MARK: Copy / paste files (⌘C, ⌘V) and Return to rename
+        var app: AppModel { parent.app }
+        var pane: PaneModel { parent.pane }
+        var visibleFiles: [FileItem] { items }
+        var commandDirectory: URL { pane.currentURL }
 
-        func copySelection() {
-            let urls = previewURLs
-            guard !urls.isEmpty else { return }
-            let pb = NSPasteboard.general
-            pb.clearContents()
-            pb.writeObjects(urls as [NSURL])
-        }
-
-        func pasteHere() {
-            let urls = NSPasteboard.general.readObjects(forClasses: [NSURL.self],
-                                                        options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
-            guard !urls.isEmpty else { return }
-            parent.app.dropTransfer(urls, into: parent.pane.currentURL, move: false)
-        }
-
-        /// The selected folder or archive that Space lists instead of showing a Quick Look icon.
-        func spacePreviewTarget() -> URL? {
-            let urls = previewURLs
-            guard urls.count == 1, let url = urls.first else { return nil }
-            if ArchiveKind.isArchive(url) { return url }
-            let v = try? url.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey])
-            return (v?.isDirectory ?? false) && !(v?.isPackage ?? false) ? url : nil
-        }
-
-        func renameSelection() {
-            let urls = Set(previewURLs)
-            if !urls.isEmpty { parent.app.beginRename(urls) }
-        }
+        func setFileSelection(_ urls: Set<URL>) { pane.selection = urls }
 
         // MARK: Rename in the row, like Finder
 
@@ -494,27 +451,6 @@ struct FileTableView: NSViewRepresentable {
                     self.table?.reloadData()
                 }
             }
-        }
-
-        // MARK: Quick Look (space bar)
-
-        private var previewURLs: [URL] {
-            guard let table else { return [] }
-            return table.selectedRowIndexes.compactMap { $0 < items.count ? items[$0].url : nil }
-        }
-
-        func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int { previewURLs.count }
-
-        func previewPanel(_ panel: QLPreviewPanel!, previewItemAt index: Int) -> QLPreviewItem! {
-            let urls = previewURLs
-            return index < urls.count ? urls[index] as NSURL : nil
-        }
-
-        /// While Quick Look is open the arrow keys go to the panel. Pass them on, so they move to the next file.
-        func previewPanel(_ panel: QLPreviewPanel!, handle event: NSEvent!) -> Bool {
-            guard event.type == .keyDown, [123, 124, 125, 126].contains(event.keyCode), let table else { return false }
-            table.keyDown(with: event)
-            return true
         }
 
         /// Lets files be dragged out of the list (Drop Stack, Finder, other apps).
@@ -727,22 +663,17 @@ struct FileTableView: NSViewRepresentable {
             guard !syncing, let table else { return }
             let urls = Set(table.selectedRowIndexes.compactMap { $0 < items.count ? items[$0].url : nil })
             parent.pane.selection = urls
-            if QLPreviewPanel.sharedPreviewPanelExists(), QLPreviewPanel.shared().isVisible {
-                QLPreviewPanel.shared().reloadData()
-            }
+            (table as? QLTableView)?.fileCommands.reloadPreview()
         }
 
-        /// The column the list is sorted by keeps full contrast, the others are dimmed.
-        func styleHeaders() {
+        func alignHeaderTitles() {
             guard let table else { return }
-            let active = table.sortDescriptors.first?.key
             let rowLabel = NSTextField(labelWithString: "")
             rowLabel.font = rowFont
             for col in table.tableColumns {
                 let id = col.identifier.rawValue
                 let cell = col.headerCell
-                let color = id == active ? NSColor.labelColor : NSColor.secondaryLabelColor
-                cell.textColor = color
+                let color = cell.textColor ?? NSColor.labelColor
 
                 let paragraph = NSMutableParagraphStyle()
                 paragraph.alignment = cell.alignment
@@ -766,7 +697,6 @@ struct FileTableView: NSViewRepresentable {
         }
 
         func tableView(_ tableView: NSTableView, sortDescriptorsDidChange oldDescriptors: [NSSortDescriptor]) {
-            styleHeaders()
             guard !syncing, let d = tableView.sortDescriptors.first, let key = d.key else { return }
             let order: SortOrder = d.ascending ? .forward : .reverse
             let comparator: KeyPathComparator<FileItem>
@@ -788,22 +718,24 @@ struct FileTableView: NSViewRepresentable {
 
         func tableView(_ tableView: NSTableView, validateDrop info: NSDraggingInfo, proposedRow row: Int,
                        proposedDropOperation op: NSTableView.DropOperation) -> NSDragOperation {
-            if op == .on, row >= 0, row < items.count, items[row].isDirectory {
-                return NSEvent.modifierFlags.contains(.command) ? .move : .copy
+            if op != .on || !items.indices.contains(row) || !items[row].isDirectory {
+                tableView.setDropRow(-1, dropOperation: .on)
             }
-            tableView.setDropRow(-1, dropOperation: .on)
-            return NSEvent.modifierFlags.contains(.command) ? .move : .copy
+            return dropTarget(row: row, operation: op).operation(allowed: info.draggingSourceOperationMask)
         }
 
         func tableView(_ tableView: NSTableView, acceptDrop info: NSDraggingInfo, row: Int,
                        dropOperation op: NSTableView.DropOperation) -> Bool {
-            let objs = info.draggingPasteboard.readObjects(forClasses: [NSURL.self],
-                                                           options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
-            guard !objs.isEmpty else { return false }
-            let dest = (op == .on && row >= 0 && row < items.count && items[row].isDirectory)
-                ? items[row].url : parent.pane.currentURL
-            parent.app.dropTransfer(objs, into: dest, move: NSEvent.modifierFlags.contains(.command))
-            return true
+            let target = dropTarget(row: row, operation: op)
+            let operation = target.operation(allowed: info.draggingSourceOperationMask)
+            guard !operation.isEmpty else { return false }
+            return target.receive(from: info.draggingPasteboard, move: operation == .move)
+        }
+
+        private func dropTarget(row: Int, operation: NSTableView.DropOperation) -> FilePaneDrop {
+            let directory = operation == .on && items.indices.contains(row) && items[row].isDirectory
+                ? items[row].url : commandDirectory
+            return FilePaneDrop(app: app, directory: directory)
         }
 
         private static let previewCache = NSCache<NSString, NSImage>()
@@ -947,132 +879,13 @@ struct FileTableView: NSViewRepresentable {
             }
             // A right-click does not pass the tap gesture that makes a pane active, so make this pane the active one
             // here: the menu commands (New Folder, Rename, Compress …) act on the active pane.
-            if let i = parent.app.groups.firstIndex(where: { $0.current === parent.pane }) {
-                parent.app.activeIndex = i
-            }
+            parent.app.activate(parent.pane)
             let row = table.clickedRow
             if row >= 0, row < items.count, !table.selectedRowIndexes.contains(row) {
                 table.selectRowIndexes([row], byExtendingSelection: false)
             }
-            if row < 0 {
-                menu.addItem(item("New Folder") { [weak self] in self?.parent.app.newFolder() })
-                menu.addItem(item("New Project Folder…") { [weak self] in self?.parent.app.projectDialog = true })
-                return
-            }
-            let urls = Set(table.selectedRowIndexes.compactMap { $0 < items.count ? items[$0].url : nil })
-            menu.addItem(item("Open") { [weak self] in self?.parent.pane.open(urls) })
-            let apps = parent.app.openApps(for: urls)
-            if !apps.isEmpty {
-                let with = NSMenuItem(title: "Open With", action: nil, keyEquivalent: "")
-                let sub = NSMenu()
-                for appURL in apps {
-                    let mi = item(FileManager.default.displayName(atPath: appURL.path)) { [weak self] in
-                        self?.parent.app.open(urls, with: appURL)
-                    }
-                    let icon = NSWorkspace.shared.icon(forFile: appURL.path)
-                    icon.size = NSSize(width: 16, height: 16)
-                    mi.image = icon
-                    sub.addItem(mi)
-                }
-                with.submenu = sub
-                menu.addItem(with)
-            }
-            menu.addItem(.separator())
-            menu.addItem(item("Rename…") { [weak self] in self?.parent.app.beginRename(urls) })
-            menu.addItem(item("Copy to Other Pane") { [weak self] in self?.parent.app.transfer(urls, move: false) })
-            menu.addItem(item("Move to Other Pane") { [weak self] in self?.parent.app.transfer(urls, move: true) })
-            if parent.app.isDropStackVisible() {
-                menu.addItem(item("Add to Drop Stack") { [weak self] in
-                    self?.parent.app.addToDropStack(urls.sorted { $0.path < $1.path })
-                })
-            }
-            menu.addItem(.separator())
-            menu.addItem(tagsItem(urls))
-            menu.addItem(.separator())
-            menu.addItem(item("Compress") { [weak self] in self?.parent.app.compress(urls) })
-            if urls.contains(where: { FileTools.isArchive($0) }) {
-                menu.addItem(item("Decompress") { [weak self] in self?.parent.app.decompress(urls) })
-            }
-            if urls.count == 1, let only = urls.first, items.first(where: { $0.url == only })?.isDirectory == true {
-                menu.addItem(item("Archive Project…") { [weak self] in self?.parent.app.archiveFolder = only })
-            }
-            if urls.contains(where: { FileTools.isImage($0) }) {
-                menu.addItem(.separator())
-                menu.addItem(item("Rotate Left") { [weak self] in self?.parent.app.rotateImages(urls, degrees: 270) })
-                menu.addItem(item("Rotate Right") { [weak self] in self?.parent.app.rotateImages(urls, degrees: 90) })
-                menu.addItem(item("Convert…") { [weak self] in
-                    let images = urls.filter { FileTools.isImage($0) }
-                    self?.parent.app.convertURLs = images.isEmpty ? nil : images
-                })
-                let conv = NSMenuItem(title: "Convert Image", action: nil, keyEquivalent: "")
-                let sub = NSMenu()
-                var formats = [("PNG", "png", "png"), ("JPEG", "jpeg", "jpg"), ("HEIC", "heic", "heic"), ("TIFF", "tiff", "tiff")]
-                if FileTools.canWriteWebP { formats.append(("WebP", "webp", "webp")) }
-                for (title, fmt, ext) in formats {
-                    sub.addItem(item(title) { [weak self] in self?.parent.app.convertImages(urls, format: fmt, ext: ext) })
-                }
-                conv.submenu = sub
-                menu.addItem(conv)
-                menu.addItem(item("Optimize…") { [weak self] in self?.parent.app.optimizeImages(urls) })
-                menu.addItem(item("Strip Metadata") { [weak self] in self?.parent.app.stripMetadata(urls) })
-            }
-            menu.addItem(.separator())
-            menu.addItem(item("Copy Path") {
-                let paths = urls.map(\.path).sorted().joined(separator: "\n")
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(paths, forType: .string)
-            })
-            menu.addItem(item("Touch") { [weak self] in self?.parent.app.touch(urls) })
-            menu.addItem(item("Get Info") { [weak self] in self?.parent.app.getInfo(urls) })
-            let shareItems = urls.sorted { $0.path < $1.path }
-            let shareMenu = NSMenu()
-            for name in [NSSharingService.Name.sendViaAirDrop, .composeEmail, .composeMessage] {
-                guard let service = NSSharingService(named: name), service.canPerform(withItems: shareItems) else { continue }
-                let mi = item(service.menuItemTitle) { service.perform(withItems: shareItems) }
-                let img = service.image.copy() as? NSImage
-                img?.size = NSSize(width: 16, height: 16)
-                mi.image = img
-                shareMenu.addItem(mi)
-            }
-            if shareMenu.items.isEmpty == false {
-                let shareItem = NSMenuItem(title: "Share", action: nil, keyEquivalent: "")
-                shareItem.submenu = shareMenu
-                menu.addItem(shareItem)
-            }
-            menu.addItem(item("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting(Array(urls)) })
-            menu.addItem(item("Open in Terminal") { [weak self] in
-                guard let first = urls.sorted(by: { $0.path < $1.path }).first else { return }
-                let isDir = self?.items.first { $0.url == first }?.isDirectory ?? false
-                let folder = isDir ? first : first.deletingLastPathComponent()
-                NSWorkspace.shared.open([folder],
-                                        withApplicationAt: URL(fileURLWithPath: "/System/Applications/Utilities/Terminal.app"),
-                                        configuration: NSWorkspace.OpenConfiguration())
-            })
-            menu.addItem(.separator())
-            let folders = urls.filter { u in items.first { $0.url == u }?.isDirectory ?? false }
-            if !folders.isEmpty {
-                menu.addItem(.separator())
-                menu.addItem(item("Add to Favorites") { [weak self] in
-                    self?.parent.app.favorites.insert(Array(folders), before: nil)
-                })
-            }
-            if parent.pane.searchActive || parent.pane.tagFilter != nil, urls.count == 1, let url = urls.first {
-                menu.addItem(.separator())
-                menu.addItem(item("Show in Folder") { [weak self] in
-                    guard let pane = self?.parent.pane else { return }
-                    pane.filter = ""
-                    pane.navigate(to: url.deletingLastPathComponent())
-                    pane.selection = [url]
-                })
-            }
-            menu.addItem(.separator())
-            menu.addItem(item("Move to Trash") { [weak self] in self?.parent.app.trash(urls) })
-            menu.addItem(item("Delete Immediately…") { [weak self] in self?.parent.app.deleteImmediately(Set(urls)) })
-        }
-
-        var selectedURLs: [URL] {
-            guard let table else { return [] }
-            return table.selectedRowIndexes.compactMap { items.indices.contains($0) ? items[$0].url : nil }
+            let selected = row < 0 ? [] : table.selectedRowIndexes.compactMap { items.indices.contains($0) ? items[$0] : nil }
+            FileContextMenu.populate(menu, app: parent.app, pane: parent.pane, items: selected)
         }
 
         @objc private func toggleColumn(_ sender: NSMenuItem) {
@@ -1083,43 +896,6 @@ struct FileTableView: NSViewRepresentable {
             table.tableColumn(withIdentifier: NSUserInterfaceItemIdentifier(id))?.isHidden = !visible.contains(id)
             fitName(force: true)
             announceLayout()
-        }
-
-        private func tagsItem(_ urls: Set<URL>) -> NSMenuItem {
-            let store = TagStore.shared
-            let chosen = items.filter { urls.contains($0.url) }
-            let top = NSMenuItem(title: "Tags", action: nil, keyEquivalent: "")
-            let sub = NSMenu()
-            for tag in store.all {
-                let n = chosen.filter { f in f.tags.contains { store.matches($0, tag.name) } }.count
-                let mi = item(tag.name) { [weak self] in self?.parent.app.toggleTag(tag.name, on: urls) }
-                mi.state = n == 0 ? .off : (n == chosen.count ? .on : .mixed)
-                mi.attributedTitle = FinderTags.menuTitle(tag.name, color: tag.color)
-                sub.addItem(mi)
-            }
-            sub.addItem(.separator())
-            sub.addItem(item("New Tag…") { [weak self] in self?.parent.app.newTag(for: urls) })
-            if chosen.contains(where: { !$0.tags.isEmpty }) {
-                sub.addItem(item("Remove All Tags") { [weak self] in self?.parent.app.removeAllTags(urls) })
-            }
-            top.submenu = sub
-            return top
-        }
-
-        private func item(_ title: String, _ action: @escaping () -> Void) -> NSMenuItem {
-            let mi = NSMenuItem(title: title, action: #selector(runAction(_:)), keyEquivalent: "")
-            mi.target = self
-            mi.representedObject = ActionBox(action)
-            return mi
-        }
-
-        @objc private func runAction(_ sender: NSMenuItem) {
-            (sender.representedObject as? ActionBox)?.run()
-        }
-
-        final class ActionBox {
-            let run: () -> Void
-            init(_ run: @escaping () -> Void) { self.run = run }
         }
     }
 }
@@ -1159,75 +935,113 @@ final class FileSelectionRowView: NSTableRowView {
     }
 }
 
-/// Table that handles the space bar as Quick Look, like Finder.
-final class QLTableView: NSTableView {
-    weak var qlSource: FileTableView.Coordinator?
+class PaneTableView: NSTableView {
+    func configurePaneRows() {
+        style = .plain
+        intercellSpacing = .zero
+        gridStyleMask = []
+    }
 
-    // The override bypasses AppKit's optimized drawing path for the striped background.
+    @discardableResult
+    func addPaneColumn(_ id: String, title: String, width: CGFloat, minWidth: CGFloat,
+                       alignment: NSTextAlignment = .left) -> NSTableColumn {
+        let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(id))
+        column.title = title
+        column.width = width
+        column.minWidth = minWidth
+        column.sortDescriptorPrototype = NSSortDescriptor(key: id, ascending: true)
+        column.headerCell.alignment = alignment
+        addTableColumn(column)
+        return column
+    }
+
+    func makePaneScrollView(headerMenu: NSMenu? = nil, allowsHorizontalScrolling: Bool = false) -> NSScrollView {
+        let nativeFrame = headerView?.frame ?? NSRect(x: 0, y: 0, width: 0, height: 28)
+        headerView = SortHeaderView(frame: nativeFrame)
+        headerView?.menu = headerMenu
+
+        let scroll = NSScrollView()
+        scroll.documentView = self
+        scroll.hasVerticalScroller = true
+        scroll.hasHorizontalScroller = allowsHorizontalScrolling
+        scroll.autohidesScrollers = true
+        scroll.drawsBackground = true
+        return scroll
+    }
+
+    func updatePaneSort(column: String?, ascending: Bool) {
+        if let column, sortDescriptors.first?.key != column || sortDescriptors.first?.ascending != ascending {
+            sortDescriptors = [NSSortDescriptor(key: column, ascending: ascending)]
+        }
+        let sortedColumn = sortDescriptors.first?.key
+        let inactiveColor = NSColor.secondaryLabelColor
+        for column in tableColumns {
+            column.headerCell.textColor = column.identifier.rawValue == sortedColumn ? .labelColor : inactiveColor
+        }
+        headerView?.needsDisplay = true
+    }
+
+    // Keep alternating stripes on AppKit's standard drawing path.
     override func drawBackground(inClipRect clipRect: NSRect) {
         super.drawBackground(inClipRect: clipRect)
     }
+}
 
-    @objc func copy(_ sender: Any?) { qlSource?.copySelection() }
-    @objc func paste(_ sender: Any?) { qlSource?.pasteHere() }
+/// Table input keeps the native row navigation and delegates file commands to the shared handler.
+final class QLTableView: PaneTableView, PaneFocusTarget {
+    weak var qlSource: FileTableView.Coordinator?
+    lazy var fileCommands: FilePaneCommands = {
+        let commands = FilePaneCommands()
+        commands.responder = self
+        return commands
+    }()
 
-    // Lets the Services submenu of the context menu act on the selected files.
-    override func validRequestor(forSendType sendType: NSPasteboard.PasteboardType?, returnType: NSPasteboard.PasteboardType?) -> Any? {
-        if returnType == nil, selectedRow >= 0, let t = sendType,
-           [NSPasteboard.PasteboardType.fileURL, .URL, .string, NSPasteboard.PasteboardType("NSFilenamesPboardType")].contains(t) {
-            return self
+    var canTakeFocus: (() -> Bool)? {
+        { [weak self] in
+            guard let source = self?.qlSource else { return false }
+            return source.app.canFocusContent(of: source.pane)
         }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil { requestFocus() }
+    }
+
+    override func becomeFirstResponder() -> Bool {
+        guard super.becomeFirstResponder() else { return false }
+        if let source = qlSource { source.app.activate(source.pane) }
+        return true
+    }
+
+    override func selectAll(_ sender: Any?) {
+        if !fileCommands.perform(.selectAll) { super.selectAll(sender) }
+    }
+
+    @objc func copy(_ sender: Any?) { fileCommands.perform(.copy) }
+    @objc func paste(_ sender: Any?) { fileCommands.perform(.paste) }
+
+    override func validRequestor(forSendType sendType: NSPasteboard.PasteboardType?, returnType: NSPasteboard.PasteboardType?) -> Any? {
+        if fileCommands.canSendSelection(as: sendType, returnType: returnType) { return self }
         return super.validRequestor(forSendType: sendType, returnType: returnType)
     }
 
-    @objc func writeSelection(to pboard: NSPasteboard, types: [NSPasteboard.PasteboardType]) -> Bool {
-        let urls = qlSource?.selectedURLs ?? []
-        guard !urls.isEmpty else { return false }
-        pboard.clearContents()
-        return pboard.writeObjects(urls.map { $0 as NSURL })
+    @objc func writeSelection(to pasteboard: NSPasteboard, types: [NSPasteboard.PasteboardType]) -> Bool {
+        fileCommands.writeSelection(to: pasteboard)
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
-        if event.keyCode == 125, modifiers == .command,
-           window?.firstResponder === self, let source = qlSource {
-            source.parent.pane.open(Set(source.selectedURLs))
-            return true
-        }
+        if window?.firstResponder === self, fileCommands.handleKey(event) { return true }
         return super.performKeyEquivalent(with: event)
     }
 
     override func keyDown(with event: NSEvent) {
-        if event.isShiftTab, window?.firstResponder === self, let source = qlSource, !source.renaming,
-           source.parent.app.focusDropStack(from: source.parent.pane) { return }
+        if let source = qlSource, source.app.handlePaneTab(event, from: source.pane, isEditing: source.renaming) { return }
+        if fileCommands.handleKey(event) { return }
         if event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty {
-            if event.isPlainTab, let source = qlSource, source.parent.app.dual {
-                // Holding Tab after confirming a rename must not switch panes.
-                if source.renaming || event.isARepeat { return }
-                if source.parent.app.focusOtherPane(from: source.parent.pane) { return }
-            }
             if moveSelectionForPageKey(event) { return }
             if event.keyCode == 124, qlSource?.expandSelected() == true { return }
             if event.keyCode == 123, qlSource?.collapseSelected() == true { return }
-        }
-        if event.keyCode == 36, event.modifierFlags.intersection([.command, .option, .control]).isEmpty {
-            qlSource?.renameSelection()
-            return
-        }
-        if event.charactersIgnoringModifiers == " ", event.modifierFlags.intersection([.command, .option, .control]).isEmpty {
-            // A second Space closes the folder or archive list.
-            if let app = qlSource?.parent.app, app.spacePreview != nil {
-                app.spacePreview = nil
-                return
-            }
-            if QLPreviewPanel.sharedPreviewPanelExists(), QLPreviewPanel.shared().isVisible {
-                QLPreviewPanel.shared().orderOut(nil)
-            } else if let url = qlSource?.spacePreviewTarget() {
-                qlSource?.parent.app.spacePreview = url
-            } else if selectedRow >= 0 {
-                QLPreviewPanel.shared().makeKeyAndOrderFront(nil)
-            }
-            return
         }
         super.keyDown(with: event)
     }
@@ -1261,19 +1075,10 @@ final class QLTableView: NSTableView {
         return true
     }
 
-    override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool { true }
-
-    override func beginPreviewPanelControl(_ panel: QLPreviewPanel!) {
-        panel.dataSource = qlSource
-        panel.delegate = qlSource
-    }
-
-    override func endPreviewPanelControl(_ panel: QLPreviewPanel!) {
-        panel.dataSource = nil
-        panel.delegate = nil
-    }
+    override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool { fileCommands.canPreview }
+    override func beginPreviewPanelControl(_ panel: QLPreviewPanel!) { fileCommands.beginPreview(in: panel) }
+    override func endPreviewPanelControl(_ panel: QLPreviewPanel!) { fileCommands.endPreview(in: panel) }
 }
-
 
 /// Column header where a quick second click sorts again. AppKit counts it as a double-click and skips the sort.
 final class SortHeaderView: NSTableHeaderView {
