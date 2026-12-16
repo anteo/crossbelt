@@ -267,6 +267,7 @@ struct SidebarView: View {
     }
 
     @State private var tick = 0
+    @State private var availableCloud: [CloudLocation] = []
 
     private var devices: [Place] {
         _ = tick
@@ -279,10 +280,27 @@ struct SidebarView: View {
         }
     }
 
-    /// iCloud Drive and cloud providers (Google Drive, Dropbox, OneDrive) that exist on this Mac.
     private var cloud: [Place] {
-        _ = tick
-        return CloudLocation.all().map { Place(name: $0.name, icon: $0.icon, url: $0.url) }
+        availableCloud.map { Place(name: $0.name, icon: $0.icon, url: $0.url) }
+    }
+
+    private func refreshCloudLocations() async {
+        let locations = await Task.detached(priority: .utility) { CloudLocation.all() }.value
+        guard !Task.isCancelled else { return }
+
+        var readable = Set(availableCloud.map(\.url)).intersection(locations.map(\.url))
+        availableCloud = locations.filter { readable.contains($0.url) }
+        await withTaskGroup(of: (URL, Bool).self) { group in
+            for location in locations {
+                group.addTask(priority: .utility) { (location.url, location.canListContents()) }
+            }
+            // A slow provider can finish after locations that are already ready to show.
+            for await (url, canList) in group {
+                guard !Task.isCancelled else { return }
+                if canList { readable.insert(url) } else { readable.remove(url) }
+                availableCloud = locations.filter { readable.contains($0.url) }
+            }
+        }
     }
 
     private var s: CGFloat { UIScale.value(textSize) }
@@ -316,6 +334,8 @@ struct SidebarView: View {
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { sidebarFrame = $0 }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didMountNotification)) { _ in tick += 1 }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didUnmountNotification)) { _ in tick += 1 }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in tick += 1 }
+        .task(id: tick) { await refreshCloudLocations() }
     }
 
     private func sectionHeader(_ title: String) -> some View {
