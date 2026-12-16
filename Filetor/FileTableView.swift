@@ -988,6 +988,16 @@ final class QLTableView: NSTableView {
         return pboard.writeObjects(urls.map { $0 as NSURL })
     }
 
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        if event.keyCode == 125, modifiers == .command,
+           window?.firstResponder === self, let source = qlSource {
+            source.parent.pane.open(Set(source.selectedURLs))
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+
     override func keyDown(with event: NSEvent) {
         if event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty {
             if event.keyCode == 124, qlSource?.expandSelected() == true { return }

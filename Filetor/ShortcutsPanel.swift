@@ -16,6 +16,7 @@ enum Shortcuts {
             ("Back (alternative)", "⌘ ["),
             ("Forward (alternative)", "⌘ ]"),
             ("Enclosing Folder", "⌘ ↑"),
+            ("Open Selection", "⌘ ↓"),
             ("Reload", "⌥ ⌘ R"),
             ("Show or Hide Hidden Files", "⇧ ⌘ ."),
             ("Search", "⌘ F"),
