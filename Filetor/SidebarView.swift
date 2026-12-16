@@ -10,6 +10,7 @@ struct Place: Identifiable, Hashable {
 
 struct SidebarView: View {
     let app: AppModel
+    @Environment(\.appearsActive) private var appearsActive
     @AppStorage("textSize") private var textSize = 1
     @AppStorage("themedFolders") private var themedFolders = false
     @AppStorage("folderColor") private var folderColor = "multi"
@@ -495,36 +496,44 @@ struct SidebarView: View {
     }
 
     @State private var dropTargeted = false
+    @State private var dropStackFocused = false
     @State private var dropStackSelectAllRequest = 0
 
     private func dropStack(maximumListHeight: CGFloat) -> some View {
         let urls = app.dropStack
-        return VStack(spacing: 8 * s) {
-            if urls.isEmpty {
-                VStack(spacing: 4 * s) {
-                    Image(systemName: "square.3.layers.3d")
-                        .font(.system(size: 16 * s, weight: .light))
-                    Text("Drag files here to collect them")
-                        .font(.system(size: 13 * s))
-                        .multilineTextAlignment(.center)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .foregroundStyle(Color.primary.opacity(0.5))
-                .padding(.horizontal, 16)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 12 * s)
-            } else {
-                let list = DropStackList(
-                    urls: urls, scale: s, themedFolders: themedFolders, tint: FolderTint(folderColor),
-                    maximumHeight: maximumListHeight, selectAllRequest: dropStackSelectAllRequest,
-                    onTab: app.focusActiveFileArea,
-                    onTransfer: { urls, move in app.dropTransfer(urls, into: app.active.currentURL, move: move) }
-                ) { removed in
-                    app.dropStack.removeAll { removed.contains($0) }
-                }
-                list.frame(height: list.height)
-                    .padding(.top, 6 * s)
+        let focused = dropStackFocused && appearsActive
+        let list = DropStackList(
+            urls: urls, scale: s, themedFolders: themedFolders, tint: FolderTint(folderColor),
+            maximumHeight: maximumListHeight, focusRequest: app.dropStackFocusRequest,
+            selectAllRequest: dropStackSelectAllRequest, onTab: app.focusActiveFileArea,
+            onTransfer: { urls, move in app.dropTransfer(urls, into: app.active.currentURL, move: move) },
+            onFocusChange: { dropStackFocused = $0 },
+            onRemove: { removed in app.dropStack.removeAll { removed.contains($0) } }
+        )
 
+        return VStack(spacing: 8 * s) {
+            ZStack {
+                if urls.isEmpty {
+                    VStack(spacing: 4 * s) {
+                        Image(systemName: "square.3.layers.3d")
+                            .font(.system(size: 16 * s, weight: .light))
+                        Text("Drag files here to collect them")
+                            .font(.system(size: 13 * s))
+                            .multilineTextAlignment(.center)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .foregroundStyle(Color.primary.opacity(0.5))
+                    .padding(.horizontal, 16)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12 * s)
+                } else {
+                    Color.clear.frame(height: list.height)
+                }
+            }
+            .overlay { list }
+            .padding(.top, urls.isEmpty ? 0 : 6 * s)
+
+            if !urls.isEmpty {
                 dropStackFooter(count: urls.count)
                     .padding(.horizontal, 8)
                     .padding(.bottom, 6 * s)
@@ -532,8 +541,8 @@ struct SidebarView: View {
         }
         .overlay {
             RoundedRectangle(cornerRadius: 8)
-                .strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
-                .foregroundStyle(dropTargeted ? Color.filetor : Color.primary.opacity(0.3))
+                .strokeBorder(style: StrokeStyle(lineWidth: focused ? 2 : 1, dash: focused ? [] : [4, 3]))
+                .foregroundStyle(focused || dropTargeted ? Color.filetor : Color.primary.opacity(0.3))
                 .allowsHitTesting(false)
         }
         .contentShape(Rectangle())
@@ -541,6 +550,7 @@ struct SidebarView: View {
             app.addToDropStack(urls)
             return true
         } isTargeted: { dropTargeted = $0 }
+        .onDisappear { dropStackFocused = false }
     }
 
     private func dropStackFooter(count: Int) -> some View {

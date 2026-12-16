@@ -107,6 +107,7 @@ final class AppModel {
     let updater = UpdateChecker()
     /// Files collected in the sidebar Drop Stack.
     var dropStack: [URL] = []
+    private(set) var dropStackFocusRequest = 0
     /// The favorite being dragged out of the sidebar (set while the drag lasts).
     var draggingFavorite: URL?
 
@@ -271,6 +272,12 @@ final class AppModel {
     func focusActiveFileArea() -> Bool {
         guard !showSearchPopup, !showPalette, !showGoTo, !showTransfers else { return false }
         active.fileAreaFocusRequest += 1
+        return true
+    }
+
+    func focusDropStack(from pane: PaneModel) -> Bool {
+        guard active === pane, isDropStackVisible() else { return false }
+        dropStackFocusRequest += 1
         return true
     }
 

@@ -18,6 +18,7 @@ enum Shortcuts {
             ("Enclosing Folder", "⌘ ↑"),
             ("Open Selection", "⌘ ↓"),
             ("Switch Pane", "Tab"),
+            ("Focus Drop Stack", "⇧ Tab"),
             ("Reload", "⌥ ⌘ R"),
             ("Show or Hide Hidden Files", "⇧ ⌘ ."),
             ("Search", "⌘ F"),

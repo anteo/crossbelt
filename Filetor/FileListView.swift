@@ -99,6 +99,13 @@ struct FileListView: View {
         .onChange(of: pane.fileAreaFocusRequest) { _, _ in
             if usesSwiftUIFileFocus, app.active === pane { fileAreaFocused = true }
         }
+        .onKeyPress(.tab, phases: .down) { press in
+            guard usesSwiftUIFileFocus, fileAreaFocused,
+                  press.modifiers.intersection([.command, .option, .control, .shift]) == .shift,
+                  app.focusDropStack(from: pane) else { return .ignored }
+            fileAreaFocused = false
+            return .handled
+        }
         .background {
             PlainTabHandler {
                 fileAreaFocused && app.focusOtherPane(from: pane)
@@ -249,6 +256,10 @@ struct FilterBar: View {
 extension NSEvent {
     var isPlainTab: Bool {
         keyCode == 48 && modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty
+    }
+
+    var isShiftTab: Bool {
+        keyCode == 48 && modifierFlags.intersection([.command, .option, .control, .shift]) == .shift
     }
 }
 
