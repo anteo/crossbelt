@@ -185,7 +185,7 @@ struct ContentView: View {
         .floatingPanel(isPresented: Binding(get: { model.sync != nil }, set: { if !$0 { model.sync = nil } })) {
             SyncPanel(app: app)
         }
-        .floatingPanel(isPresented: $model.showCustomize) {
+        .floatingPanel(isPresented: $model.showCustomize, inset: 12) {
             CustomizeSheet(app: app)
         }
         .onChange(of: showSidebar) { _, v in app.sidebarVisibility = v ? .all : .detailOnly }

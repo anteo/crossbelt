@@ -541,78 +541,174 @@ struct CustomToolbar: View {
 // MARK: - Customize sheet
 
 struct CustomizeSheet: View {
+    private nonisolated enum DropTarget: Hashable, Sendable {
+        case palette
+        case toolbar
+        case entry(UUID)
+    }
+
+    private nonisolated struct DropFrames: PreferenceKey {
+        static let defaultValue: [DropTarget: CGRect] = [:]
+
+        static func reduce(value: inout [DropTarget: CGRect], nextValue: () -> [DropTarget: CGRect]) {
+            value.merge(nextValue()) { _, frame in frame }
+        }
+    }
+
+    private struct DragPreview {
+        let kind: String
+        let location: CGPoint
+    }
+
+    private static let dragSpace = "toolbarCustomization"
+
     let app: AppModel
     @Environment(\.closePanel) private var dismiss
     @AppStorage("textSize") private var textSize = 1
+    @GestureState private var dragPreview: DragPreview? = nil
+    @State private var dropFrames: [DropTarget: CGRect] = [:]
+    @State private var dragCancelled = false
 
     private var model: ToolbarModel { app.toolbarModel }
+    private var s: CGFloat { UIScale.value(textSize) }
 
     var body: some View {
-        @Bindable var tb = app.toolbarModel
-        let s = UIScale.value(textSize)
-
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 12) {
             Text("Customize Toolbar").font(.system(size: 22 * s))
-            Text("Click an item to add or remove it, or drag it into the toolbar below. Drag items in the toolbar to reorder them, or out of it to remove them.")
-                .foregroundStyle(.secondary)
-
-            WrapGrid(cellWidth: 118 * s, rowSpacing: 14 * s) {
-                ForEach(ToolCatalog.palette, id: \.self) { kind in
-                    paletteCell(kind, s)
+            palette
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Toolbar").foregroundStyle(.secondary)
+                toolbar
+            }
+            footer
+        }
+        .font(.system(size: 13 * s))
+        .padding(24)
+        .frame(minWidth: 0, maxWidth: min(780 * s, 1180), minHeight: 0, maxHeight: 860 * s)
+        .overlay {
+            if let dragPreview, !dragCancelled {
+                cell(dragPreview.kind, s)
+                    .frame(width: 118 * s)
+                    .position(dragPreview.location)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
+        .coordinateSpace(name: Self.dragSpace)
+        .onPreferenceChange(DropFrames.self) { [frames = $dropFrames] in frames.wrappedValue = $0 }
+        .onChange(of: dragPreview != nil) { _, isDragging in
+            if !isDragging { dragCancelled = false }
+        }
+        .background {
+            Button("") {
+                if dragPreview != nil {
+                    dragCancelled = true
+                } else {
+                    dismiss()
                 }
             }
-            .dropDestination(for: String.self) { items, _ in
-                if let p = items.first { model.removeDropped(p) }
-                return true
-            }
+            .keyboardShortcut(.cancelAction)
+            .opacity(0)
+            .frame(width: 0, height: 0)
+        }
+    }
 
-            Text("Toolbar").foregroundStyle(.secondary)
+    private var palette: some View {
+        ScrollView(.vertical) {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Click an item to add or remove it. Drag items into the toolbar to add or reorder them, or back to this list to remove them.")
+                    .foregroundStyle(.secondary)
+
+                WrapGrid(cellWidth: 118 * s, rowSpacing: 14 * s) {
+                    ForEach(ToolCatalog.palette, id: \.self) { kind in
+                        paletteCell(kind, s)
+                    }
+                }
+            }
+        }
+        .background { dropFrame(for: .palette) }
+    }
+
+    private var toolbar: some View {
+        ScrollView(.vertical) {
             WrapGrid(cellWidth: 118 * s, rowSpacing: 14 * s) {
                 ForEach(model.entries) { entry in
                     stripCell(entry, s)
                 }
             }
-            .frame(height: stripHeight(s))
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .topLeading)
-            .background(RoundedRectangle(cornerRadius: 12).fill(Color.primary.opacity(0.025)))
-            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.primary.opacity(0.15)))
-            .dropDestination(for: String.self) { items, _ in
-                if let p = items.first { model.drop(p, onto: nil) }
-                return true
-            }
-
-            HStack(spacing: 12) {
-                Text("Show")
-                SegmentedChoice(
-                    options: ["Icon and Text", "Icon Only"],
-                    selection: Binding(
-                        get: { tb.showLabels ? 0 : 1 },
-                        set: { tb.showLabels = ($0 == 0); model.save() }
-                    ),
-                    scale: s
-                )
-                Button("Restore Defaults") { model.restoreDefaults() }
-                    .buttonStyle(PathsButtonStyle(scale: s))
-                Spacer()
-                Button("Done") { dismiss() }
-                    .buttonStyle(PathsButtonStyle(scale: s, prominent: true))
-                    .keyboardShortcut(.defaultAction)
-                    .background { Button("") { dismiss() }.keyboardShortcut(.cancelAction).opacity(0).frame(width: 0, height: 0) }
-            }
         }
-        .font(.system(size: 13 * s))
-        .padding(24)
-        .frame(width: min(780 * s, 1180))
+        .background(RoundedRectangle(cornerRadius: 12).fill(Color.primary.opacity(0.025)))
+        .overlay {
+            RoundedRectangle(cornerRadius: 12)
+                .strokeBorder(Color.primary.opacity(0.15))
+                .allowsHitTesting(false)
+        }
+        .background { dropFrame(for: .toolbar) }
     }
 
-    /// Height of the toolbar strip for the current entry count (computed, so the grey box always fits every row).
-    private func stripHeight(_ s: CGFloat) -> CGFloat {
-        let inner = min(780 * s, 1180) - 48 - 28
-        let cols = max(1, Int(inner / (118 * s)))
-        let rows = max(1, (model.entries.count + cols - 1) / cols)
-        let cellH = 38 * s + 6 * s + 19 * s
-        return CGFloat(rows) * cellH + CGFloat(rows - 1) * 14 * s
+    private func dropFrame(for target: DropTarget) -> some View {
+        GeometryReader { geometry in
+            Color.clear.preference(
+                key: DropFrames.self,
+                value: [target: geometry.frame(in: .named(Self.dragSpace))]
+            )
+        }
+        .allowsHitTesting(false)
+    }
+
+    private func dragGesture(kind: String, payload: String) -> some Gesture {
+        DragGesture(minimumDistance: 5, coordinateSpace: .named(Self.dragSpace))
+            .updating($dragPreview) { value, preview, _ in
+                preview = DragPreview(kind: kind, location: value.location)
+            }
+            .onEnded { value in
+                guard !dragCancelled else { return }
+                let location = value.location
+                if dropFrames[.toolbar]?.contains(location) == true {
+                    let target = model.entries.first { dropFrames[.entry($0.id)]?.contains(location) == true }
+                    model.drop(payload, onto: target?.id)
+                } else if dropFrames[.palette]?.contains(location) == true {
+                    model.removeDropped(payload)
+                }
+            }
+    }
+
+    private var footer: some View {
+        let displayMode = HStack(spacing: 12) {
+            Text("Show")
+            SegmentedChoice(
+                options: ["Icon and Text", "Icon Only"],
+                selection: Binding(
+                    get: { model.showLabels ? 0 : 1 },
+                    set: { model.showLabels = ($0 == 0); model.save() }
+                ),
+                scale: s
+            )
+        }
+        let restoreDefaults = Button("Restore Defaults") { model.restoreDefaults() }
+            .buttonStyle(PathsButtonStyle(scale: s))
+        let done = Button("Done") { dismiss() }
+            .buttonStyle(PathsButtonStyle(scale: s, prominent: true))
+            .keyboardShortcut(.defaultAction)
+
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                displayMode
+                restoreDefaults
+                Spacer(minLength: 0)
+                done
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                displayMode
+                HStack(spacing: 12) {
+                    restoreDefaults
+                    Spacer(minLength: 0)
+                    done
+                }
+            }
+        }
     }
 
     private func bubble(_ kind: String, _ s: CGFloat) -> some View {
@@ -663,16 +759,15 @@ struct CustomizeSheet: View {
         let present = model.contains(kind) && kind != "space"
         return cell(kind, s)
             .opacity(present ? 0.35 : 1)
-            .onTapGesture { model.toggle(kind) }
-            .draggable("new:" + kind)
+            .gesture(
+                dragGesture(kind: kind, payload: "new:" + kind)
+                    .exclusively(before: TapGesture().onEnded { _ in model.toggle(kind) })
+            )
     }
 
     private func stripCell(_ entry: ToolbarEntry, _ s: CGFloat) -> some View {
         cell(entry.kind, s)
-            .draggable("move:" + entry.id.uuidString)
-            .dropDestination(for: String.self) { items, _ in
-                if let p = items.first { model.drop(p, onto: entry.id) }
-                return true
-            }
+            .background { dropFrame(for: .entry(entry.id)) }
+            .gesture(dragGesture(kind: entry.kind, payload: "move:" + entry.id.uuidString))
     }
 }
