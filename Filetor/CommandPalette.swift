@@ -112,7 +112,7 @@ struct CommandPalette: View {
         ZStack(alignment: .top) {
             Color.black.opacity(0.16)
                 .ignoresSafeArea()
-                .onTapGesture { app.showPalette = false }
+                .onTapGesture { app.dismissFileOverlay(\.showPalette) }
             VStack(spacing: 0) {
                 HStack(spacing: 10) {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)

@@ -258,7 +258,7 @@ struct GoToFolderPopup: View {
         ZStack(alignment: .top) {
             Color.black.opacity(0.16)
                 .ignoresSafeArea()
-                .onTapGesture { close() }
+                .onTapGesture { app.dismissFileOverlay(\.showGoTo) }
             VStack(spacing: 0) {
                 HStack(spacing: 12) {
                     Image(systemName: hasScheme ? "server.rack" : "folder").foregroundStyle(.secondary)

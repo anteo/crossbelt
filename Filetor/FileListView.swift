@@ -186,7 +186,7 @@ struct FilterBar: View {
                     .onSubmit { if aiProvider != 0, !pane.filter.isEmpty { pane.askAI(pane.filter) } }
                     .onKeyPress(.escape) { close(); return .handled }
                     .background {
-                        PlainTabHandler { focused && app.focusFilesFromFilter() }
+                        PlainTabHandler { focused && app.focusActiveFileArea() }
                     }
                 if !pane.filter.isEmpty {
                     Button { pane.filter = "" } label: { Image(systemName: "xmark.circle.fill") }

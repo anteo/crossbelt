@@ -35,7 +35,7 @@ struct SearchPopup: View {
         return list
     }
 
-    private func close() { app.showSearchPopup = false }
+    private func close() { app.dismissFileOverlay(\.showSearchPopup) }
 
     private var listening: Bool { speech.listening }
 
@@ -242,8 +242,12 @@ struct SearchPopup: View {
         }
         .onAppear {
             withAnimation(.easeOut(duration: 0.16)) { appeared = true }
-            DispatchQueue.main.async { focused = true }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { focused = true }
+            DispatchQueue.main.async {
+                if app.showSearchPopup { focused = true }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+                if app.showSearchPopup { focused = true }
+            }
         }
         .onChange(of: pane.aiAsking) { _, asking in
             if asking {
