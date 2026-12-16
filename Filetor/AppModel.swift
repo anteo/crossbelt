@@ -1,3 +1,4 @@
+import AudioToolbox
 import SwiftUI
 import Observation
 
@@ -444,6 +445,27 @@ final class AppModel {
         return (undo, redo)
     }
 
+    private static let moveToTrashSound: SystemSoundID? = {
+        let soundURL = URL(
+            fileURLWithPath: "/System/Library/Components/CoreAudio.component/Contents/SharedSupport/SystemSounds/dock/drag to trash.aif"
+        )
+        var soundID: SystemSoundID = 0
+        guard AudioServicesCreateSystemSoundID(soundURL as CFURL, &soundID) == kAudioServicesNoError else { return nil }
+
+        // Let macOS honor its “Play user interface sound effects” setting.
+        var isUISound: UInt32 = 1
+        let status = AudioServicesSetProperty(
+            kAudioServicesPropertyIsUISound,
+            UInt32(MemoryLayout<SystemSoundID>.size), &soundID,
+            UInt32(MemoryLayout<UInt32>.size), &isUISound
+        )
+        guard status == kAudioServicesNoError else {
+            AudioServicesDisposeSystemSoundID(soundID)
+            return nil
+        }
+        return soundID
+    }()
+
     func trash(_ urls: Set<URL>) {
         // Off the main thread: on a network disk trashItem can take a while before it fails, which showed the spinning wheel.
         // The toolbar progress ring only shows up when it takes longer than a moment, so quick trashing causes no flicker.
@@ -504,6 +526,9 @@ final class AppModel {
                 }
                 return errors.isEmpty ? nil : errors.joined(separator: "\n")
             })
+            if failed.isEmpty, noTrash.isEmpty, let sound = Self.moveToTrashSound {
+                AudioServicesPlaySystemSound(sound)
+            }
         }
         refresh()
         if !failed.isEmpty { alert = failed.joined(separator: "\n") }
