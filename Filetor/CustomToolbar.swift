@@ -12,6 +12,27 @@ struct WindowDragArea: NSViewRepresentable {
     func updateNSView(_ nsView: NSView, context: Context) {}
 }
 
+private struct ToolbarMenuAnchor: NSViewRepresentable {
+    final class AnchorView: NSView {
+        func item(_ title: String, enabled: Bool = true, action: @escaping () -> Void) -> NSMenuItem {
+            let item = NSMenuItem(title: title, action: #selector(performAction(_:)), keyEquivalent: "")
+            item.target = self
+            item.isEnabled = enabled
+            item.representedObject = action
+            return item
+        }
+
+        @objc private func performAction(_ item: NSMenuItem) {
+            (item.representedObject as? () -> Void)?()
+        }
+    }
+
+    let view: AnchorView
+
+    func makeNSView(context: Context) -> AnchorView { view }
+    func updateNSView(_ nsView: AnchorView, context: Context) {}
+}
+
 // MARK: - Button style
 
 private struct ToolButtonBody: View {
@@ -48,85 +69,96 @@ struct ToolButtonStyle: ButtonStyle {
 struct CustomToolbar: View {
     let app: AppModel
     @AppStorage("textSize") private var textSize = 1
+    @State private var moreMenuAnchor = ToolbarMenuAnchor.AnchorView()
+
+    private static let viewModes = [
+        (mode: 1, title: "As Icons", symbol: "square.grid.2x2"),
+        (mode: 0, title: "As List", symbol: "list.bullet"),
+        (mode: 2, title: "As Columns", symbol: "rectangle.split.3x1"),
+    ]
 
     private var model: ToolbarModel { app.toolbarModel }
     private var s: CGFloat { UIScale.value(textSize) }
+    private var spacing: CGFloat { 5 * s }
+    private var inset: CGFloat { 8 * s }
+    private var controlHeight: CGFloat { 32 * s }
+    private var buttonWidth: CGFloat { (model.showLabels ? 60 : 34) * s }
+    private var sidebarHidden: Bool { app.sidebarVisibility == .detailOnly }
 
-    private var buttonWidth: CGFloat { (model.showLabels ? 62 : 44) * s }
+    static func height(scale: CGFloat, showLabels: Bool) -> CGFloat {
+        (showLabels ? 54 : 48) * scale
+    }
 
     private func width(_ kind: String) -> CGFloat {
         switch kind {
-        case "backfwd": return 100 * s
-        case "title": return 190 * s
+        case "backfwd": return (model.showLabels ? 76 : 66) * s
+        case "title": return 116 * s
         case "search": return 180 * s
-        case "view": return 120 * s
-        case "space": return 18 * s
+        case "view": return 100 * s
+        case "space": return 16 * s
         case "flex": return 0
         default: return buttonWidth
         }
     }
 
-    private func split(available: CGFloat) -> (visible: [ToolbarEntry], hidden: [ToolbarEntry]) {
-        var used: CGFloat = 0
-        var visible: [ToolbarEntry] = []
-        var index = 0
-        for e in model.entries {
-            let w = width(e.kind) + 6
-            if used + w > available { break }
-            used += w
-            visible.append(e)
-            index += 1
-        }
-        return (visible, Array(model.entries[index...]))
+    private func split(available: CGFloat) -> (visible: ArraySlice<ToolbarEntry>, hidden: ArraySlice<ToolbarEntry>) {
+        var remaining = available
+        let end = model.entries.firstIndex { entry in
+            remaining -= width(entry.kind) + spacing
+            return remaining < 0
+        } ?? model.entries.endIndex
+        return (model.entries[..<end], model.entries[end...])
+    }
+
+    private func canOverflow(_ entry: ToolbarEntry) -> Bool {
+        entry.kind != "flex" && entry.kind != "space" && entry.kind != "title"
     }
 
     var body: some View {
         GeometryReader { geo in
-            let transfersWidth: CGFloat = app.transfers.showsIndicator ? 70 * s : 0
-            let base = geo.size.width - 28 - transfersWidth
-            let first = split(available: base)
-            let parts = first.hidden.isEmpty ? first : split(available: base - 40 * s)
-            let hiddenButtons = parts.hidden.filter { $0.kind != "flex" && $0.kind != "space" && $0.kind != "title" }
+            // Sidebar visibility changes before the detail column moves. Keep the
+            // toolbar clear of the window controls using the column's current position.
+            let detailLeading = geo.frame(in: .global).minX
+            let leadingInset = inset + max(0, 72 - detailLeading)
+            let transfersWidth = app.transfers.showsIndicator ? buttonWidth + spacing : 0
+            let available = geo.size.width - leadingInset - inset - buttonWidth - transfersWidth
+            let first = split(available: available)
+            let parts = first.hidden.contains(where: canOverflow)
+                ? split(available: available - buttonWidth - spacing)
+                : first
+            let hiddenButtons = parts.hidden.filter(canOverflow)
 
-            HStack(alignment: .center, spacing: 6) {
+            HStack(alignment: .top, spacing: spacing) {
+                sidebarButton
                 if model.entries.isEmpty {
-                    Spacer(minLength: 0)
-                    Button("Customize Toolbar…") { app.showCustomize = true }
-                    Button("Restore Defaults") { model.restoreDefaults() }
-                }
-                ForEach(parts.visible) { entry in
-                    entryView(entry)
-                }
-                if !parts.hidden.isEmpty {
-                    if !parts.visible.contains(where: { $0.kind == "flex" }) { Spacer(minLength: 0) }
-                    Menu {
-                        ForEach(hiddenButtons) { entry in
-                            overflowItem(entry)
-                        }
-                    } label: {
-                        Image(systemName: "chevron.right.2")
-                            .font(.system(size: 16 * s, weight: .regular))
-                            .foregroundStyle(Color.primary.opacity(0.75))
-                            .frame(width: 32 * s, height: 30 * s)
+                    toolbarButton("Customize", symbol: "gearshape", tip: "Customize Toolbar…") {
+                        app.showCustomize = true
                     }
-                    .menuStyle(.borderlessButton)
-                    .menuIndicator(.hidden)
-                    .frame(width: 36 * s)
-                    .help("More")
+                }
+                ForEach(parts.visible) { entry in entryView(entry) }
+                if !hiddenButtons.isEmpty {
+                    toolbarButton("More", symbol: "chevron.right.2") {
+                        showOverflowMenu(Array(hiddenButtons))
+                    }
+                    .background(ToolbarMenuAnchor(view: moreMenuAnchor).allowsHitTesting(false))
                 }
                 if app.transfers.showsIndicator {
-                    TransferButton(app: app, showLabel: model.showLabels)
+                    transferButton
                 }
             }
-            .padding(.horizontal, 14)
-            .frame(width: geo.size.width, height: geo.size.height, alignment: .center)
+            .padding(.leading, leadingInset)
+            .padding(.trailing, inset)
+            .frame(width: geo.size.width, height: geo.size.height, alignment: .leading)
         }
-        .frame(height: 64 * s)
+        .frame(height: Self.height(scale: s, showLabels: model.showLabels))
         .focusEffectDisabled()
         .background(WindowDragArea())
         .background(Color(nsColor: .windowBackgroundColor))
         .contextMenu {
             Button("Customize Toolbar…") { app.showCustomize = true }
+            if model.entries.isEmpty {
+                Button("Restore Defaults") { model.restoreDefaults() }
+            }
             Button(model.showLabels ? "Icon Only" : "Icon and Text") {
                 model.showLabels.toggle()
                 model.save()
@@ -134,23 +166,42 @@ struct CustomToolbar: View {
         }
     }
 
-    @ViewBuilder
-    private func overflowItem(_ entry: ToolbarEntry) -> some View {
-        if entry.kind == "backfwd" {
-            Button("Back") { app.active.goBack() }.disabled(!app.active.canGoBack)
-            Button("Forward") { app.active.goForward() }.disabled(!app.active.canGoForward)
-        } else if entry.kind == "search" {
-            Button("Search…") { app.activateSearch() }
-        } else if entry.kind == "view" {
-            Menu("View") {
-                Button("As List") { app.active.viewMode = 0 }
-                Button("As Icons") { app.active.viewMode = 1 }
-                Button("As Columns") { app.active.viewMode = 2 }
-            }
-        } else if let def = ToolCatalog.def(entry.kind) {
-            Button(def.title) { def.run(app) }
-                .disabled(isDisabled(def))
+    private var sidebarButton: some View {
+        toolbarButton(
+            "Sidebar", symbol: "sidebar.left", tip: sidebarHidden ? "Show Sidebar" : "Hide Sidebar",
+            isOn: !sidebarHidden
+        ) {
+            app.sidebarVisibility = sidebarHidden ? .all : .detailOnly
         }
+    }
+
+    private func showOverflowMenu(_ entries: [ToolbarEntry]) {
+        guard moreMenuAnchor.window != nil else { return }
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        for entry in entries {
+            switch entry.kind {
+            case "backfwd":
+                menu.addItem(moreMenuAnchor.item("Back", enabled: app.active.canGoBack) { app.active.goBack() })
+                menu.addItem(moreMenuAnchor.item("Forward", enabled: app.active.canGoForward) { app.active.goForward() })
+            case "search":
+                menu.addItem(moreMenuAnchor.item("Search…") { app.activateSearch() })
+            case "view":
+                let viewMenu = NSMenu()
+                for mode in Self.viewModes {
+                    viewMenu.addItem(moreMenuAnchor.item(mode.title) { app.active.viewMode = mode.mode })
+                }
+                let viewItem = NSMenuItem(title: "View", action: nil, keyEquivalent: "")
+                viewItem.submenu = viewMenu
+                menu.addItem(viewItem)
+            default:
+                if let def = ToolCatalog.def(entry.kind) {
+                    menu.addItem(moreMenuAnchor.item(def.title, enabled: !isDisabled(def)) { def.run(app) })
+                }
+            }
+        }
+        let origin = NSPoint(x: moreMenuAnchor.bounds.minX, y: moreMenuAnchor.bounds.minY)
+        menu.popUp(positioning: nil, at: origin, in: moreMenuAnchor)
     }
 
     private func isDisabled(_ def: ToolDef) -> Bool {
@@ -163,141 +214,154 @@ struct CustomToolbar: View {
         case "flex":
             Spacer(minLength: 0)
         case "space":
-            Spacer().frame(width: 18 * s)
+            Color.clear.frame(width: width(entry.kind), height: controlHeight)
         case "backfwd":
-            VStack(spacing: 3) {
-                HStack(spacing: 0) {
-                    Button { app.active.goBack() } label: {
-                        Image(systemName: "chevron.left")
-                            .font(.system(size: 15 * s, weight: .regular))
-                            .frame(width: 34 * s, height: 28 * s)
-                            .contentShape(Rectangle())
+            itemLabel("Back/Forward", width: width(entry.kind)) {
+                capsule {
+                    HStack(spacing: 0) {
+                        navButton("Back", symbol: "chevron.left", disabled: !app.active.canGoBack) {
+                            app.active.goBack()
+                        }
+                        Rectangle().fill(Color.primary.opacity(0.13))
+                            .frame(width: 1, height: 15 * s)
+                        navButton("Forward", symbol: "chevron.right", disabled: !app.active.canGoForward) {
+                            app.active.goForward()
+                        }
                     }
-                    .disabled(!app.active.canGoBack)
-                    .help("Back")
-                    Button { app.active.goForward() } label: {
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 15 * s, weight: .regular))
-                            .frame(width: 34 * s, height: 28 * s)
-                            .contentShape(Rectangle())
-                    }
-                    .disabled(!app.active.canGoForward)
-                    .help("Forward")
-                }
-                .buttonStyle(NavHalfStyle())
-                .clipShape(Capsule())
-                .background(Capsule().fill(Color.primary.opacity(0.07)))
-                if model.showLabels {
-                    Text("Back/Forward").font(.system(size: 10.5 * s)).foregroundStyle(.secondary)
+                    .buttonStyle(NavHalfStyle())
                 }
             }
-            .frame(width: 100 * s, alignment: .leading)
         case "title":
             Text(app.active.title)
-                .font(.system(size: 18 * s, weight: .semibold))
+                .font(.system(size: 14 * s, weight: .semibold))
                 .lineLimit(1)
-                .truncationMode(.tail)
-                .frame(width: 190 * s, alignment: .leading)
+                .frame(width: width(entry.kind), height: controlHeight, alignment: .leading)
         case "view":
-            @Bindable var pane = app.active
-            VStack(spacing: 3) {
-                HStack(spacing: 2) {
-                    ForEach(Array(["list.bullet", "square.grid.2x2", "rectangle.split.3x1"].enumerated()), id: \.offset) { i, name in
-                        Image(systemName: name)
-                            .font(.system(size: 13 * s))
-                            .foregroundStyle(pane.viewMode == i ? AnyShapeStyle(Color.filetor) : AnyShapeStyle(Color.primary.opacity(0.6)))
-                            .frame(width: 34 * s, height: 24 * s)
-                            .background {
-                                if pane.viewMode == i {
-                                    RoundedRectangle(cornerRadius: 6).fill(Color(nsColor: .controlBackgroundColor))
-                                        .shadow(color: .black.opacity(0.12), radius: 0.8, y: 0.5)
-                                }
+            itemLabel("View", width: width(entry.kind)) {
+                capsule {
+                    HStack(spacing: 1) {
+                        ForEach(Self.viewModes, id: \.mode) { item in
+                            let selected = app.active.viewMode == item.mode
+                            Button { app.active.viewMode = item.mode } label: {
+                                Image(systemName: item.symbol)
+                                    .font(.system(size: 14 * s))
+                                    .foregroundStyle(selected ? Color.filetor : Color.primary.opacity(0.8))
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                    .background(selected ? Color.primary.opacity(0.10) : .clear, in: Capsule())
+                                    .accessibilityLabel(Text(item.title))
                             }
-                            .contentShape(Rectangle())
-                            .onTapGesture { pane.viewMode = i }
+                            .buttonStyle(ToolButtonStyle())
+                            .help(item.title)
+                        }
                     }
-                }
-                .padding(2)
-                .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.07)))
-                .frame(height: 30 * s)
-                if model.showLabels {
-                    Text("View").font(.system(size: 10.5 * s)).foregroundStyle(Color.primary.opacity(0.6))
+                    .padding(3 * s)
                 }
             }
-            .frame(width: 118 * s)
         case "search":
             @Bindable var pane = app.active
-            VStack(spacing: 3) {
+            itemLabel("Filter Field", width: width(entry.kind)) {
                 FilterField(text: $pane.filter, subfolders: $pane.searchSubfolders, focusTrigger: app.focusSearch, onAsk: { pane.askAI(pane.filter) })
                     .onAppear { app.searchFieldVisible = true; app.showFilterBar = false }
                     .onDisappear { app.searchFieldVisible = false }
-                if model.showLabels {
-                    Text("Search").font(.system(size: 10.5 * s)).foregroundStyle(.secondary)
-                }
             }
-            .frame(width: 180 * s)
         default:
             if let def = ToolCatalog.def(entry.kind) {
-                Button { def.run(app) } label: {
-                    VStack(spacing: 3) {
-                        Image(systemName: def.symbol)
-                            .font(.system(size: 16 * s, weight: .light))
-                            .foregroundStyle((def.isOn?(app) ?? false) ? AnyShapeStyle(Color.filetor) : AnyShapeStyle(Color.primary.opacity(0.6)))
-                            .frame(width: 42 * s, height: 30 * s)
-                            .overlay(alignment: .topTrailing) {
-                                if entry.kind == "customize" && app.updater.isAvailable {
-                                    Circle().fill(Color.filetor)
-                                        .frame(width: 9 * s, height: 9 * s)
-                                        .overlay(Circle().stroke(Color(nsColor: .windowBackgroundColor), lineWidth: 1.5))
-                                        .offset(x: -5 * s, y: 1 * s)
-                                }
-                            }
-                        if model.showLabels {
-                            Text(def.title).font(.system(size: 10.5 * s)).foregroundStyle(Color.primary.opacity(0.6)).lineLimit(1)
-                        }
-                    }
-                    .frame(width: buttonWidth - 4)
-                }
-                .buttonStyle(ToolButtonStyle())
-                .disabled(isDisabled(def))
-                .help(def.tip ?? def.title)
+                toolbarButton(
+                    def.title, symbol: def.symbol, tip: def.tip,
+                    isOn: def.isOn?(app) ?? false,
+                    showsBadge: entry.kind == "customize" && app.updater.isAvailable
+                ) { def.run(app) }
+                    .disabled(isDisabled(def))
             }
         }
     }
-}
 
-struct TransferButton: View {
-    let app: AppModel
-    let showLabel: Bool
-    @AppStorage("textSize") private var textSize = 1
+    private func navButton(_ title: String, symbol: String, disabled: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 14 * s, weight: .medium))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .contentShape(Rectangle())
+                .accessibilityLabel(Text(title))
+        }
+        .disabled(disabled)
+        .help(title)
+    }
 
-    var body: some View {
-        let s = UIScale.value(textSize)
-        // Only failed transfers are left: the ring turns orange and the label says Failed.
-        let failedOnly = !app.transfers.hasActive
-        let orange = Color(red: 0.976, green: 0.451, blue: 0.086)
-        Button { app.showTransfers.toggle() } label: {
-            VStack(spacing: 3) {
-                ZStack {
-                    Circle().stroke(Color.primary.opacity(0.18), lineWidth: 1.2 * s)
-                    Circle()
-                        .trim(from: 0, to: failedOnly ? 1 : max(0.04, min(1, app.transfers.overall)))
-                        .stroke(failedOnly ? orange : Color.filetor, style: StrokeStyle(lineWidth: 1.6 * s, lineCap: .round))
-                        .rotationEffect(.degrees(-90))
-                        .animation(.linear(duration: 0.25), value: app.transfers.overall)
-                    Image(systemName: failedOnly ? "exclamationmark" : "arrow.left.arrow.right")
-                        .font(.system(size: 8.5 * s, weight: failedOnly ? .semibold : .regular))
-                        .foregroundStyle(failedOnly ? orange : Color.primary.opacity(0.6))
-                }
-                .frame(width: 21 * s, height: 21 * s)
-                .frame(width: 42 * s, height: 30 * s)
-                if showLabel {
-                    Text(failedOnly ? "Failed" : "\(Int(app.transfers.overall * 100))%").font(.system(size: 10.5 * s)).foregroundStyle(Color.primary.opacity(0.6))
+    private func itemLabel<Content: View>(
+        _ title: String, width: CGFloat, @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(spacing: 2 * s) {
+            content().frame(width: width, height: controlHeight)
+            if model.showLabels {
+                Text(title)
+                    .font(.system(size: 10 * s))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .frame(width: width, height: 13 * s)
+            }
+        }
+    }
+
+    private func capsule<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        content()
+            .background(Color.primary.opacity(0.075), in: Capsule())
+            .overlay { Capsule().strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.5) }
+            .clipShape(Capsule())
+    }
+
+    private func toolbarButton(
+        _ title: String, symbol: String, tip: String? = nil, isOn: Bool = false,
+        showsBadge: Bool = false, action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            itemLabel(title, width: buttonWidth) {
+                capsule {
+                    Image(systemName: symbol)
+                        .font(.system(size: 15 * s))
+                        .foregroundStyle(isOn ? Color.filetor : Color.primary.opacity(0.8))
+                        .frame(width: 34 * s, height: controlHeight)
+                        .overlay(alignment: .topTrailing) {
+                            if showsBadge {
+                                Circle().fill(Color.filetor)
+                                    .frame(width: 7 * s, height: 7 * s)
+                                    .offset(x: -3 * s, y: 3 * s)
+                            }
+                        }
                 }
             }
-            .frame(width: 58 * s)
         }
         .buttonStyle(ToolButtonStyle())
+        .accessibilityLabel(Text(tip ?? title))
+        .help(tip ?? title)
+    }
+
+    private var transferButton: some View {
+        let failedOnly = !app.transfers.hasActive
+        let orange = Color(red: 0.976, green: 0.451, blue: 0.086)
+        let progress = app.transfers.overall
+
+        return Button { app.showTransfers.toggle() } label: {
+            itemLabel(failedOnly ? "Failed" : "\(Int(progress * 100))%", width: buttonWidth) {
+                capsule {
+                    ZStack {
+                        Circle().stroke(Color.primary.opacity(0.18), lineWidth: 1.2 * s)
+                        Circle()
+                            .trim(from: 0, to: failedOnly ? 1 : max(0.04, min(1, progress)))
+                            .stroke(failedOnly ? orange : Color.filetor, style: StrokeStyle(lineWidth: 1.6 * s, lineCap: .round))
+                            .rotationEffect(.degrees(-90))
+                            .animation(.linear(duration: 0.25), value: progress)
+                        Image(systemName: failedOnly ? "exclamationmark" : "arrow.left.arrow.right")
+                            .font(.system(size: 8.5 * s, weight: failedOnly ? .semibold : .regular))
+                            .foregroundStyle(failedOnly ? orange : Color.primary.opacity(0.6))
+                    }
+                    .frame(width: 20 * s, height: 20 * s)
+                    .frame(width: 34 * s, height: controlHeight)
+                }
+            }
+        }
+        .buttonStyle(ToolButtonStyle())
+        .accessibilityLabel("Transfers")
         .help("Transfers")
     }
 }

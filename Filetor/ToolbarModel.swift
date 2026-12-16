@@ -23,16 +23,13 @@ enum ToolCatalog {
     static let special: [String: (title: String, symbol: String)] = [
         "backfwd": ("Back/Forward", "chevron.left.chevron.right"),
         "title": ("Title", "textformat"),
-        "search": ("Search", "magnifyingglass"),
+        "search": ("Filter Field", "magnifyingglass"),
         "view": ("View", "list.bullet"),
         "space": ("Space", "rectangle.dashed"),
         "flex": ("Flexible Space", "arrow.left.and.right"),
     ]
 
     static let buttons: [ToolDef] = [
-        ToolDef(id: "sidebar", title: "Sidebar", symbol: "sidebar.left",
-                isOn: { $0.sidebarVisibility != .detailOnly },
-                run: { $0.sidebarVisibility = ($0.sidebarVisibility == .detailOnly) ? .all : .detailOnly }),
         ToolDef(id: "enclosing", title: "Enclosing Folder", symbol: "chevron.up",
                 run: { $0.active.goUp() }),
         ToolDef(id: "dual", title: "Dual Browser", symbol: "rectangle.split.2x1",
@@ -89,6 +86,8 @@ enum ToolCatalog {
                 tip: "Go to a folder or connect to a server (⇧⌘G)", run: { $0.openGoTo() }),
         ToolDef(id: "customize", title: "Settings", symbol: "gearshape",
                 run: { $0.showSettings = true }),
+        ToolDef(id: "find", title: "Search", symbol: "magnifyingglass",
+                tip: "Search (⌘F)", run: { $0.activateSearch() }),
     ]
 
     static func def(_ id: String) -> ToolDef? { buttons.first { $0.id == id } }
@@ -98,16 +97,16 @@ enum ToolCatalog {
 
     /// Order of the palette in the Customize sheet.
     static let palette: [String] = [
-        "sidebar", "backfwd", "enclosing", "title", "view", "dual", "swap",
+        "backfwd", "enclosing", "title", "view", "dual", "swap",
         "quickLook", "hidden", "newFolder", "projectFolder", "newFile", "newTab",
         "open", "rename", "duplicate", "copy", "move", "trash", "compress",
         "decompress", "convert", "optimize", "stripMeta", "touch", "copyPath", "terminal", "reload",
-        "airdrop", "connect", "info", "customize", "search", "space", "flex",
+        "airdrop", "connect", "info", "customize", "find", "search", "space", "flex",
     ]
 
     static let defaultKinds: [String] = [
-        "sidebar", "backfwd", "title", "flex", "airdrop", "terminal", "touch", "customize", "reload",
-        "newFolder", "copyPath", "connect", "swap", "view", "dual", "search",
+        "backfwd", "view", "dual", "swap", "flex", "reload", "newFolder", "terminal",
+        "copyPath", "connect", "customize", "find",
     ]
 }
 
@@ -122,11 +121,11 @@ final class ToolbarModel {
     init() {
         if let data = UserDefaults.standard.data(forKey: Self.key),
            let decoded = try? JSONDecoder().decode([ToolbarEntry].self, from: data) {
-            entries = decoded.filter { $0.kind != "folderSize" && $0.kind != "server" }
+            entries = decoded.filter { ToolCatalog.palette.contains($0.kind) }
         } else {
             entries = ToolCatalog.defaultKinds.map { ToolbarEntry(kind: $0) }
         }
-        showLabels = UserDefaults.standard.object(forKey: Self.labelsKey) as? Bool ?? true
+        showLabels = UserDefaults.standard.bool(forKey: Self.labelsKey)
     }
 
     func save() {
@@ -138,7 +137,7 @@ final class ToolbarModel {
 
     func restoreDefaults() {
         entries = ToolCatalog.defaultKinds.map { ToolbarEntry(kind: $0) }
-        showLabels = true
+        showLabels = false
         save()
     }
 

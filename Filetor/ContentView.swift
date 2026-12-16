@@ -24,23 +24,6 @@ struct ContentView: View {
         } detail: {
             VStack(spacing: 0) {
                 CustomToolbar(app: app)
-                    .padding(.leading, app.sidebarVisibility == .detailOnly && !app.toolbarModel.contains("sidebar") ? 36 : 0)
-                    .padding(.top, app.sidebarVisibility == .detailOnly ? 16 : 0)
-                    .overlay(alignment: .leading) {
-                        if app.sidebarVisibility == .detailOnly && !app.toolbarModel.contains("sidebar") {
-                            Button { app.sidebarVisibility = .all } label: {
-                                Image(systemName: "sidebar.left")
-                                    .font(.system(size: 16 * UIScale.value(textSize), weight: .light))
-                                    .foregroundStyle(Color.primary.opacity(0.6))
-                                    .frame(width: 32, height: 32)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .help("Show Sidebar")
-                            .padding(.leading, 10)
-                            .padding(.top, 16)
-                        }
-                    }
                 Divider()
                 HStack(spacing: 0) {
                     DualPaneView(app: app)
