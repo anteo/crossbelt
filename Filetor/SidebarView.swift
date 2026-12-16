@@ -505,7 +505,10 @@ struct SidebarView: View {
                 .padding(.vertical, 12 * s)
             } else {
                 VStack(spacing: 0) {
-                    DropStackList(urls: app.dropStack, scale: s, tint: FolderTint(folderColor)) { removed in
+                    DropStackList(
+                        urls: app.dropStack, scale: s, tint: FolderTint(folderColor),
+                        selectionColor: AccentStore.shared.customColor
+                    ) { removed in
                         app.dropStack.removeAll { removed.contains($0) }
                     }
                     .frame(height: DropStackList.rowHeight(s) * CGFloat(app.dropStack.count))

@@ -7,6 +7,7 @@ struct DropStackList: NSViewRepresentable {
     let urls: [URL]
     let scale: CGFloat
     let tint: FolderTint
+    let selectionColor: Color?
     let onRemove: (Set<URL>) -> Void
 
     static func rowHeight(_ s: CGFloat) -> CGFloat { 24 * s }
@@ -53,8 +54,12 @@ struct DropStackList: NSViewRepresentable {
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         let c = context.coordinator
+        let selectionColorChanged = selectionColor != c.parent.selectionColor
         c.parent = self
         guard let table = c.table else { return }
+        if selectionColorChanged {
+            FileSelectionRowView.updateColor(selectionColor, in: table)
+        }
         table.rowHeight = Self.rowHeight(scale)
         if c.urls != urls {
             // Keep the selection of files that are still in the list.
@@ -85,6 +90,10 @@ struct DropStackList: NSViewRepresentable {
             urls.indices.contains(row) ? urls[row] as NSURL : nil
         }
 
+        func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
+            FileSelectionRowView.make(in: tableView, owner: self, selectionColor: parent.selectionColor)
+        }
+
         func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
             guard urls.indices.contains(row) else { return nil }
             let s = parent.scale
@@ -111,6 +120,8 @@ struct DropStackList: NSViewRepresentable {
             remove.translatesAutoresizingMaskIntoConstraints = false
 
             cell.addSubview(icon); cell.addSubview(text); cell.addSubview(remove)
+            cell.imageView = icon
+            cell.textField = text
             NSLayoutConstraint.activate([
                 icon.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 6),
                 icon.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
