@@ -14,6 +14,7 @@ struct FileListView: View {
     @AppStorage("themedFolders") private var themedFolders = false
     @AppStorage("folderColor") private var folderColor = "multi"
     @State private var freeText = ""
+    @State private var columnStatus: ColumnStatus?
     var isActive = false
     var onNewTab: () -> Void = {}
 
@@ -24,7 +25,8 @@ struct FileListView: View {
 
     var body: some View {
         let _ = foldersFirst   // re-sort the lists as soon as the setting changes
-        VStack(spacing: 0) {
+        @Bindable var model = app
+        return VStack(spacing: 0) {
             BreadcrumbBar(pane: pane, app: app, onNewTab: onNewTab)
             Divider()
             if app.showFilterBar && pane === app.active && !app.searchFieldVisible {
@@ -32,7 +34,7 @@ struct FileListView: View {
                 Divider()
             }
             AIQueryBar(pane: pane, scale: scale)
-            table
+            table.focusEffectDisabled()
             if statusBar || pane.searchActive {
                 Divider()
                 HStack(spacing: 10) {
@@ -49,10 +51,20 @@ struct FileListView: View {
                 .background(isActive ? Color.filetor.opacity(0.16) : Color.primary.opacity(0.025))
             }
         }
+        .alert("Rename", isPresented: Binding(
+            get: { app.active === pane && pane.viewMode != 0 && app.renameTarget != nil },
+            set: { _ in }
+        )) {
+            TextField("Name", text: $model.renameText)
+            Button("Cancel", role: .cancel) { app.renameTarget = nil }
+            Button("Rename") { app.commitRename() }
+        }
         .task(id: pane.currentURL) {
+            freeText = ""
             while !Task.isCancelled {
                 let url = pane.currentURL
                 let text = await Task.detached(priority: .utility) { Self.readFreeSpace(url) }.value
+                guard !Task.isCancelled else { return }
                 if freeText != text { freeText = text }
                 try? await Task.sleep(for: .seconds(10))
             }
@@ -79,9 +91,10 @@ struct FileListView: View {
     @ViewBuilder
     private var tableContent: some View {
         if pane.viewMode == 1 {
-            IconGridView(pane: pane, scale: scale, foldersFirst: foldersFirst, gridIconSize: gridIconSide, showExtensions: showExtensions, iconPreviews: iconPreviews, themed: themedFolders, tint: FolderTint.index(folderColor))
+            IconGridView(pane: pane, app: app, scale: scale, gridIconSize: gridIconSide,
+                         showExtensions: showExtensions, iconPreviews: iconPreviews)
         } else if pane.viewMode == 2 {
-            ColumnsView(pane: pane, scale: scale)
+            ColumnsView(pane: pane, app: app, scale: scale) { columnStatus = $0 }
         } else {
             listTable
         }
@@ -123,6 +136,11 @@ struct FileListView: View {
             let n = app.network.servers.count
             return n == 1 ? "1 server" : "\(n) servers"
         }
+        if pane.viewMode == 2 {
+            guard let columnStatus, columnStatus.paneID == pane.id, columnStatus.root == pane.currentURL,
+                  let total = columnStatus.total else { return "Loading…" }
+            return itemStatus(total: total, selected: columnStatus.selected)
+        }
         if let tag = pane.tagFilter {
             let n = pane.sortedItems.count
             let count = n == 1 ? "1 item" : "\(n) items"
@@ -134,8 +152,10 @@ struct FileListView: View {
             let folders = pane.foldersScanned.formatted()
             return pane.searching ? "\(results), searching (\(folders) folders)" : "\(results) in \(folders) folders"
         }
-        let total = pane.sortedItems.count
-        let selected = pane.selection.count
+        return itemStatus(total: pane.sortedItems.count, selected: pane.selection.count)
+    }
+
+    private func itemStatus(total: Int, selected: Int) -> String {
         let items = total == 1 ? "1 item" : "\(total) items"
         var text = selected > 0 ? "\(selected) of \(items) selected" : items
         let free = freeText

@@ -527,7 +527,7 @@ struct SidebarView: View {
                 .padding(.top, 20 * s)
         )
         .dropDestination(for: URL.self) { urls, _ in
-            for u in urls where !app.dropStack.contains(u) { app.dropStack.append(u) }
+            app.addToDropStack(urls)
             return true
         } isTargeted: { dropTargeted = $0 }
     }

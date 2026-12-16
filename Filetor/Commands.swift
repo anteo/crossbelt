@@ -129,7 +129,7 @@ extension AppModel {
         panel.canCreateDirectories = true
         panel.prompt = move ? "Move" : "Copy"
         panel.message = move ? "Choose the folder to move the selection to" : "Choose the folder to copy the selection to"
-        panel.directoryURL = active.currentURL
+        panel.directoryURL = active.workingDirectory
         guard panel.runModal() == .OK, let dir = panel.url else { return }
         dropTransfer(Array(urls), into: dir, move: move)
     }
@@ -846,15 +846,14 @@ enum ProjectTemplates {
 extension AppModel {
     func createProject(name: String, folders: [String]) {
         let pane = active
-        let root = pane.currentURL.appending(path: name)
+        let root = pane.workingDirectory.appending(path: name)
         let fm = FileManager.default
         do {
             try fm.createDirectory(at: root, withIntermediateDirectories: false)
             for f in folders { try fm.createDirectory(at: root.appending(path: f), withIntermediateDirectories: true) }
             let steps = Self.createdSteps(root)
             pushUndo("New Project Folder", undo: steps.undo, redo: steps.redo)
-            refresh()
-            pane.selection = Set(pane.items.filter { $0.name == name }.map(\.id))
+            pane.addCreated(root)
         } catch {
             alert = error.localizedDescription
         }
@@ -875,7 +874,7 @@ struct ProjectFolderSheet: View {
     private var s: CGFloat { UIScale.value(textSize) }
     private var idx: Int { min(max(selected, 0), templates.count - 1) }
     private var plan: [String] { ProjectTemplates.plan(templates[idx].folders) }
-    private var location: URL { app.active.currentURL }
+    private var location: URL { app.active.workingDirectory }
 
     private var problem: String? {
         let n = name.trimmingCharacters(in: .whitespaces)

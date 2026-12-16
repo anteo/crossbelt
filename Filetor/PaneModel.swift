@@ -4,7 +4,9 @@ import Observation
 @Observable
 final class PaneModel: Identifiable {
     let id = UUID()
-    var currentURL: URL = FileManager.default.homeDirectoryForCurrentUser
+    var currentURL: URL = FileManager.default.homeDirectoryForCurrentUser {
+        didSet { if currentURL != oldValue { columnDirectory = nil } }
+    }
     var items: [FileItem] = []
     var selection = Set<URL>()
     /// Kept between launches: the sort stays as the user last set it, in every pane and tab.
@@ -116,7 +118,11 @@ final class PaneModel: Identifiable {
         filter = ""
     }
     /// 0 = list, 1 = icons, 2 = columns (columns not built yet, shows the list)
-    var viewMode = 0
+    var viewMode = 0 {
+        didSet { if viewMode != oldValue { columnDirectory = nil } }
+    }
+    var columnDirectory: URL?
+    var workingDirectory: URL { viewMode == 2 ? columnDirectory ?? currentURL : currentURL }
     var showHidden = UserDefaults.standard.bool(forKey: "showHidden")
 
     private var backStack: [URL] = []
@@ -266,6 +272,11 @@ final class PaneModel: Identifiable {
         navigate(to: currentURL.deletingLastPathComponent())
     }
 
+    func dragURLs(startingAt url: URL) -> [URL] {
+        if selection.contains(url) { return selection.sorted { $0.path < $1.path } }
+        return [url]
+    }
+
     func open(_ urls: Set<URL>) {
         for url in urls {
             let item = FileItem(url: url)
@@ -349,8 +360,11 @@ final class PaneModel: Identifiable {
 
     /// Shows an item the app has just created in this folder and selects it, without reading the folder again.
     func addCreated(_ url: URL) {
-        guard url.deletingLastPathComponent().standardizedFileURL.path == currentURL.standardizedFileURL.path else { return }
-        if !items.contains(where: { $0.url == url }) { items.append(FileItem(url: url)) }
+        let parent = url.deletingLastPathComponent().standardizedFileURL.path
+        guard parent == workingDirectory.standardizedFileURL.path else { return }
+        if parent == currentURL.standardizedFileURL.path, !items.contains(where: { $0.url == url }) {
+            items.append(FileItem(url: url))
+        }
         selection = [url]
     }
 
@@ -510,8 +524,7 @@ final class PaneModel: Identifiable {
                         items[i].sizeCalculated = true
                     }
                 }
-                let present = Set(items.map(\.url)).union(children.values.flatMap { $0.map(\.url) })
-                selection = previousSelection.filter { present.contains($0) }
+                restoreSelection(previousSelection)
             }
         } catch {
             items = []
@@ -644,9 +657,20 @@ final class PaneModel: Identifiable {
                 items[i].sizeCalculated = true
             }
         }
-        let present = Set(items.map(\.url)).union(children.values.flatMap { $0.map(\.url) })
-        selection = previousSelection.filter { present.contains($0) }
+        restoreSelection(previousSelection)
         startFolderSizes()
+    }
+
+    private func restoreSelection(_ previousSelection: Set<URL>) {
+        let present = Set(items.map(\.url)).union(children.values.flatMap { $0.map(\.url) })
+        let root = currentURL.standardizedFileURL.path
+        let prefix = root == "/" ? root : root + "/"
+        selection = previousSelection.filter { url in
+            if present.contains(url) { return true }
+            // Deeper columns refresh their own contents, independently of this root listing.
+            let parent = url.deletingLastPathComponent().standardizedFileURL.path
+            return viewMode == 2 && parent != root && parent.hasPrefix(prefix)
+        }
     }
 
     nonisolated private static func signature(of urls: [URL]) -> Int {

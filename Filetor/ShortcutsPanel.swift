@@ -21,6 +21,8 @@ enum Shortcuts {
             ("Search", "⌘ F"),
         ]),
         ShortcutGroup(title: "Files", entries: [
+            ("Select All", "⌘ A"),
+            ("Open", "⌘ ↓"),
             ("New Folder", "⇧ ⌘ N"),
             ("New Project Folder", "—"),
             ("Rename", "F2"),
@@ -74,10 +76,10 @@ struct ShortcutsPanel: View {
     @AppStorage("textSize") private var textSize = 1
 
     private var s: CGFloat { UIScale.value(textSize) }
-    private let perColumn = 4
 
     private var columns: [[(name: String, keys: String)]] {
         let entries = Shortcuts.groups.first { $0.title == selected }?.entries ?? []
+        let perColumn = (entries.count + 2) / 3
         return (0..<3).map { c in
             let start = c * perColumn
             guard start < entries.count else { return [] }

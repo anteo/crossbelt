@@ -225,12 +225,26 @@ final class AppModel {
     var activeGroup: PaneGroup { groups[activeIndex] }
     var active: PaneModel { activeGroup.current }
 
+    func activate(_ pane: PaneModel) {
+        if let index = groups.firstIndex(where: { $0.current === pane }), activeIndex != index {
+            activeIndex = index
+        }
+    }
+
+    func canFocusContent(of pane: PaneModel) -> Bool {
+        active === pane && !showGoTo && !showSearchPopup && !showPalette && !showTransfers
+    }
+
+    func addToDropStack(_ urls: [URL]) {
+        for url in urls where !dropStack.contains(url) { dropStack.append(url) }
+    }
+
     func newTab() { activeGroup.newTab() }
 
     func copyPath() {
         let sel = active.selection
         let paths = sel.isEmpty
-            ? [active.currentURL.path]
+            ? [active.workingDirectory.path]
             : sel.map(\.path).sorted()
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(paths.joined(separator: "\n"), forType: .string)
@@ -242,21 +256,19 @@ final class AppModel {
 
     func newFile() {
         let pane = active
-        let url = FileTools.unique(pane.currentURL.appending(path: "untitled"))
+        let url = FileTools.unique(pane.workingDirectory.appending(path: "untitled"))
         if FileManager.default.createFile(atPath: url.path, contents: nil) {
             let steps = Self.createdSteps(url)
             pushUndo("New File", undo: steps.undo, redo: steps.redo)
-            pane.load()
-            let created = pane.items.filter { $0.name == url.lastPathComponent }.map(\.id)
-            pane.selection = Set(created)
-            if let u = created.first { beginRename([u]) }
+            pane.addCreated(url)
+            beginRename([url])
         } else {
             alert = "Could not create the file."
         }
     }
 
     func duplicate(_ urls: Set<URL>) {
-        let dir = active.currentURL
+        let dir = active.workingDirectory
         let items = urls.sorted { $0.lastPathComponent < $1.lastPathComponent }.map { (src: $0, dstDir: dir) }
         transfers.start(items: items, move: false)
     }
@@ -279,7 +291,7 @@ final class AppModel {
     }
 
     func openTerminal() {
-        NSWorkspace.shared.open([active.currentURL],
+        NSWorkspace.shared.open([active.workingDirectory],
                                 withApplicationAt: URL(fileURLWithPath: "/System/Applications/Utilities/Terminal.app"),
                                 configuration: NSWorkspace.OpenConfiguration())
     }
@@ -290,7 +302,7 @@ final class AppModel {
     }
 
     func compress(_ urls: Set<URL>) {
-        let dir = active.currentURL
+        let dir = active.workingDirectory
         let list = urls.sorted { $0.lastPathComponent < $1.lastPathComponent }
         Task {
             let err = await Task.detached { FileTools.compress(list, in: dir) }.value
@@ -300,7 +312,7 @@ final class AppModel {
     }
 
     func decompress(_ urls: Set<URL>) {
-        let dir = active.currentURL
+        let dir = active.workingDirectory
         let list = urls.sorted { $0.lastPathComponent < $1.lastPathComponent }
         Task {
             let err = await Task.detached { FileTools.decompress(list, in: dir) }.value
@@ -381,16 +393,9 @@ final class AppModel {
         for g in groups { g.current.load() }
     }
 
-    private func sourceIndex(for urls: Set<URL>) -> Int {
-        guard let first = urls.first else { return activeIndex }
-        let parent = first.deletingLastPathComponent().standardizedFileURL.path
-        if groups[activeIndex].current.currentURL.standardizedFileURL.path == parent { return activeIndex }
-        return groups.firstIndex { $0.current.currentURL.standardizedFileURL.path == parent } ?? activeIndex
-    }
-
     func newFolder() {
         let pane = active
-        let dir = pane.currentURL
+        let dir = pane.workingDirectory
         // The disk work runs off the main thread: an external disk that is waking up can take seconds,
         // and the window must stay usable meanwhile.
         Task { [weak self, weak pane] in
@@ -640,8 +645,7 @@ final class AppModel {
             alert = "Open the second pane to copy or move between panes."
             return
         }
-        let src = sourceIndex(for: urls)
-        let dst = groups[1 - src].current.currentURL
+        let dst = groups[1 - activeIndex].current.workingDirectory
         let items = urls.sorted { $0.lastPathComponent < $1.lastPathComponent }.map { (src: $0, dstDir: dst) }
         transfers.start(items: items, move: move)
     }
