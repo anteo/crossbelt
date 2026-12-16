@@ -112,7 +112,7 @@ struct CommandPalette: View {
         ZStack(alignment: .top) {
             Color.black.opacity(0.16)
                 .ignoresSafeArea()
-                .onTapGesture { app.showPalette = false }
+                .onTapGesture { app.dismissFileOverlay(\.showPalette) }
             VStack(spacing: 0) {
                 HStack(spacing: 10) {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
@@ -172,7 +172,10 @@ struct CommandPalette: View {
             .padding(.top, 92)
         }
         .onAppear {
-            focused = true
+            // Let the menu key equivalent finish dispatching before focusing the new field.
+            DispatchQueue.main.async {
+                if app.showPalette { focused = true }
+            }
             withAnimation(.easeOut(duration: 0.16)) { appeared = true }
         }
     }

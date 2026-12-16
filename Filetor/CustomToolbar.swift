@@ -315,6 +315,9 @@ struct CustomToolbar: View {
                 .onSubmit {
                     if aiEnabled, !pane.filter.isEmpty { pane.askAI(pane.filter) }
                 }
+                .background {
+                    PlainTabHandler { searchFocused && app.focusActiveFileArea() }
+                }
                 .frame(minWidth: 0, maxWidth: .infinity)
             if !pane.filter.isEmpty {
                 Button { pane.filter = "" } label: { Image(systemName: "xmark.circle.fill") }

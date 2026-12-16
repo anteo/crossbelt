@@ -258,7 +258,7 @@ struct GoToFolderPopup: View {
         ZStack(alignment: .top) {
             Color.black.opacity(0.16)
                 .ignoresSafeArea()
-                .onTapGesture { close() }
+                .onTapGesture { app.dismissFileOverlay(\.showGoTo) }
             VStack(spacing: 0) {
                 HStack(spacing: 12) {
                     Image(systemName: hasScheme ? "server.rack" : "folder").foregroundStyle(.secondary)
@@ -382,12 +382,17 @@ struct GoToFolderPopup: View {
         .onAppear {
             let prefill = app.goToPrefill
             app.goToPrefill = nil
-            initialText = prefill ?? abbreviated(app.active.currentURL.path) + "/"
+            let path = abbreviated(app.active.currentURL.path)
+            initialText = prefill ?? (path.hasSuffix("/") ? path : path + "/")
             text = initialText
-            focused = true
-            if prefill != nil {
-                // The caret goes after "smb://" instead of the whole text being selected.
-                placeCaretAtEnd()
+            // Let the menu key equivalent finish dispatching before focusing the new field.
+            DispatchQueue.main.async {
+                guard app.showGoTo else { return }
+                focused = true
+                if prefill != nil {
+                    // The caret goes after "smb://" instead of the whole text being selected.
+                    placeCaretAtEnd()
+                }
             }
             withAnimation(.easeOut(duration: 0.16)) { appeared = true }
         }

@@ -240,13 +240,38 @@ final class AppModel {
             let sel = i < selected.count ? selected[i] : 0
             group.selected = min(max(sel, 0), urls.count - 1)
         }
-        if activeIndex == initialActiveIndex, let a = data["active"] as? Int, groups.indices.contains(a) {
+        if dual, activeIndex == initialActiveIndex, let a = data["active"] as? Int,
+           groups.indices.contains(a), a != activeIndex {
             activeIndex = a
+            // Follow the restored pane if the user still has this window's file list focused.
+            if let table = NSApp.keyWindow?.firstResponder as? QLTableView, table.qlSource?.parent.app === self {
+                _ = focusActiveFileArea()
+            }
         }
     }
 
     var activeGroup: PaneGroup { groups[activeIndex] }
     var active: PaneModel { activeGroup.current }
+
+    func focusOtherPane(from pane: PaneModel) -> Bool {
+        guard dual, let index = groups.firstIndex(where: { $0.current === pane }) else { return false }
+        activeIndex = index == 0 ? 1 : 0
+        active.fileAreaFocusRequest += 1
+        return true
+    }
+
+    func focusActiveFileArea() -> Bool {
+        guard !showSearchPopup, !showPalette, !showGoTo, !showTransfers else { return false }
+        active.fileAreaFocusRequest += 1
+        return true
+    }
+
+    func dismissFileOverlay(_ isPresented: ReferenceWritableKeyPath<AppModel, Bool>) {
+        self[keyPath: isPresented] = false
+        DispatchQueue.main.async {
+            _ = self.focusActiveFileArea()
+        }
+    }
 
     func newTab() { activeGroup.newTab() }
 

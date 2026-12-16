@@ -20,6 +20,7 @@ struct FileTableView: NSViewRepresentable {
     let themed: Bool
     let tint: Int
     let loading: Set<URL>
+    let focusRequest: Int
     var showFolder = false
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -103,6 +104,7 @@ struct FileTableView: NSViewRepresentable {
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         let c = context.coordinator
+        let shouldFocus = focusRequest > 0 && focusRequest != c.parent.focusRequest
         c.parent = self
         guard let table = c.table else { return }
 
@@ -152,15 +154,24 @@ struct FileTableView: NSViewRepresentable {
                 table.reloadData(forRowIndexes: IndexSet(changed), columnIndexes: IndexSet(integersIn: 0..<table.numberOfColumns))
             }
         }
-        // Rename happens in the row. Only the pane that holds the item starts it (the active one when both do).
-        if let target = app.renameTarget, !c.renaming, items.contains(where: { $0.url == target }),
-           pane === app.active || !app.active.items.contains(where: { $0.url == target }) {
+        if let target = app.renameTarget, !c.renaming {
             DispatchQueue.main.async { c.beginInlineRename(target) }
         }
         let rows = IndexSet(items.indices.filter { selection.contains(items[$0].url) })
         if table.selectedRowIndexes != rows { table.selectRowIndexes(rows, byExtendingSelection: false) }
         c.syncing = false
         c.styleHeaders()
+        if shouldFocus {
+            DispatchQueue.main.async { [weak table] in
+                guard let table, self.app.active === self.pane, !self.pane.showsNetwork,
+                      self.pane.fileAreaFocusRequest == self.focusRequest else { return }
+                table.window?.makeFirstResponder(table)
+            }
+        }
+    }
+
+    static func dismantleNSView(_ scroll: NSScrollView, coordinator: Coordinator) {
+        coordinator.cancelInlineRename()
     }
 
     // MARK: Coordinator
@@ -320,27 +331,37 @@ struct FileTableView: NSViewRepresentable {
 
         // MARK: Rename in the row, like Finder
 
-        var renaming = false
+        private struct InlineRename {
+            let url: URL
+            let pane: PaneModel
+            let field: NSTextField
+            let displayedName: String
+            let labelColor: NSColor?
+            let hiddenExtension: String
+        }
+
+        private var inlineRename: InlineRename?
+        private var renameEventMonitor: Any?
+        var renaming: Bool { inlineRename != nil }
         var needsReload = false
-        private var renameOriginal = ""
-        private var renameShown = ""
-        /// Extension (with the dot) that is not shown while renaming and is added back when the name is confirmed.
-        private var renameExtension = ""
 
         func beginInlineRename(_ url: URL) {
-            guard !renaming, let table,
+            // Prefer the active pane when both panes display the item.
+            guard !renaming, parent.app.renameTarget == url, let table, let window = table.window,
+                  parent.pane === parent.app.active || !parent.app.active.items.contains(where: { $0.url == url }),
                   let row = items.firstIndex(where: { $0.url == url }),
                   let col = table.tableColumns.firstIndex(where: { $0.identifier.rawValue == "name" }) else { return }
             table.scrollRowToVisible(row)
             guard let cell = table.view(atColumn: col, row: row, makeIfNecessary: true) as? NSTableCellView,
                   let field = cell.textField else { return }
-            renaming = true
+            let item = items[row]
+            let hidesExtension = !parent.showExtensions && !(item.isDirectory && !item.isPackage)
+            let editedName = item.displayName(showExtension: !hidesExtension)
+            let hiddenExtension = hidesExtension ? String(item.name.dropFirst(editedName.count)) : ""
+            inlineRename = InlineRename(url: url, pane: parent.pane, field: field, displayedName: field.stringValue,
+                                        labelColor: field.textColor, hiddenExtension: hiddenExtension)
             parent.pane.isRenaming = true
-            renameOriginal = items[row].name
-            renameShown = field.stringValue
-            let hidesExtension = !parent.showExtensions && !(items[row].isDirectory && !items[row].isPackage)
-            let editedName = hidesExtension ? items[row].displayName(showExtension: false) : renameOriginal
-            renameExtension = hidesExtension ? String(renameOriginal.dropFirst(editedName.count)) : ""
+            lastClickRow = -1
             field.isEditable = true
             field.isSelectable = true
             field.isBezeled = true
@@ -351,40 +372,106 @@ struct FileTableView: NSViewRepresentable {
             (field.cell as? NSTextFieldCell)?.backgroundStyle = .normal
             field.delegate = self
             field.stringValue = editedName
-            table.window?.makeFirstResponder(field)
-            if hidesExtension {
-                field.currentEditor()?.selectedRange = NSRange(location: 0, length: (editedName as NSString).length)
-            } else if let editor = field.currentEditor() {
-                let name = renameOriginal as NSString
-                let ext = name.pathExtension
-                let keepAll = items[row].isDirectory || ext.isEmpty || name.length == ext.count + 1
-                editor.selectedRange = NSRange(location: 0, length: keepAll ? name.length : name.length - ext.count - 1)
+            guard window.makeFirstResponder(field), let editor = field.currentEditor() else {
+                cancelInlineRename()
+                return
+            }
+            let name = editedName as NSString
+            let extLength = (name.pathExtension as NSString).length
+            let keepAll = hidesExtension || item.isDirectory || extLength == 0 || name.length == extLength + 1
+            editor.selectedRange = NSRange(location: 0, length: keepAll ? name.length : name.length - extLength - 1)
+
+            // Handle clicks even on controls that leave the field editor focused.
+            let events: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown]
+            renameEventMonitor = NSEvent.addLocalMonitorForEvents(matching: events) { [weak self] event in
+                guard let self else { return event }
+                return self.handleRenameEvent(event)
             }
         }
 
+        private func handleRenameEvent(_ event: NSEvent) -> NSEvent? {
+            guard let edit = inlineRename else { return event }
+            let field = edit.field
+            let window = field.window
+            if event.type == .keyDown {
+                guard event.window === window else { return event }
+                if event.keyCode == 53 {
+                    cancelInlineRename()
+                    window?.makeFirstResponder(table)
+                    return nil
+                }
+                if event.isPlainTab, let editor = field.currentEditor(), window?.firstResponder === editor {
+                    let name = editor.string
+                    field.delegate = nil
+                    field.abortEditing()
+                    confirmInlineRename(edit, name: name)
+                    return nil
+                }
+                return event
+            }
+            if event.window !== window || !field.visibleRect.contains(field.convert(event.locationInWindow, from: nil)) {
+                cancelInlineRename()
+                if event.window === window { window?.makeFirstResponder(table) }
+            }
+            return event
+        }
+
+        func cancelInlineRename() {
+            guard let edit = inlineRename else { return }
+            edit.field.abortEditing()
+            finishInlineRename(edit, newName: nil)
+        }
+
         func controlTextDidEndEditing(_ obj: Notification) {
-            guard renaming, let field = obj.object as? NSTextField else { return }
-            renaming = false
-            parent.pane.isRenaming = false
-            let cancelled = (obj.userInfo?["NSTextMovement"] as? Int) == NSTextMovement.cancel.rawValue
-            var newName = field.stringValue
-            if !renameExtension.isEmpty, !newName.lowercased().hasSuffix(renameExtension.lowercased()) { newName += renameExtension }
-            renameExtension = ""
+            guard let edit = inlineRename, let field = obj.object as? NSTextField, field === edit.field else { return }
+            let movement = (obj.userInfo?["NSTextMovement"] as? Int).flatMap(NSTextMovement.init(rawValue:))
+            switch movement {
+            case .return, .tab, .backtab:
+                confirmInlineRename(edit, name: field.stringValue)
+            default:
+                finishInlineRename(edit, newName: nil)
+            }
+        }
+
+        private func confirmInlineRename(_ edit: InlineRename, name: String) {
+            var newName = name
+            if !edit.hiddenExtension.isEmpty, !newName.lowercased().hasSuffix(edit.hiddenExtension.lowercased()) {
+                newName += edit.hiddenExtension
+            }
+            finishInlineRename(edit, newName: newName)
+            table?.window?.makeFirstResponder(table)
+        }
+
+        private func finishInlineRename(_ edit: InlineRename, newName: String?) {
+            inlineRename = nil
+            if let renameEventMonitor {
+                NSEvent.removeMonitor(renameEventMonitor)
+                self.renameEventMonitor = nil
+            }
+            edit.pane.isRenaming = false
+            let field = edit.field
+            field.delegate = nil
             field.isEditable = false
             field.isSelectable = false
             field.isBezeled = false
             field.drawsBackground = false
-            field.stringValue = renameShown
-            table?.window?.makeFirstResponder(table)
-            if cancelled {
-                parent.app.renameTarget = nil
-            } else {
-                parent.app.renameText = newName
-                parent.app.commitRename()
+            field.stringValue = edit.displayedName
+            field.textColor = edit.labelColor
+            (field.cell as? NSTextFieldCell)?.backgroundStyle = (field.superview as? NSTableCellView)?.backgroundStyle ?? .normal
+            if parent.app.renameTarget == edit.url {
+                if let newName {
+                    parent.app.renameText = newName
+                    parent.app.commitRename()
+                } else {
+                    parent.app.renameTarget = nil
+                }
             }
             if needsReload {
-                needsReload = false
-                DispatchQueue.main.async { [weak self] in self?.table?.reloadData() }
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.needsReload, !self.renaming else { return }
+                    self.needsReload = false
+                    self.table?.reloadData()
+                }
             }
         }
 
@@ -1000,6 +1087,11 @@ final class QLTableView: NSTableView {
 
     override func keyDown(with event: NSEvent) {
         if event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty {
+            if event.isPlainTab, let source = qlSource, source.parent.app.dual {
+                // Holding Tab after confirming a rename must not switch panes.
+                if source.renaming || event.isARepeat { return }
+                if source.parent.app.focusOtherPane(from: source.parent.pane) { return }
+            }
             if event.keyCode == 124, qlSource?.expandSelected() == true { return }
             if event.keyCode == 123, qlSource?.collapseSelected() == true { return }
         }
