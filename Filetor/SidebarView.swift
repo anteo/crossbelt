@@ -505,7 +505,7 @@ struct SidebarView: View {
                 .padding(.vertical, 12 * s)
             } else {
                 VStack(spacing: 0) {
-                    DropStackList(urls: app.dropStack, scale: s) { removed in
+                    DropStackList(urls: app.dropStack, scale: s, onTab: app.focusActiveFileArea) { removed in
                         app.dropStack.removeAll { removed.contains($0) }
                     }
                     .frame(height: DropStackList.rowHeight(s) * CGFloat(app.dropStack.count))
