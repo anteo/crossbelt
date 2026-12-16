@@ -18,6 +18,7 @@ struct FileListView: View {
     @State private var freeText = ""
     @FocusState private var fileAreaFocused: Bool
     var isActive = false
+    var isBesideSidebar = false
     var onNewTab: () -> Void = {}
 
     /// Icon size in the icon view follows the Row size slider (14...40 maps to 32...128).
@@ -140,6 +141,7 @@ struct FileListView: View {
             folderToReveal: pane.folderToReveal,
             selectionColor: AccentStore.shared.customColor,
             sortOrder: pane.sortOrder,
+            nameLeadingInset: isBesideSidebar ? 4 : 0,
             scale: scale,
             striped: striped,
             compact: false,

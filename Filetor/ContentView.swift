@@ -204,7 +204,13 @@ struct PaneContainer: View {
         let group = app.groups[index]
         VStack(alignment: .leading, spacing: 0) {
             if group.tabs.count > 1 { TabStrip(group: group) }
-            FileListView(pane: group.current, app: app, isActive: app.dual && app.activeIndex == index, onNewTab: { group.newTab() })
+            FileListView(
+                pane: group.current,
+                app: app,
+                isActive: app.dual && app.activeIndex == index,
+                isBesideSidebar: index == 0 && app.sidebarVisibility != .detailOnly,
+                onNewTab: { group.newTab() }
+            )
         }
         .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
         .clipped()
