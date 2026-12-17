@@ -32,7 +32,7 @@ struct ColumnsView: View, FilePaneCommandTarget {
             let request = FolderRequest(url: folders[index], showHidden: pane.showHidden)
             fileColumn(listings[index], request: request, index: index, generation: generation)
                 .task(id: request) {
-                    if index > 0 { await watch(request) }
+                    if index > 0 { await watch(request, generation: generation) }
                 }
         }
         .background {
@@ -85,7 +85,7 @@ struct ColumnsView: View, FilePaneCommandTarget {
             }
         }
         .overlay {
-            let error = index == 0 ? pane.errorMessage : columns.errors[request]
+            let error = index == 0 ? pane.errorMessage : columns.listings[request]?.error
             if let error {
                 ContentUnavailableView("Cannot open folder", systemImage: "lock", description: Text(error))
                     .allowsHitTesting(false)
@@ -189,34 +189,21 @@ struct ColumnsView: View, FilePaneCommandTarget {
         return true
     }
 
-    private func watch(_ request: FolderRequest) async {
+    private func watch(_ request: FolderRequest, generation: Int) async {
         while !Task.isCancelled {
-            let firstRead = columns.children[request] == nil && columns.errors[request] == nil
-            if firstRead || NSApplication.shared.isActive {
+            let previous = columns.listings[request]
+            if previous == nil || NSApplication.shared.isActive {
+                let signature = previous?.error == nil ? previous?.signature : nil
                 let result = await Task.detached(priority: .utility) { () -> FolderListing? in
-                    guard var listing = PaneModel.readFolder(request.url, hidden: request.showHidden) else { return nil }
+                    guard var listing = PaneModel.readFolder(request.url, hidden: request.showHidden,
+                                                             unlessUnchanged: signature) else { return nil }
                     if listing.error == nil { listing.items = FileColumnState.columnOrder(listing.items) }
                     return listing
                 }.value
-                guard !Task.isCancelled, pane.isFolderLocation, columns.chain.contains(request.url),
+                guard !Task.isCancelled, pane.isCurrentFileView(generation, mode: 2), columns.chain.contains(request.url),
                       pane.showHidden == request.showHidden else { return }
                 if let result {
-                    if let error = result.error {
-                        if columns.children[request] == nil, columns.errors[request] != error {
-                            columns.errors[request] = error
-                        }
-                    } else {
-                        if columns.errors[request] != nil { columns.errors[request] = nil }
-                        let listing = result.items
-                        if columns.children[request] != listing {
-                            columns.children[request] = listing
-                            columns.reconcileBranch(in: request.url, items: listing, pane: pane)
-                            if roots.indices.contains(columns.activeColumn), roots[columns.activeColumn] == request.url {
-                                let surviving = pane.selection.intersection(listing.map(\.url))
-                                if surviving != pane.selection { pane.selection = surviving }
-                            }
-                        }
-                    }
+                    columns.applyListing(result, for: request, in: pane)
                 }
             }
             try? await Task.sleep(for: .seconds(2))
@@ -228,16 +215,14 @@ struct ColumnsView: View, FilePaneCommandTarget {
 final class FileColumnState {
     var chain: [URL] = []
     var picked: [Int: URL] = [:]
-    var children: [FolderRequest: [FileItem]] = [:]
-    var errors: [FolderRequest: String] = [:]
+    var listings: [FolderRequest: FolderListing] = [:]
     var activeColumn = 0
     var selectionCursor = FileSelectionCursor()
 
     func reset() {
         chain = []
         picked = [:]
-        children = [:]
-        errors = [:]
+        listings = [:]
         activeColumn = 0
         selectionCursor.reset()
     }
@@ -252,7 +237,24 @@ final class FileColumnState {
     func isLoading(in pane: PaneModel) -> Bool {
         guard activeColumn > 0 else { return pane.isAwaitingFolder }
         let request = FolderRequest(url: directory(at: pane.currentURL), showHidden: pane.showHidden)
-        return children[request] == nil && errors[request] == nil
+        return listings[request] == nil
+    }
+
+    func applyListing(_ listing: FolderListing, for request: FolderRequest, in pane: PaneModel) {
+        if let error = listing.error {
+            let previous = listings[request]
+            // A transient read error leaves the last successful snapshot available.
+            if previous == nil || (previous?.error != nil && previous?.error != error) {
+                listings[request] = listing
+            }
+            return
+        }
+        listings[request] = listing
+        reconcileBranch(in: request.url, items: listing.items, pane: pane)
+        if directory(at: pane.currentURL) == request.url {
+            let surviving = pane.selection.intersection(listing.items.map(\.url))
+            if surviving != pane.selection { pane.selection = surviving }
+        }
     }
 
     /// Only a successful read of the parent can confirm that a folder in the open path disappeared.
@@ -271,8 +273,7 @@ final class FileColumnState {
     func trimBranch(after column: Int, opening folder: URL? = nil) {
         chain = Array(chain.prefix(column)) + (folder.map { [$0] } ?? [])
         picked = picked.filter { $0.key <= column }
-        children = children.filter { chain.contains($0.key.url) }
-        errors = errors.filter { chain.contains($0.key.url) }
+        listings = listings.filter { chain.contains($0.key.url) }
     }
 
     func items(in column: Int, of pane: PaneModel, ordered: Bool = true) -> [FileItem] {
@@ -283,7 +284,7 @@ final class FileColumnState {
             if pane.tagFilter != nil || pane.searchActive { return pane.visibleRootFiles(ordered: ordered) }
             sorted = ordered ? Self.columnOrder(pane.items) : pane.items
         } else {
-            sorted = children[FolderRequest(url: folders[column], showHidden: pane.showHidden)] ?? []
+            sorted = listings[FolderRequest(url: folders[column], showHidden: pane.showHidden)]?.items ?? []
         }
         let filter = pane.filter
         guard column == activeColumn, !filter.isEmpty, pane.tagFilter == nil, !pane.searchActive else { return sorted }

@@ -158,8 +158,7 @@ final class PaneModel: Identifiable {
     var showHidden = UserDefaults.standard.bool(forKey: "showHidden") {
         didSet {
             if showHidden != oldValue {
-                columns.children.removeAll()
-                columns.errors.removeAll()
+                columns.listings.removeAll()
             }
         }
     }
@@ -511,8 +510,7 @@ final class PaneModel: Identifiable {
         let generation = loadGeneration
         Task { [weak self] in
             let sig = await Task.detached(priority: .utility) { () -> Int? in
-                let keys: [URLResourceKey] = [.contentModificationDateKey, .fileSizeKey, .creationDateKey, .tagNamesKey]
-                guard let urls = try? Self.directoryURLs(in: dir, hidden: hidden, keys: keys) else { return nil }
+                guard let urls = try? Self.directoryURLs(in: dir, hidden: hidden, keys: Self.signatureKeys) else { return nil }
                 return Self.signature(of: urls)
             }.value
             guard let self, self.matchesFolderRequest(dir, hidden: hidden, generation: generation), let sig else { return }
@@ -725,15 +723,25 @@ final class PaneModel: Identifiable {
         }
     }
 
+    nonisolated private static let signatureKeys: [URLResourceKey] = [
+        .contentModificationDateKey, .fileSizeKey, .creationDateKey, .tagNamesKey,
+        .isDirectoryKey, .isPackageKey, .isAliasFileKey, .isSymbolicLinkKey
+    ]
+
     nonisolated private static func signature(of urls: [URL]) -> Int {
         var hasher = Hasher()
+        let keys = Set(signatureKeys)
         for url in urls.sorted(by: { $0.path < $1.path }) {
-            let v = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey, .creationDateKey, .tagNamesKey])
+            let v = try? url.resourceValues(forKeys: keys)
             hasher.combine(url.path)
             hasher.combine(v?.contentModificationDate)
             hasher.combine(v?.fileSize)
             hasher.combine(v?.creationDate)
             hasher.combine(v?.tagNames)
+            hasher.combine(v?.isDirectory)
+            hasher.combine(v?.isPackage)
+            hasher.combine(v?.isAliasFile)
+            hasher.combine(v?.isSymbolicLink)
         }
         return hasher.finalize()
     }
