@@ -533,7 +533,7 @@ final class PaneModel: Identifiable {
     /// Folder to scan by hand if Spotlight cannot index its volume.
     @ObservationIgnored private var tagScanCandidate: URL?
 
-    private func startTagQuery() {
+    private func startTagQuery(keepingResults: Bool = false) {
         tagTask?.cancel()
         guard let name = tagFilter else { return }
         tagSearching = true
@@ -554,15 +554,21 @@ final class PaneModel: Identifiable {
             guard !Task.isCancelled else { return }
             let items = await Self.tagItems(urls)
             guard let self, !Task.isCancelled, self.navigationGeneration == generation else { return }
-            self.tagResults = items
+            if !keepingResults { self.tagResults = items }
+            var combined = items
             if let scanRoot = await volume.value, !Task.isCancelled {
                 let extra = await TagQuery.scan(name, root: scanRoot)
                 let known = Set(urls)
                 let extraItems = await Self.tagItems(extra.filter { !known.contains($0) })
                 guard !Task.isCancelled, self.navigationGeneration == generation else { return }
-                self.tagResults.append(contentsOf: extraItems)
+                if keepingResults { combined.append(contentsOf: extraItems) }
+                else { self.tagResults.append(contentsOf: extraItems) }
             }
             guard !Task.isCancelled, self.navigationGeneration == generation else { return }
+            if keepingResults {
+                self.tagResults = combined
+                self.selection.formIntersection(combined.map(\.url))
+            }
             self.tagSearching = false
         }
     }
@@ -592,10 +598,12 @@ final class PaneModel: Identifiable {
         searching = false
     }
 
-    func restartSearch() {
+    func restartSearch(keepingResults: Bool = false) {
         searchTask?.cancel()
-        searchResults = []
-        foldersScanned = 0
+        if !keepingResults {
+            searchResults = []
+            foldersScanned = 0
+        }
         guard isFolderLocation, searchActive else {
             if searchDirectory != nil {
                 navigationGeneration += 1
@@ -605,8 +613,10 @@ final class PaneModel: Identifiable {
             searching = false
             return
         }
-        navigationGeneration += 1
-        columns.selectionCursor.reset()
+        if !keepingResults {
+            navigationGeneration += 1
+            columns.selectionCursor.reset()
+        }
         searching = true
         let root = (searchDirectory ?? browsingDirectory).standardizedFileURL
         searchDirectory = root
@@ -622,12 +632,18 @@ final class PaneModel: Identifiable {
             cont.onTermination = { _ in worker.cancel() }
         }
         searchTask = Task { [weak self] in
+            var refreshed: [FileItem] = []
             for await batch in stream {
                 guard let self, !Task.isCancelled, self.navigationGeneration == generation else { return }
-                self.searchResults.append(contentsOf: batch.items)
+                if keepingResults { refreshed.append(contentsOf: batch.items) }
+                else { self.searchResults.append(contentsOf: batch.items) }
                 self.foldersScanned = batch.folders
             }
             guard let self, !Task.isCancelled, self.navigationGeneration == generation else { return }
+            if keepingResults {
+                self.searchResults = refreshed
+                self.selection.formIntersection(refreshed.map(\.url))
+            }
             self.searching = false
         }
     }
@@ -703,10 +719,10 @@ final class PaneModel: Identifiable {
         case .search:
             let root = fileDirectory?.standardizedFileURL.path ?? currentURL.path
             if paths?.contains(where: { $0 == root || $0.hasPrefix(root == "/" ? root : root + "/") }) ?? true {
-                restartSearch()
+                restartSearch(keepingResults: true)
             }
         case .tags:
-            startTagQuery()
+            startTagQuery(keepingResults: true)
         }
     }
 
@@ -750,7 +766,12 @@ final class PaneModel: Identifiable {
                 applyListing(listing)
             }
         case .tree:
-            if listing.error == nil || children[watch.url] == nil { children[watch.url] = listing }
+            if listing.error == nil {
+                children[watch.url] = listing
+                retainSelection(in: watch.url, items: listing.items)
+            } else if children[watch.url] == nil {
+                children[watch.url] = listing
+            }
         case .column:
             columns.applyListing(listing, for: request, in: self)
         }
@@ -758,7 +779,6 @@ final class PaneModel: Identifiable {
 
     /// Shows a folder that was read in the background, keeping the selection and the calculated folder sizes.
     private func applyListing(_ listing: FolderListing, keepSizes: Bool = true) {
-        let previousSelection = selection
         var knownSizes: [URL: Int64] = [:]
         if keepSizes {
             for item in items where item.sizeCalculated { knownSizes[item.url] = item.size }
@@ -772,24 +792,23 @@ final class PaneModel: Identifiable {
         }
         folder = FolderContents(url: currentURL, items: rows, signature: listing.signature)
         TagStore.shared.remember(rows.flatMap(\.tags))
-        restoreSelection(previousSelection)
+        if fileContent == .folder, viewMode != 2 || columns.activeColumn == 0 {
+            retainSelection(in: currentURL, items: rows)
+        }
         if viewMode == 2, tagFilter == nil, !searchActive {
             columns.reconcileBranch(in: currentURL, items: rows, pane: self)
         }
         startFolderSizes()
     }
 
-    private func restoreSelection(_ previousSelection: Set<URL>) {
-        guard tagFilter == nil, !searchActive else { return }
-        let present = Set(items.map(\.url)).union(children.values.flatMap { $0.items.map(\.url) })
-        let root = currentURL.standardizedFileURL.path
-        let prefix = root == "/" ? root : root + "/"
-        selection = previousSelection.filter { url in
-            if present.contains(url) { return true }
-            // Deeper columns refresh their own contents, independently of this root listing.
-            let parent = url.deletingLastPathComponent().standardizedFileURL.path
-            return viewMode == 2 && parent != root && parent.hasPrefix(prefix)
+    private func retainSelection(in directory: URL, items: [FileItem]) {
+        guard !selection.isEmpty else { return }
+        let parent = directory.standardizedFileURL.path
+        let present = Set(items.map { $0.url.standardizedFileURL.path })
+        let surviving = selection.filter { url in
+            url.deletingLastPathComponent().standardizedFileURL.path != parent || present.contains(url.standardizedFileURL.path)
         }
+        if surviving != selection { selection = surviving }
     }
 
     nonisolated private static let signatureKeys: [URLResourceKey] = [

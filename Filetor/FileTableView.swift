@@ -100,6 +100,8 @@ struct FileTableView: NSViewRepresentable {
         let tintChanged = themed && tint != c.parent.tint
         let selectionColorChanged = selectionColor != c.parent.selectionColor
         if navigationGeneration != c.parent.navigationGeneration { c.resetClickTracking() }
+        c.syncing = true
+        defer { c.syncing = false }
         c.parent = self
         guard let table = c.table else { return }
         if c.renaming, c.inlineRequest != renameRequest {
@@ -126,7 +128,6 @@ struct FileTableView: NSViewRepresentable {
         let rowHeight = max((compact ? 20 : 25) * scale, iconSize > 17 ? (iconSize + rowPadding) * scale : 0)
         table.updatePaneRows(height: rowHeight, striped: striped)
 
-        c.syncing = true
         if let fc = table.tableColumn(withIdentifier: NSUserInterfaceItemIdentifier("folder")), fc.isHidden == showFolder {
             fc.isHidden = !showFolder
             c.fitName(force: true)
@@ -164,7 +165,6 @@ struct FileTableView: NSViewRepresentable {
                 table.scrollRowToVisible(row)
             }
         }
-        c.syncing = false
         table.paneFocus.update(app: app, pane: pane, view: table)
     }
 
