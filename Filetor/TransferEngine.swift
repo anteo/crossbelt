@@ -341,10 +341,7 @@ nonisolated final class TransferEngine: @unchecked Sendable {
         let dstDir = dv?.isDirectory ?? false
         let canMerge = srcDir && dstDir
 
-        if let s = sticky {
-            if s == .merge && !canMerge { return .replace }
-            return s
-        }
+        if let sticky, sticky != .merge || canMerge { return sticky }
         let info = ConflictInfo(name: src.lastPathComponent,
                                 srcIsDir: srcDir, dstIsDir: dstDir,
                                 srcSize: Int64(sv?.fileSize ?? 0), dstSize: Int64(dv?.fileSize ?? 0),
