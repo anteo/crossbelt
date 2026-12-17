@@ -1,0 +1,185 @@
+import Foundation
+import Testing
+@testable import Filetor
+
+private actor MergeAnswers {
+    private(set) var prompts: [String] = []
+
+    func answer(_ conflict: ConflictInfo) -> ConflictAnswer {
+        prompts.append(conflict.name)
+        if conflict.srcIsDir && conflict.dstIsDir {
+            return ConflictAnswer(choice: .merge, applyToAll: true)
+        }
+        return ConflictAnswer(choice: .skip, applyToAll: false)
+    }
+}
+
+@Test func mergeForAllKeepsPromptingOnFileConflicts() async throws {
+    let root = try temporaryDirectory()
+    let fm = FileManager.default
+    defer { try? fm.removeItem(at: root) }
+    let source = root.appending(path: "source", directoryHint: .isDirectory)
+    let destination = root.appending(path: "destination", directoryHint: .isDirectory)
+    for parent in [source, destination] {
+        for folder in ["first", "second"] {
+            try fm.createDirectory(at: parent.appending(path: folder), withIntermediateDirectories: true)
+        }
+    }
+    let new = Data([1, 2])
+    let original = Data([3, 4])
+    try new.write(to: source.appending(path: "first/shared"))
+    try original.write(to: destination.appending(path: "first/shared"))
+    try new.write(to: source.appending(path: "second/new"))
+    try original.write(to: destination.appending(path: "second/old"))
+
+    let answers = MergeAnswers()
+    let engine = TransferEngine(fileSystems: .local, move: false, control: TransferControl()) { conflict in
+        await answers.answer(conflict)
+    }
+    let errors = await engine.run(items: ["first", "second"].map {
+        (src: source.appending(path: $0, directoryHint: .isDirectory), dstDir: destination)
+    })
+    let prompts = await answers.prompts
+
+    #expect(errors.isEmpty)
+    #expect(prompts == ["first", "shared"])
+    #expect(try Data(contentsOf: destination.appending(path: "first/shared")) == original)
+    #expect(try Data(contentsOf: destination.appending(path: "second/new")) == new)
+    #expect(try Data(contentsOf: destination.appending(path: "second/old")) == original)
+}
+
+@Test(arguments: [false, true])
+@MainActor func replacingAFileCanBeUndoneAndRedone(move: Bool) async throws {
+    let root = try temporaryDirectory()
+    let fm = FileManager.default
+    defer { try? fm.removeItem(at: root) }
+    let source = root.appending(path: "document")
+    let targetFolder = root.appending(path: "target", directoryHint: .isDirectory)
+    try fm.createDirectory(at: targetFolder, withIntermediateDirectories: false)
+    let target = targetFolder.appending(path: "document")
+    let original = Data([1])
+    let replacement = Data([2, 3])
+    try original.write(to: target)
+    try replacement.write(to: source)
+
+    let engine = TransferEngine(fileSystems: .local, move: move, control: TransferControl(), preset: .replace) { _ in
+        Issue.record("The preset should answer the conflict.")
+        return ConflictAnswer(choice: .stop, applyToAll: false)
+    }
+    let errors = await engine.run(items: [(src: source, dstDir: targetFolder)])
+    try #require(errors.isEmpty)
+    let record = try #require(engine.records.first)
+    let backup = try #require(record.backup)
+    #expect(try Data(contentsOf: backup.url) == original)
+    #expect(try Data(contentsOf: target) == replacement)
+    #expect(fm.fileExists(atPath: source.path) == !move)
+
+    let app = AppModel()
+    app.recordTransferUndo(move: move, records: [record])
+    let undo = try #require(app.undoSteps.last?.work)
+    try #require(undo.perform(undoing: true) == nil)
+    #expect(try Data(contentsOf: target) == original)
+    #expect(try Data(contentsOf: source) == replacement)
+    try #require(undo.perform(undoing: false) == nil)
+    #expect(try Data(contentsOf: target) == replacement)
+    #expect(fm.fileExists(atPath: source.path) == !move)
+    try #require(undo.perform(undoing: true) == nil)
+    #expect(try Data(contentsOf: target) == original)
+}
+
+@Test func failedReplacementRestoresTheOriginalDestination() throws {
+    let root = try temporaryDirectory()
+    let fm = FileManager.default
+    defer { try? fm.removeItem(at: root) }
+    let source = root.appending(path: "source")
+    let target = root.appending(path: "target")
+    let sourceContents = Data([1])
+    let targetContents = Data([2, 3])
+    try sourceContents.write(to: source)
+    try targetContents.write(to: target)
+    let identity = try #require(FileObjectIdentity(at: target))
+
+    #expect(throws: (any Error).self) {
+        // Simulate the staged copy disappearing before the swap publishes it.
+        try TransferEngine.replace(source, at: target, move: false) { _, _ in }
+    }
+
+    #expect(FileObjectIdentity(at: target) == identity)
+    #expect(try Data(contentsOf: target) == targetContents)
+    #expect(try Data(contentsOf: source) == sourceContents)
+    #expect(try Set(fm.contentsOfDirectory(atPath: root.path)) == ["source", "target"])
+}
+
+@Test func localPermanentDeleteRejectsAReplacementAtTheConfirmedPath() async throws {
+    let root = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let file = root.appending(path: "confirmed")
+    let parked = root.appending(path: "original")
+    try Data([1]).write(to: file)
+    let confirmation = try await FileSystems.local.snapshot(file, for: .delete)
+    try FileManager.default.moveItem(at: file, to: parked)
+    try Data([2]).write(to: file)
+
+    await #expect(throws: (any Error).self) { try await FileSystems.local.delete(confirmation) }
+    #expect(try Data(contentsOf: file) == Data([2]))
+    #expect(try Data(contentsOf: parked) == Data([1]))
+}
+
+@Test func renameUndoRejectsAReplacementAndCanBeRetried() async throws {
+    let root = try temporaryDirectory()
+    let fm = FileManager.default
+    defer { try? fm.removeItem(at: root) }
+    let file = root.appending(path: "before")
+    let renamed = root.appending(path: "after")
+    let parked = root.appending(path: "original")
+    try Data([1]).write(to: file)
+    let history = try await FileSystems.local.rename([(file, "after")])
+    let undo = try #require(history)
+    try fm.moveItem(at: renamed, to: parked)
+    try Data([2]).write(to: renamed)
+
+    #expect(undo.perform(undoing: true) != nil)
+    #expect(try Data(contentsOf: renamed) == Data([2]))
+    #expect(!fm.fileExists(atPath: file.path))
+
+    try fm.moveItem(at: renamed, to: root.appending(path: "replacement"))
+    try fm.moveItem(at: parked, to: renamed)
+    try #require(undo.perform(undoing: true) == nil)
+    #expect(try Data(contentsOf: file) == Data([1]))
+    #expect(!fm.fileExists(atPath: renamed.path))
+}
+
+@Test func batchRenameRollsBackWhenADestinationAppearsAfterPlanning() throws {
+    let root = try temporaryDirectory()
+    let fm = FileManager.default
+    defer { try? fm.removeItem(at: root) }
+    let first = root.appending(path: "first")
+    let second = root.appending(path: "second")
+    let blocker = root.appending(path: "second renamed")
+    try Data([1]).write(to: first)
+    try Data([2]).write(to: second)
+    let plan = try BatchRenamePlan([(first, "first renamed"), (second, "second renamed")])
+    try Data([3]).write(to: blocker)
+
+    #expect(plan.perform() != nil)
+    #expect(try Data(contentsOf: first) == Data([1]))
+    #expect(try Data(contentsOf: second) == Data([2]))
+    #expect(try Data(contentsOf: blocker) == Data([3]))
+    #expect(try Set(fm.contentsOfDirectory(atPath: root.path)) == ["first", "second", "second renamed"])
+}
+
+@Test func concurrentCreatesChooseDistinctNamesAndKeepExistingFiles() async throws {
+    let root = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let existing = root.appending(path: "untitled")
+    try Data([1, 2, 3]).write(to: existing)
+
+    async let left = FileSystems.local.create(in: root, folder: false)
+    async let right = FileSystems.local.create(in: root, folder: false)
+    let (a, b) = try await (left, right)
+
+    #expect(Set([a.url.lastPathComponent, b.url.lastPathComponent]) == ["untitled 2", "untitled 3"])
+    #expect(try Data(contentsOf: existing) == Data([1, 2, 3]))
+    #expect(try Data(contentsOf: a.url).isEmpty)
+    #expect(try Data(contentsOf: b.url).isEmpty)
+}

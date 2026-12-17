@@ -1,0 +1,96 @@
+import Foundation
+import Testing
+@testable import Filetor
+
+@MainActor
+func waitForPane(_ condition: () -> Bool) async throws -> Bool {
+    let deadline = ContinuousClock.now + .seconds(5)
+    while !condition() {
+        guard ContinuousClock.now < deadline else { return false }
+        try await Task.sleep(for: .milliseconds(10))
+    }
+    return true
+}
+
+@Test @MainActor func dropDestinationsFollowTheWorkingColumnAndAnExplicitFolder() throws {
+    let app = AppModel()
+    let pane = app.active
+    let root = pane.currentURL
+    let currentColumn = root.appending(path: "current", directoryHint: .isDirectory)
+    let otherColumn = root.appending(path: "other", directoryHint: .isDirectory)
+    let folder = otherColumn.appending(path: "folder", directoryHint: .isDirectory)
+    let file = currentColumn.appending(path: "file", directoryHint: .notDirectory)
+
+    pane.viewMode = 2
+    pane.columns.chain = [currentColumn]
+    pane.columns.activeColumn = 1
+    let blank = try #require(FilePaneDrop(app: app, pane: pane))
+    let onFile = try #require(FilePaneDrop(app: app, pane: pane,
+                                          item: FileItem(reference: FileReference(file), isDirectory: false)))
+    let onColumn = try #require(FilePaneDrop(app: app, pane: pane, column: otherColumn))
+    let onFolder = try #require(FilePaneDrop(app: app, pane: pane,
+                                            item: FileItem(reference: FileReference(folder), isDirectory: true),
+                                            column: otherColumn, isCurrent: { pane.columns.activeColumn == 1 }))
+
+    #expect(blank.directory == currentColumn)
+    #expect(onFile.directory == blank.directory)
+    #expect(onColumn.directory == otherColumn)
+    #expect(onFolder.directory == folder)
+    #expect(onFolder.isCurrent())
+
+    pane.columns.activeColumn = 0
+    #expect(!blank.isCurrent())
+    #expect(!onFile.isCurrent())
+    #expect(!onFolder.isCurrent())
+}
+
+@Test @MainActor func manuallyCalculatedSizesAppearInTheActiveColumnAndAreClearedOnReload() async throws {
+    let root = try temporaryDirectory()
+    let fm = FileManager.default
+    defer { try? fm.removeItem(at: root) }
+    let parent = root.appending(path: "parent", directoryHint: .isDirectory)
+    let selectedFolder = parent.appending(path: "selected", directoryHint: .isDirectory)
+    let other = parent.appending(path: "other", directoryHint: .isDirectory)
+    try fm.createDirectory(at: selectedFolder, withIntermediateDirectories: true)
+    try fm.createDirectory(at: other, withIntermediateDirectories: true)
+    let payload = selectedFolder.appending(path: "payload")
+    try Data(repeating: 1, count: 13).write(to: payload)
+    try Data(repeating: 2, count: 5).write(to: other.appending(path: "payload"))
+    try Data([3]).write(to: parent.appending(path: "plain"))
+
+    let pane = PaneModel(url: root)
+    let rootLoaded = try await waitForPane { pane.items.contains { $0.name == "parent" } }
+    try #require(rootLoaded)
+    let parentRow = try #require(pane.items.first { $0.name == "parent" })
+    pane.viewMode = 2
+    pane.columns.chain = [parentRow.url]
+    pane.columns.activeColumn = 1
+    let watch = try #require(pane.directoryWatches.first { $0.slot == .column })
+    let watcher = Task { await pane.watchDirectory(watch) }
+    defer { watcher.cancel() }
+    let columnLoaded = try await waitForPane { pane.visibleFiles().count == 3 }
+    try #require(columnLoaded)
+
+    let selectedRow = try #require(pane.visibleFiles().first { $0.name == "selected" })
+    let plain = try #require(pane.visibleFiles().first { $0.name == "plain" })
+    pane.selection = [selectedRow.url, plain.url]
+    pane.calculateFolderSizes(for: pane.selectedFiles())
+    let calculated = try await waitForPane {
+        pane.selectedFiles().contains { $0.url == selectedRow.url && $0.sizeCalculated }
+    }
+    try #require(calculated)
+    let sized = try #require(pane.selectedFiles().first { $0.url == selectedRow.url })
+    #expect(sized.size == 13)
+    #expect(pane.visibleFiles().first { $0.name == "other" }?.sizeCalculated == false)
+    #expect(pane.selectedFiles().first { $0.url == plain.url }?.size == 1)
+
+    try Data(repeating: 1, count: 27).write(to: payload)
+    pane.reloadCurrentLocation()
+    #expect(pane.selectedFiles().first { $0.url == selectedRow.url }?.sizeCalculated == false)
+    #expect(pane.selection == [selectedRow.url, plain.url])
+    pane.calculateFolderSizes(for: pane.selectedFiles())
+    let recalculated = try await waitForPane {
+        pane.selectedFiles().contains { $0.url == selectedRow.url && $0.sizeCalculated && $0.size == 27 }
+    }
+    #expect(recalculated)
+}

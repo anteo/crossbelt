@@ -81,7 +81,7 @@ private actor MemoryProvider: FileSystemProvider {
     }
 }
 
-private func temporaryDirectory() throws -> URL {
+func temporaryDirectory() throws -> URL {
     let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
     return directory
@@ -219,4 +219,27 @@ private func temporaryDirectory() throws -> URL {
     try Data([2, 3]).write(to: file)
     await #expect(throws: (any Error).self) { try await FileSystems.local.delete(snapshot) }
     #expect(try Data(contentsOf: file) == Data([2, 3]))
+}
+
+@Test @MainActor func reloadKeepsSelectedItemsThatStillExist() async throws {
+    let provider = MemoryProvider("reload")
+    let retained = await provider.seed("retained", data: Data([1]))
+    let removed = await provider.seed("removed", data: Data([2]))
+    let systems = FileSystems(additional: [provider])
+    let pane = PaneModel(url: provider.root, fileSystems: systems)
+    let loaded = try await waitForPane { pane.items.count == 2 }
+    try #require(loaded)
+    pane.selection = [retained, removed]
+
+    let deletion = try await systems.snapshot(removed, for: .delete)
+    try await systems.delete(deletion)
+    pane.reloadCurrentLocation()
+    let reloaded = try #require(pane.directoryWatches.first)
+    let watcher = Task { await pane.watchDirectory(reloaded) }
+    defer { watcher.cancel() }
+
+    let updated = try await waitForPane { pane.items.map(\.url) == [retained] }
+    try #require(updated)
+    #expect(pane.selection == [retained])
+    #expect(pane.selectedFiles().map(\.url) == [retained])
 }
