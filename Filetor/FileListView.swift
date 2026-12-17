@@ -24,11 +24,12 @@ struct FileListView: View {
     private var gridIconSide: CGFloat { 32 + CGFloat(min(listIconSize, 40) - 14) / 26 * 96 }
 
     private var scale: CGFloat { UIScale.value(textSize) }
+    private var nameLeadingInset: CGFloat { isBesideSidebar ? 4 : 0 }
 
     var body: some View {
         if let location = pane.location as? NetworkPane {
             NetworkListView(pane: pane, location: location, app: app, scale: scale, iconSize: gridIconSide, striped: striped,
-                            isActive: isActive, onNewTab: onNewTab)
+                            isActive: isActive, nameLeadingInset: nameLeadingInset, onNewTab: onNewTab)
                 .id(pane.id)
         } else {
             filePane
@@ -40,12 +41,12 @@ struct FileListView: View {
         @Bindable var model = app
         let freeSpaceURL = statusBar && pane.tagFilter == nil && !pane.searchActive
             ? pane.currentURL : nil
-        return VStack(alignment: .leading, spacing: 0) {
+        return PaneLayout(scale: scale, isActive: isActive, dual: app.dual) {
             PaneHeader(
                 pane: pane, app: app, status: statusBar || pane.searchActive ? statusText : nil,
                 onNewTab: onNewTab
             )
-            PaneHeaderDivider(isActive: isActive, dual: app.dual)
+        } content: {
             if app.showFilterBar && pane === app.active && !app.searchFieldVisible {
                 FilterBar(pane: pane, app: app, scale: scale)
                 Divider()
@@ -107,7 +108,7 @@ struct FileListView: View {
             folderToReveal: pane.folderToReveal,
             selectionColor: AccentStore.shared.customColor,
             sortOrder: pane.sortOrder,
-            nameLeadingInset: isBesideSidebar ? 4 : 0,
+            nameLeadingInset: nameLeadingInset,
             scale: scale,
             striped: striped,
             compact: false,

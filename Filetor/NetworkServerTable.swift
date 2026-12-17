@@ -21,6 +21,7 @@ struct NetworkServerSort: Equatable {
 /// Native list with sortable server name and protocol columns.
 struct NetworkServerTable: NSViewRepresentable {
     let servers: [NetworkServer]
+    let nameLeadingInset: CGFloat
     let scale: CGFloat
     let striped: Bool
     let canConnect: Bool
@@ -31,6 +32,9 @@ struct NetworkServerTable: NSViewRepresentable {
     let activatePane: () -> Void
     let handleTab: (NSEvent) -> Bool
     let connect: (NetworkServer) -> Void
+
+    private var rowFont: NSFont { .systemFont(ofSize: 13 * scale) }
+    private var nameIconLeadingInset: CGFloat { nameLeadingInset + PaneTableView.nameIconInset }
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -73,7 +77,7 @@ struct NetworkServerTable: NSViewRepresentable {
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         let c = context.coordinator
         guard let table = c.table else { return }
-        let rowsChanged = servers != c.parent.servers || scale != c.parent.scale
+        let rowsChanged = servers != c.parent.servers || scale != c.parent.scale || nameLeadingInset != c.parent.nameLeadingInset
         let focusRequested = focusRequest != c.parent.focusRequest
         c.parent = self
         c.syncing = true
@@ -85,7 +89,8 @@ struct NetworkServerTable: NSViewRepresentable {
             table.needsDisplay = true
         }
         c.connectItem?.isEnabled = canConnect
-        table.updatePaneSort(column: sort.column, ascending: sort.ascending)
+        table.updatePaneHeader(column: sort.column, ascending: sort.ascending,
+                               rowFont: rowFont, nameIconLeadingInset: nameIconLeadingInset)
         if rowsChanged || table.numberOfRows != servers.count { table.reloadData() }
         let selectedRow = servers.firstIndex { $0.id == selectedID }
         if (selectedRow ?? -1) != table.selectedRow {
@@ -117,19 +122,20 @@ struct NetworkServerTable: NSViewRepresentable {
         }
 
         func tableView(_ tableView: NSTableView, viewFor column: NSTableColumn?, row: Int) -> NSView? {
-            guard parent.servers.indices.contains(row) else { return nil }
+            guard let column, parent.servers.indices.contains(row) else { return nil }
             let server = parent.servers[row]
-            let isName = column?.identifier.rawValue == "name"
+            let isName = column.identifier.rawValue == "name"
             let cell = NSTableCellView()
             let text = NSTextField(labelWithString: isName ? server.name : server.protocolName)
-            text.font = .systemFont(ofSize: 13 * parent.scale)
+            text.font = parent.rowFont
+            text.alignment = column.headerCell.alignment
             text.lineBreakMode = .byTruncatingTail
             text.translatesAutoresizingMaskIntoConstraints = false
             cell.addSubview(text)
             cell.textField = text
             NSLayoutConstraint.activate([
                 text.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
-                text.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -5),
+                text.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -PaneTableView.textTrailingInset),
             ])
 
             if isName, let image = NSImage(systemSymbolName: "desktopcomputer", accessibilityDescription: nil) {
@@ -140,14 +146,15 @@ struct NetworkServerTable: NSViewRepresentable {
                 cell.imageView = icon
                 let side = 16 * parent.scale
                 NSLayoutConstraint.activate([
-                    icon.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 6),
+                    icon.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: parent.nameIconLeadingInset),
                     icon.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
                     icon.widthAnchor.constraint(equalToConstant: side),
                     icon.heightAnchor.constraint(equalToConstant: side),
                     text.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 7 * parent.scale),
                 ])
             } else {
-                text.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 5).isActive = true
+                let inset = isName ? parent.nameIconLeadingInset : PaneTableView.textLeadingInset
+                text.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: inset).isActive = true
             }
             return cell
         }

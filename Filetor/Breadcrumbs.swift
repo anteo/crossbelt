@@ -1,18 +1,27 @@
 import SwiftUI
 
-struct PaneHeaderDivider: View {
+struct PaneLayout<Header: View, Content: View>: View {
+    let scale: CGFloat
     let isActive: Bool
     let dual: Bool
+    @ViewBuilder let header: () -> Header
+    @ViewBuilder let content: () -> Content
 
     var body: some View {
-        Group {
-            if isActive {
-                Rectangle().fill(Color.filetor)
-            } else {
-                Divider()
+        VStack(alignment: .leading, spacing: 0) {
+            header()
+                .padding(.vertical, 4 * scale)
+                .frame(minHeight: 44 * scale)
+            Group {
+                if dual && isActive {
+                    Rectangle().fill(Color.filetor)
+                } else {
+                    Divider()
+                }
             }
+            .frame(height: dual ? 2 : nil)
+            content()
         }
-        .frame(height: dual ? 2 : nil)
     }
 }
 
@@ -159,8 +168,6 @@ struct PaneHeader: View {
             .focusEffectDisabled()
             .help("New Tab")
         }
-        .padding(.vertical, 4 * s)
-        .frame(minHeight: 44 * s)
     }
 
     private func pathBar(base: URL, name: String, ejectable: Bool) -> some View {

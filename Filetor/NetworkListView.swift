@@ -10,6 +10,7 @@ struct NetworkListView: View {
     let iconSize: CGFloat
     let striped: Bool
     let isActive: Bool
+    let nameLeadingInset: CGFloat
     let onNewTab: () -> Void
 
     @AppStorage("networkSearch") private var networkSearch = true
@@ -25,9 +26,9 @@ struct NetworkListView: View {
 
     var body: some View {
         let ordered = sort.order(servers)
-        VStack(spacing: 0) {
+        PaneLayout(scale: scale, isActive: isActive, dual: app.dual) {
             header
-            PaneHeaderDivider(isActive: isActive, dual: app.dual)
+        } content: {
             presentation(ordered)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(Color(nsColor: .textBackgroundColor))
@@ -79,8 +80,6 @@ struct NetworkListView: View {
         .buttonStyle(.borderless)
         .font(.system(size: 14 * scale))
         .padding(.horizontal, 14)
-        .padding(.vertical, 4 * scale)
-        .frame(minHeight: 44 * scale)
     }
 
     private var status: some View {
@@ -123,7 +122,7 @@ struct NetworkListView: View {
 
     private func table(_ ordered: [NetworkServer]) -> some View {
         NetworkServerTable(
-            servers: ordered, scale: scale, striped: striped, canConnect: canConnect,
+            servers: ordered, nameLeadingInset: nameLeadingInset, scale: scale, striped: striped, canConnect: canConnect,
             selectedID: $selectedID, sort: $sort, focusRequest: pane.fileAreaFocusRequest,
             canTakeFocus: canTakeFocus, activatePane: activatePane,
             handleTab: { app.handlePaneTab($0, from: pane) }, connect: connect
