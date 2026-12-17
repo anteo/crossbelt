@@ -381,8 +381,8 @@ private struct TransferJobView: View {
                     }
                     .padding(.top, 4)
                 }
-            } else if !job.isFinished {
-                Text(job.currentName)
+            } else if !job.isFinished || job.wasCancelled {
+                Text(job.wasCancelled ? "Cancelled" : job.currentName)
                     .font(.system(size: 12 * s))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)

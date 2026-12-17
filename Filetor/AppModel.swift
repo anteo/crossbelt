@@ -638,30 +638,39 @@ final class AppModel {
         // Off the main thread: on a network disk trashItem can take a while before it fails, which showed the spinning wheel.
         // The toolbar progress ring only shows up when it takes longer than a moment, so quick trashing causes no flicker.
         let job = TransferJob(title: "Moving to Trash")
+        let control = job.control
         Task {
             let shower = Task {
                 try? await Task.sleep(for: .milliseconds(400))
                 if !Task.isCancelled { transfers.jobs.append(job) }
             }
-            let r = await Task.detached(priority: .userInitiated) { [fileSystems] in await Self.trashAll(urls, using: fileSystems) }.value
+            let r = await Task.detached(priority: .userInitiated) { [fileSystems] in
+                await Self.trashAll(urls, using: fileSystems, control: control)
+            }.value
             shower.cancel()
-            transfers.jobs.removeAll { $0.id == job.id }
-            finishTrash(failed: r.failed, noTrash: r.noTrash, moved: r.moved)
+            job.wasCancelled = control.cancelled
+            job.isFinished = true
+            finishTrash(failed: r.failed, noTrash: job.wasCancelled ? [] : r.noTrash, moved: r.moved)
             refreshParents(of: urls)
+            if job.wasCancelled { try? await Task.sleep(for: .seconds(6)) }
+            transfers.jobs.removeAll { $0.id == job.id }
         }
     }
 
-    nonisolated private static func trashAll(_ urls: Set<URL>, using fileSystems: FileSystems) async -> (failed: [String], noTrash: [FileMutationItem], moved: [(original: URL, trashed: URL, identity: FileObjectIdentity?)]) {
+    nonisolated private static func trashAll(_ urls: Set<URL>, using fileSystems: FileSystems, control: TransferControl) async
+        -> (failed: [String], noTrash: [FileMutationItem], moved: [(original: URL, trashed: URL, identity: FileObjectIdentity?)]) {
         var failed: [String] = []
         var noTrash: [FileMutationItem] = []
         var moved: [(original: URL, trashed: URL, identity: FileObjectIdentity?)] = []
         for url in urls {
+            guard !control.cancelled else { break }
             let original: FileMutationItem
             do { original = try await fileSystems.snapshot(url, for: .trash) }
             catch {
                 failed.append("\(url.lastPathComponent): \(error.localizedDescription)")
                 continue
             }
+            guard !control.cancelled else { break }
             do {
                 if let result = try await fileSystems.trash(original), url.isFileURL, result.url.isFileURL {
                     moved.append((original: url, trashed: result.url, identity: result.identity))
@@ -755,15 +764,17 @@ final class AppModel {
         Task {
             var failed: [String] = []
             for (i, item) in items.enumerated() {
+                guard !job.control.cancelled else { break }
                 job.currentName = item.url.lastPathComponent
                 do { try await fileSystems.delete(item) }
                 catch { failed.append("\(item.url.lastPathComponent): \(error.localizedDescription)") }
                 job.fraction = Double(i + 1) / Double(items.count)
             }
+            job.wasCancelled = job.control.cancelled
             job.isFinished = true
             refreshParents(of: items.map(\.url))
             if !failed.isEmpty { alert = failed.joined(separator: "\n") }
-            try? await Task.sleep(for: .seconds(1))
+            try? await Task.sleep(for: .seconds(job.wasCancelled ? 6 : 1))
             transfers.jobs.removeAll { $0.id == job.id }
         }
     }
