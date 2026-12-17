@@ -11,7 +11,6 @@ struct NetworkListView: View {
     let striped: Bool
     let isActive: Bool
     let nameLeadingInset: CGFloat
-    let onNewTab: () -> Void
 
     @AppStorage("networkSearch") private var networkSearch = true
 
@@ -49,7 +48,7 @@ struct NetworkListView: View {
     }
 
     private var header: some View {
-        PaneHeaderBar(scale: scale, onNewTab: onNewTab) {
+        PaneHeaderBar(scale: scale) {
             Image(systemName: "globe")
                 .accessibilityHidden(true)
         } title: {

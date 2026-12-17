@@ -17,7 +17,6 @@ struct FileListView: View {
     @State private var freeSpace: (url: URL, text: String)?
     var isActive = false
     var isBesideSidebar = false
-    var onNewTab: () -> Void = {}
 
     /// Icon size in the icon view follows the Row size slider (14...40 maps to 32...128).
     private var gridIconSide: CGFloat { 32 + CGFloat(min(listIconSize, 40) - 14) / 26 * 96 }
@@ -28,7 +27,7 @@ struct FileListView: View {
     var body: some View {
         if let location = pane.location as? NetworkPane {
             NetworkListView(pane: pane, location: location, app: app, scale: scale, iconSize: gridIconSide, striped: striped,
-                            isActive: isActive, nameLeadingInset: nameLeadingInset, onNewTab: onNewTab)
+                            isActive: isActive, nameLeadingInset: nameLeadingInset)
         } else {
             filePane
         }
@@ -43,7 +42,7 @@ struct FileListView: View {
         return PaneLayout(scale: scale, isActive: isActive, dual: app.dual) {
             FolderPaneHeader(
                 pane: pane, app: app, status: statusBar || pane.searchActive ? statusText : nil,
-                scale: scale, onNewTab: onNewTab
+                scale: scale
             )
         } content: {
             if app.showFilterBar && pane === app.active && !app.searchFieldVisible {

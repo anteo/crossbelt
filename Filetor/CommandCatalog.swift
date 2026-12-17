@@ -171,7 +171,7 @@ struct AppCommand: Identifiable {
               toolbar: .init("projectFolder", "folder.badge.gearshape", title: "New Project Folder"),
               requirement: .destination(.createDirectory, local: true), run: { $0.app.openProjectFolder() }),
         .init(id: "newTab", title: "New Tab", section: .window, shortcuts: [.init("t")], menu: .file,
-              toolbar: .init("newTab", "plus"), run: { $0.app.newTab() }),
+              toolbar: .init("newTab", "plus"), run: { $0.app.newTab(in: $0.pane) }),
         .init(id: "closeTab", title: "Close Tab", section: .window, shortcuts: [.init("w")], menu: .close, run: { c in
             if let tab = c.tab {
                 if let group = c.app.groups.first(where: { $0.tabs.contains { $0 === tab } }),

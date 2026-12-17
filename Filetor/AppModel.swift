@@ -97,6 +97,20 @@ final class PaneGroup {
         if index < selected { selected -= 1 }
         selected = min(selected, tabs.count - 1)
     }
+
+    func moveTab(_ id: UUID, onto targetID: UUID) -> Bool {
+        guard id != targetID,
+              let source = tabs.firstIndex(where: { $0.id == id }),
+              let destination = tabs.firstIndex(where: { $0.id == targetID }) else { return false }
+
+        let selectedTab = current
+        var reordered = tabs
+        let tab = reordered.remove(at: source)
+        reordered.insert(tab, at: destination)
+        tabs = reordered
+        selected = reordered.firstIndex { $0 === selectedTab } ?? destination
+        return true
+    }
 }
 
 @Observable
@@ -492,7 +506,11 @@ final class AppModel {
         return CommandCatalog["switchPane"].perform(in: context)
     }
 
-    func newTab() { activeGroup.newTab() }
+    func newTab(in pane: PaneModel) {
+        guard let group = groups.first(where: { $0.current === pane }) else { return }
+        group.newTab()
+        focusContent(of: group.current)
+    }
 
     func reloadActivePane() {
         active.reloadCurrentLocation()

@@ -13,6 +13,46 @@ func waitForPane(_ condition: () -> Bool) async throws -> Bool {
     return true
 }
 
+@Test @MainActor func reorderingTabsPreservesTheSelectedTab() {
+    let fileSystems = FileSystems()
+    let group = PaneGroup(fileSystems: fileSystems)
+    group.newTab()
+    group.newTab()
+    let first = group.tabs[0]
+    let second = group.tabs[1]
+    let third = group.tabs[2]
+    group.selected = 1
+
+    #expect(group.moveTab(first.id, onto: third.id))
+    #expect(group.tabs.map(\.id) == [second.id, third.id, first.id])
+    #expect(group.current === second)
+
+    #expect(group.moveTab(second.id, onto: first.id))
+    #expect(group.tabs.map(\.id) == [third.id, first.id, second.id])
+    #expect(group.current === second)
+
+    let otherGroup = PaneGroup(fileSystems: fileSystems)
+    #expect(!group.moveTab(otherGroup.current.id, onto: third.id))
+    #expect(group.tabs.map(\.id) == [third.id, first.id, second.id])
+    #expect(group.current === second)
+}
+
+@Test @MainActor func newTabCommandUsesTheRequestedPane() {
+    let app = AppModel()
+    app.dual = true
+    app.activeIndex = 0
+    let left = app.groups[0]
+    let right = app.groups[1]
+    let original = right.current
+
+    #expect(CommandCatalog["newTab"].perform(in: CommandContext(app: app, sourcePane: original)))
+    #expect(left.tabs.count == 1)
+    #expect(right.tabs.count == 2)
+    #expect(right.current !== original)
+    #expect(right.current.currentURL == original.currentURL)
+    #expect(app.active === right.current)
+}
+
 @Test(arguments: ["untitled.txt", "notes", "notes.md"])
 @MainActor func newFileCanKeepOrChangeItsDefaultName(_ proposed: String) async throws {
     let root = try temporaryDirectory()

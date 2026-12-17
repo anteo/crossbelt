@@ -1,3 +1,4 @@
+import CoreTransferable
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -205,8 +206,7 @@ struct PaneContainer: View {
                 pane: pane,
                 app: app,
                 isActive: app.dual && app.activeIndex == index,
-                isBesideSidebar: index == 0 && app.sidebarVisibility != .detailOnly,
-                onNewTab: { CommandCatalog["newTab"].perform(in: CommandContext(app: app, sourcePane: group.current)) }
+                isBesideSidebar: index == 0 && app.sidebarVisibility != .detailOnly
             )
             .id(pane.id)
         }
@@ -222,41 +222,135 @@ struct TabStrip: View {
     let group: PaneGroup
     @AppStorage("textSize") private var textSize = 1
 
+    private var scale: CGFloat { UIScale.value(textSize) }
+
     var body: some View {
-        HStack(spacing: 4) {
-            ForEach(Array(group.tabs.enumerated()), id: \.element.id) { i, tab in
-                let name = tab.title
-                HStack(spacing: 6) {
-                    Text(name).lineLimit(1)
-                    if group.tabs.count > 1 {
-                        Button { CommandCatalog["closeTab"].perform(in: CommandContext(app: app, sourcePane: group.current, tab: tab)) } label: {
-                            Image(systemName: "xmark").font(.caption2)
+        let padding = 8 * scale
+        let spacing = 4 * scale
+        let buttonWidth = 28 * scale
+        GeometryReader { geometry in
+            let count = CGFloat(group.tabs.count)
+            let gaps = (count - 1) * spacing
+            let available = max(0, geometry.size.width - 2 * padding - spacing - buttonWidth)
+            let width = min(max((available - gaps) / count, 108 * scale), 220 * scale)
+            HStack(spacing: spacing) {
+                ScrollViewReader { proxy in
+                    ScrollView(.horizontal) {
+                        HStack(spacing: spacing) {
+                            ForEach(group.tabs) { tab in
+                                PaneTab(app: app, group: group, tab: tab, scale: scale)
+                                    .frame(width: width)
+                                    .id(tab.id)
+                            }
                         }
-                        .buttonStyle(.plain)
-                        .help(CommandCatalog["closeTab"].title)
                     }
+                    .scrollIndicators(.hidden)
+                    .onChange(of: group.current.id, initial: true) { _, id in proxy.scrollTo(id) }
                 }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 3)
-                .frame(maxWidth: 170)
-                .background(i == group.selected ? Color.primary.opacity(0.12) : Color.clear,
-                            in: RoundedRectangle(cornerRadius: 6))
-                .contentShape(Rectangle())
-                .onTapGesture { CommandCatalog["selectTab"].perform(in: CommandContext(app: app, sourcePane: group.current, tab: tab)) }
-            }
-            Button { CommandCatalog["newTab"].perform(in: CommandContext(app: app, sourcePane: group.current)) } label: {
-                Image(systemName: "plus")
-            }
+                .frame(width: min(available, count * width + gaps))
+
+                let newTab = CommandCatalog["newTab"]
+                Button {
+                    newTab.perform(in: CommandContext(app: app, sourcePane: group.current))
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 12 * scale, weight: .medium))
+                        .frame(width: buttonWidth, height: 27 * scale)
+                        .contentShape(Rectangle())
+                }
                 .buttonStyle(.plain)
-                .focusEffectDisabled()
-                .padding(.horizontal, 6)
-                .help(CommandCatalog["newTab"].title)
-            Spacer()
+                .foregroundStyle(.secondary)
+                .help(newTab.title)
+                .accessibilityLabel(newTab.title)
+            }
+            .padding(.horizontal, padding)
         }
-        .font(.system(size: 12 * UIScale.value(textSize)))
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
+        .frame(height: 27 * scale)
+        .padding(.vertical, 4 * scale)
         .background(.bar)
+    }
+}
+
+private nonisolated struct PaneTabDrag: Codable, Transferable {
+    let id: UUID
+
+    static var transferRepresentation: some TransferRepresentation {
+        CodableRepresentation(contentType: UTType(exportedAs: "com.anteo.filetor.pane-tab", conformingTo: .data))
+            .visibility(.ownProcess)
+    }
+}
+
+private struct PaneTab: View {
+    let app: AppModel
+    let group: PaneGroup
+    let tab: PaneModel
+    let scale: CGFloat
+    @State private var hovered = false
+    @State private var dropTargeted = false
+
+    private var selected: Bool { group.current === tab }
+    private var closeCommand: AppCommand { CommandCatalog["closeTab"] }
+    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 5 * scale) }
+
+    var body: some View {
+        Button(action: select) {
+            HStack(spacing: 6 * scale) {
+                Image(systemName: tab.isFolderLocation ? "folder" : "globe")
+                    .accessibilityHidden(true)
+                Text(tab.title)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .fontWeight(selected ? .semibold : .regular)
+            }
+            .font(.system(size: 12 * scale))
+            .foregroundStyle(selected ? Color.primary : Color.secondary)
+            .padding(.leading, 8 * scale)
+            .padding(.trailing, 28 * scale)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityAction(named: Text(closeCommand.title)) { close() }
+        .background(selected ? Color.filetor.opacity(0.12) : Color.primary.opacity(hovered ? 0.09 : 0.05), in: shape)
+        .overlay {
+            shape.strokeBorder(Color.filetor.opacity(dropTargeted ? 1 : 0), lineWidth: 1.5)
+                .allowsHitTesting(false)
+        }
+        .help(tab.title)
+        .draggable(PaneTabDrag(id: tab.id))
+        .overlay(alignment: .trailing) {
+            if hovered {
+                Button(action: close) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 9 * scale, weight: .semibold))
+                        .frame(width: 22 * scale, height: 23 * scale)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .help(closeCommand.title)
+                .accessibilityHidden(true)
+                .padding(.trailing, 3 * scale)
+            }
+        }
+        .onHover { hovered = $0 }
+        .dropDestination(for: PaneTabDrag.self) { tabs, _ in
+            guard let source = tabs.first else { return false }
+            return withAnimation(.easeInOut(duration: 0.18)) { group.moveTab(source.id, onto: tab.id) }
+        } isTargeted: {
+            dropTargeted = $0
+        }
+    }
+
+    private func select() {
+        if CommandCatalog["selectTab"].perform(in: CommandContext(app: app, sourcePane: group.current, tab: tab)) {
+            app.focusContent(of: tab)
+        }
+    }
+
+    private func close() {
+        closeCommand.perform(in: CommandContext(app: app, sourcePane: group.current, tab: tab))
     }
 }
 

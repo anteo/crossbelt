@@ -27,7 +27,6 @@ struct PaneLayout<Header: View, Content: View>: View {
 
 struct PaneHeaderBar<Icon: View, Title: View, Status: View, Actions: View>: View {
     let scale: CGFloat
-    let onNewTab: () -> Void
     @ViewBuilder let icon: () -> Icon
     @ViewBuilder let title: () -> Title
     @ViewBuilder let status: () -> Status
@@ -54,19 +53,8 @@ struct PaneHeaderBar<Icon: View, Title: View, Status: View, Actions: View>: View
             .frame(maxWidth: .infinity, alignment: .leading)
 
             actions()
-
-            Button(action: onNewTab) {
-                Image(systemName: "plus")
-                    .font(.system(size: 14 * scale))
-                    .foregroundStyle(Color.primary.opacity(0.55))
-                    .frame(width: 36 * scale, height: 30 * scale)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .focusEffectDisabled()
-            .help(CommandCatalog["newTab"].title)
-            .accessibilityLabel("New Tab")
         }
+        .padding(.trailing, 8 * scale)
     }
 }
 
@@ -76,7 +64,6 @@ struct FolderPaneHeader: View {
     let app: AppModel
     let status: String?
     let scale: CGFloat
-    let onNewTab: () -> Void
     @State private var contentWidth: CGFloat = 0
     @State private var viewWidth: CGFloat = 0
 
@@ -135,7 +122,7 @@ struct FolderPaneHeader: View {
 
     var body: some View {
         let location = pane.pathRoot
-        PaneHeaderBar(scale: scale, onNewTab: onNewTab) {
+        PaneHeaderBar(scale: scale) {
             Button { pane.navigate(to: location.url) } label: {
                 Image(systemName: location.icon)
                     .frame(maxWidth: .infinity)
