@@ -96,6 +96,14 @@ func waitForPane(_ condition: () -> Bool) async throws -> Bool {
     }
 }
 
+@Test @MainActor func sidebarLocationsMatchTheProviderAsWellAsThePath() async {
+    let remote = MemoryProvider("sidebar-places")
+    let folder = await remote.seed("tmp")
+    let pane = PaneModel(url: folder, fileSystems: FileSystems(additional: [remote]))
+    #expect(pane.isShowingFolder(folder))
+    #expect(!pane.isShowingFolder(URL(filePath: "/tmp", directoryHint: .isDirectory)))
+}
+
 @Test @MainActor func manuallyCalculatedSizesAppearInTheActiveColumnAndAreClearedOnReload() async throws {
     let root = try temporaryDirectory()
     let fm = FileManager.default

@@ -379,9 +379,7 @@ struct SidebarView: View {
         VStack(alignment: .leading, spacing: 2 * s) {
             sectionHeader(title)
             ForEach(isCollapsed(title) ? [] : places) { p in
-                let pane = app.active
-                let on = pane.tagFilter == nil
-                    && pane.currentURL.standardizedFileURL.path == p.url.standardizedFileURL.path
+                let on = app.active.isShowingFolder(p.url)
                 HStack(spacing: 8 * s) {
                     if isFavorites, themedFolders, ["folder", "menubar.dock.rectangle", "doc", "arrow.down.circle", "house", "square.grid.2x2"].contains(p.icon) {
                         Image(nsImage: ThemedFolderIcon.image(FolderTheme(folderName: p.name) ?? .plain, side: 22 * s, glyph: false))
