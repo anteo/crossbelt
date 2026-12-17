@@ -36,7 +36,6 @@ struct IconGridView: View, FilePaneCommandTarget {
 
     private func tile(_ item: FileItem, entries: [FileItem], generation: Int) -> some View {
         let selected = pane.selection.contains(item.url)
-        let directory = item.isDirectory ? item.url : pane.currentURL
         let isCurrent = { pane.isCurrentFileView(generation, mode: 1) }
         return PaneIconTile(name: item.displayName(showExtension: showExtensions), scale: scale,
                             selected: selected, selectionIsActive: app.active === pane) {
@@ -50,7 +49,7 @@ struct IconGridView: View, FilePaneCommandTarget {
                 },
                 open: { pane.open([item.url]) },
                 dragURLs: { pane.dragURLs(startingAt: item.url) },
-                fileDrop: FilePaneDrop(app: app, directory: directory, isCurrent: isCurrent),
+                fileDrop: FilePaneDrop(app: app, pane: pane, item: item, isCurrent: isCurrent),
                 isCurrent: isCurrent,
                 makeMenu: {
                     if pane.selection.contains(item.url) { focus() }
@@ -148,9 +147,8 @@ struct PaneIconGrid<ID: Hashable, Content: View>: View {
                         .padding(PaneIconGridLayout.padding)
                         .frame(minHeight: viewport.size.height, alignment: .top)
                         .background {
-                            let directory = fileCommandTarget.flatMap { $0.pane.fileDirectory }
-                            PaneContentBackground(fileDrop: directory.map { directory in
-                                FilePaneDrop(app: app, directory: directory) { pane.isCurrentFileView(generation, mode: 1) }
+                            PaneContentBackground(fileDrop: fileCommandTarget.flatMap { target in
+                                FilePaneDrop(app: app, pane: target.pane) { pane.isCurrentFileView(generation, mode: 1) }
                             },
                                                   pane: pane, onClick: onEmptyClick)
                         }

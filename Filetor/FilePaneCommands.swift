@@ -38,7 +38,7 @@ final class FilePaneCommands: NSObject, QLPreviewPanelDataSource, QLPreviewPanel
 
     @discardableResult
     func perform(_ action: Action) -> Bool {
-        guard let target = target?(), let directory = target.pane.fileDirectory,
+        guard let target = target?(), let drop = FilePaneDrop(app: target.app, pane: target.pane),
               target.app.canFocusContent(of: target.pane) else { return false }
         switch action {
         case .selectAll:
@@ -46,7 +46,7 @@ final class FilePaneCommands: NSObject, QLPreviewPanelDataSource, QLPreviewPanel
         case .copy:
             writeSelection(to: .general)
         case .paste:
-            FilePaneDrop(app: target.app, directory: directory).receive(from: .general, move: false)
+            drop.receive(from: .general, move: false)
         case .open:
             target.pane.open(Set(selectedFiles.map(\.url)))
         case .rename:
@@ -149,7 +149,19 @@ final class FilePaneCommands: NSObject, QLPreviewPanelDataSource, QLPreviewPanel
 struct FilePaneDrop {
     let app: AppModel
     let directory: URL
-    var isCurrent: () -> Bool = { true }
+    let isCurrent: () -> Bool
+
+    init?(app: AppModel, pane: PaneModel, item: FileItem? = nil, column: URL? = nil,
+          isCurrent: @escaping () -> Bool = { true }) {
+        guard let workingDirectory = pane.fileDirectory else { return nil }
+        self.app = app
+        let explicitDirectory = item.flatMap { $0.isDirectory ? $0.url : nil } ?? column
+        directory = explicitDirectory ?? workingDirectory
+        self.isCurrent = { [weak pane] in
+            guard let pane, let currentDirectory = pane.fileDirectory, isCurrent() else { return false }
+            return explicitDirectory != nil || currentDirectory == workingDirectory
+        }
+    }
 
     func operation(allowed: NSDragOperation) -> NSDragOperation {
         guard isCurrent() else { return [] }

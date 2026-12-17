@@ -29,7 +29,7 @@ struct ColumnsView: View, FilePaneCommandTarget {
         let generation = pane.navigationGeneration
         let listings = folders.indices.map { items(in: $0) }
         let directory = commandDirectory
-        let drop = FilePaneDrop(app: app, directory: directory) {
+        let drop = FilePaneDrop(app: app, pane: pane) {
             pane.isCurrentFileView(generation, mode: 2) && pane.fileDirectory == directory
         }
         PaneColumns(count: folders.count, scale: scale, revealIndex: activeColumn,
@@ -56,7 +56,7 @@ struct ColumnsView: View, FilePaneCommandTarget {
         let position = isCurrent ? columns.selectionCursor.position : columns.picked[index]
         let scrollTarget = position ?? (index == 0 ? pane.folderToReveal : nil)
         return PaneColumnList(scrollTarget: scrollTarget, onEmptyClick: { clearSelection(in: index) },
-                              fileDrop: FilePaneDrop(app: app, directory: directory, isCurrent: isCurrentView), pane: pane) {
+                              fileDrop: FilePaneDrop(app: app, pane: pane, column: directory, isCurrent: isCurrentView), pane: pane) {
             ForEach(items) { item in
                 let activelySelected = isCurrent && pane.selection.contains(item.url)
                 let onPath = showsFolders && (!isCurrent || pane.selection.isEmpty) && columns.picked[index] == item.url
@@ -72,7 +72,7 @@ struct ColumnsView: View, FilePaneCommandTarget {
                         },
                         open: { pane.open([item.url]) },
                         dragURLs: { pane.dragURLs(startingAt: item.url) },
-                        fileDrop: FilePaneDrop(app: app, directory: item.isDirectory ? item.url : directory, isCurrent: isCurrentView),
+                        fileDrop: FilePaneDrop(app: app, pane: pane, item: item, column: directory, isCurrent: isCurrentView),
                         isCurrent: isCurrentView,
                         makeMenu: {
                             if activeColumn == index && pane.selection.contains(item.url) { focus() }

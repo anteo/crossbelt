@@ -300,7 +300,6 @@ struct FileTableView: NSViewRepresentable {
         var app: AppModel { parent.app }
         var pane: PaneModel { parent.pane }
         var isCurrent: Bool { pane.isCurrentFileView(parent.navigationGeneration, mode: 0) }
-        var commandDirectory: URL { pane.currentURL }
 
         func setFileSelection(_ urls: Set<URL>) { pane.selection = urls }
 
@@ -690,22 +689,20 @@ struct FileTableView: NSViewRepresentable {
             if op != .on || !items.indices.contains(row) || !items[row].isDirectory {
                 tableView.setDropRow(-1, dropOperation: .on)
             }
-            return dropTarget(row: row, operation: op).operation(allowed: info.draggingSourceOperationMask)
+            return dropTarget(row: row, operation: op)?.operation(allowed: info.draggingSourceOperationMask) ?? []
         }
 
         func tableView(_ tableView: NSTableView, acceptDrop info: NSDraggingInfo, row: Int,
                        dropOperation op: NSTableView.DropOperation) -> Bool {
-            guard isCurrent else { return false }
-            let target = dropTarget(row: row, operation: op)
+            guard isCurrent, let target = dropTarget(row: row, operation: op) else { return false }
             let operation = target.operation(allowed: info.draggingSourceOperationMask)
             guard !operation.isEmpty else { return false }
             return target.receive(from: info.draggingPasteboard, move: operation == .move)
         }
 
-        private func dropTarget(row: Int, operation: NSTableView.DropOperation) -> FilePaneDrop {
-            let directory = operation == .on && items.indices.contains(row) && items[row].isDirectory
-                ? items[row].url : commandDirectory
-            return FilePaneDrop(app: app, directory: directory)
+        private func dropTarget(row: Int, operation: NSTableView.DropOperation) -> FilePaneDrop? {
+            let item = operation == .on && items.indices.contains(row) ? items[row] : nil
+            return FilePaneDrop(app: app, pane: pane, item: item)
         }
 
         private static let previewCache = NSCache<NSString, NSImage>()
