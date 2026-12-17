@@ -132,6 +132,23 @@ final class PaneModel: Identifiable {
         guard isFolderLocation else { return nil }
         return viewMode == 2 ? columns.directory(at: currentURL) : currentURL
     }
+
+    func visibleFiles(ordered: Bool = true) -> [FileItem] {
+        guard isFolderLocation else { return [] }
+        return viewMode == 2
+            ? columns.items(in: columns.activeColumn, of: self, ordered: ordered)
+            : visibleRootFiles(ordered: ordered)
+    }
+
+    func selectedFiles(ordered: Bool = true) -> [FileItem] {
+        guard !selection.isEmpty else { return [] }
+        return selectedFiles(in: visibleFiles(ordered: ordered))
+    }
+
+    func selectedFiles(in visibleFiles: [FileItem]) -> [FileItem] {
+        guard !selection.isEmpty else { return [] }
+        return visibleFiles.filter { selection.contains($0.url) }
+    }
     var contentFocusRequest = 0
     var showHidden = UserDefaults.standard.bool(forKey: "showHidden") {
         didSet {
@@ -146,7 +163,7 @@ final class PaneModel: Identifiable {
     var canGoForward: Bool { location.canGoForward }
     var canGoUp: Bool { location.canGoUp(in: self) }
 
-    var sortedItems: [FileItem] {
+    func visibleRootFiles(ordered shouldSort: Bool) -> [FileItem] {
         let visible: [FileItem]
         if tagFilter != nil {
             visible = filter.isEmpty ? tagResults : tagResults.filter { $0.name.localizedCaseInsensitiveContains(filter) }
@@ -154,8 +171,8 @@ final class PaneModel: Identifiable {
             visible = searchActive ? searchResults
                 : filter.isEmpty ? items : items.filter { $0.name.localizedCaseInsensitiveContains(filter) }
         }
-        let top = ordered(visible)
-        return treeActive && !expanded.isEmpty ? flatten(top) : top
+        let top = shouldSort ? ordered(visible) : visible
+        return treeActive && !expanded.isEmpty ? flatten(top, ordered: shouldSort) : top
     }
 
     private func ordered(_ list: [FileItem]) -> [FileItem] {
@@ -180,12 +197,12 @@ final class PaneModel: Identifiable {
         return max(0, url.pathComponents.count - currentURL.pathComponents.count - 1)
     }
 
-    private func flatten(_ list: [FileItem]) -> [FileItem] {
+    private func flatten(_ list: [FileItem], ordered shouldSort: Bool) -> [FileItem] {
         var out: [FileItem] = []
         for item in list {
             out.append(item)
             if item.expandable, expanded.contains(item.url), let kids = children[item.url] {
-                out += flatten(ordered(kids))
+                out += flatten(shouldSort ? ordered(kids) : kids, ordered: shouldSort)
             }
         }
         return out
@@ -301,7 +318,10 @@ final class PaneModel: Identifiable {
     }
 
     func dragURLs(startingAt url: URL) -> [URL] {
-        if selection.contains(url) { return selection.sorted { $0.path < $1.path } }
+        if selection.contains(url) {
+            let selected = selectedFiles(ordered: false).map(\.url)
+            if selected.contains(url) { return selected.sorted { $0.path < $1.path } }
+        }
         return [url]
     }
 

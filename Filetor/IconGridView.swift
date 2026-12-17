@@ -11,16 +11,13 @@ struct IconGridView: View, FilePaneCommandTarget {
     let showExtensions: Bool
     let iconPreviews: Bool
 
-
-    var visibleFiles: [FileItem] { pane.sortedItems }
-
     func setFileSelection(_ urls: Set<URL>) {
         pane.selection = urls
         if let position = pane.iconSelectionCursor.position, !urls.contains(position) { pane.iconSelectionCursor.reset() }
     }
 
     var body: some View {
-        let entries = visibleFiles
+        let entries = pane.visibleFiles()
         PaneIconGrid(app: app, pane: pane, iconSize: gridIconSize, scale: scale,
                      scrollTarget: pane.iconSelectionCursor.position ?? pane.folderToReveal, fileCommandTarget: self) {
             focus()
@@ -53,8 +50,7 @@ struct IconGridView: View, FilePaneCommandTarget {
                 makeMenu: {
                     if pane.selection.contains(item.url) { focus() }
                     else { select(item, in: entries) }
-                    let chosen = entries.filter { pane.selection.contains($0.url) }
-                    return FileContextMenu.make(app: app, pane: pane, items: chosen)
+                    return FileContextMenu.make(app: app, pane: pane, items: pane.selectedFiles())
                 }
             )
         }
@@ -71,7 +67,8 @@ struct IconGridView: View, FilePaneCommandTarget {
                 pane.selection = range
             }
         } else if modifiers.contains(.command) {
-            pane.selection = pane.iconSelectionCursor.toggle(item.url, in: pane.selection, ordered: entries)
+            let selection = Set(pane.selectedFiles(in: entries).map(\.url))
+            pane.selection = pane.iconSelectionCursor.toggle(item.url, in: selection, ordered: entries)
         } else {
             pane.selection = [item.url]
             pane.iconSelectionCursor.reset(to: item.url)

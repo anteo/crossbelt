@@ -13,8 +13,6 @@ struct ColumnsView: View, FilePaneCommandTarget {
     private var roots: [URL] { columns.roots(at: pane.currentURL) }
     private var commandDirectory: URL { columns.directory(at: pane.currentURL) }
 
-    var visibleFiles: [FileItem] { columns.items(in: columns.activeColumn, of: pane) }
-
     func setFileSelection(_ urls: Set<URL>) {
         pane.selection = urls
         if let position = columns.selectionCursor.position, !urls.contains(position) { columns.selectionCursor.reset() }
@@ -63,8 +61,7 @@ struct ColumnsView: View, FilePaneCommandTarget {
                         makeMenu: {
                             if columns.activeColumn == index && pane.selection.contains(item.url) { focus() }
                             else { select(item, in: index, ordered: items) }
-                            let chosen = items.filter { pane.selection.contains($0.url) }
-                            return FileContextMenu.make(app: app, pane: pane, items: chosen)
+                            return FileContextMenu.make(app: app, pane: pane, items: pane.selectedFiles())
                         }
                     )
                 }
@@ -101,7 +98,9 @@ struct ColumnsView: View, FilePaneCommandTarget {
             return
         }
 
-        let selection = column == columns.activeColumn ? pane.selection : columns.picked[column].map { Set([$0]) } ?? []
+        let selection = column == columns.activeColumn
+            ? Set(pane.selectedFiles(in: items).map(\.url))
+            : columns.picked[column].map { Set([$0]) } ?? []
         if column != columns.activeColumn { columns.selectionCursor.reset(to: columns.picked[column]) }
         if selectsRange {
             guard let range = columns.selectionCursor.extend(to: item.url, in: selection, ordered: items) else { return }
@@ -152,7 +151,7 @@ struct ColumnsView: View, FilePaneCommandTarget {
             pane.selection = parent.map { Set([$0]) } ?? []
             columns.selectionCursor.reset(to: parent)
         case .right:
-            guard pane.selection.count <= 1, let selected = columns.picked[column] else { return false }
+            guard pane.selectedFiles(ordered: false).count <= 1, let selected = columns.picked[column] else { return false }
             if !roots.indices.contains(column + 1) {
                 guard let folder = columns.items(in: column, of: pane).first(where: { $0.url == selected && $0.isDirectory }) else { return false }
                 choose(folder, in: column)
@@ -243,27 +242,24 @@ final class FileColumnState {
         return folders.indices.contains(activeColumn) ? folders[activeColumn] : root
     }
 
-    func status(in pane: PaneModel) -> ColumnStatus {
-        let current = min(activeColumn, chain.count)
+    func isLoading(in pane: PaneModel) -> Bool {
+        guard activeColumn > 0 else { return pane.isOpening }
         let request = FolderRequest(url: directory(at: pane.currentURL), showHidden: pane.showHidden)
-        let loading = current == 0 ? pane.isOpening : children[request] == nil && errors[request] == nil
-        let entries = items(in: current, of: pane)
-        return ColumnStatus(total: loading ? nil : entries.count,
-                            selectedItems: entries.filter { pane.selection.contains($0.url) })
+        return children[request] == nil && errors[request] == nil
     }
 
-    func items(in column: Int, of pane: PaneModel) -> [FileItem] {
+    func items(in column: Int, of pane: PaneModel, ordered: Bool = true) -> [FileItem] {
         let folders = roots(at: pane.currentURL)
         guard folders.indices.contains(column) else { return [] }
         let sorted: [FileItem]
         if column == 0 {
-            if pane.tagFilter != nil || pane.searchActive { return pane.sortedItems }
+            if pane.tagFilter != nil || pane.searchActive { return pane.visibleRootFiles(ordered: ordered) }
             let entries = pane.items
             if let first = entries.first, first.url.deletingLastPathComponent().standardizedFileURL.path != pane.currentURL.standardizedFileURL.path {
                 // A background navigation can briefly keep the old folder's entries alive.
                 return []
             }
-            sorted = Self.columnOrder(entries)
+            sorted = ordered ? Self.columnOrder(entries) : entries
         } else {
             sorted = children[FolderRequest(url: folders[column], showHidden: pane.showHidden)] ?? []
         }
@@ -283,11 +279,6 @@ final class FileColumnState {
         let url: URL
         let showHidden: Bool
     }
-}
-
-struct ColumnStatus {
-    let total: Int?
-    let selectedItems: [FileItem]
 }
 
 struct PaneColumns<Content: View>: View {

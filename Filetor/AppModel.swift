@@ -262,7 +262,7 @@ final class AppModel {
 
     var activeGroup: PaneGroup { groups[activeIndex] }
     var active: PaneModel { activeGroup.current }
-    var activeFileSelection: Set<URL> { active.isFolderLocation ? active.selection : [] }
+    var activeFileSelection: Set<URL> { Set(active.selectedFiles(ordered: false).map(\.url)) }
 
     var filePaneDirectories: (left: URL, right: URL)? {
         guard dual, let left = groups[0].current.fileDirectory,

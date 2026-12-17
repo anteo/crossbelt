@@ -101,7 +101,7 @@ struct FileListView: View {
     private var listTable: some View {
         FileTableView(
             pane: pane, app: app,
-            items: pane.sortedItems,
+            items: pane.visibleFiles(),
             selection: pane.selection,
             folderToReveal: pane.folderToReveal,
             selectionColor: AccentStore.shared.customColor,
@@ -133,51 +133,42 @@ struct FileListView: View {
     }
 
     private var statusText: String {
+        if pane.viewMode == 2, pane.tagFilter == nil, !pane.searchActive, pane.columns.isLoading(in: pane) {
+            return "Loading…"
+        }
+        let items = pane.visibleFiles(ordered: false)
+        let selected = pane.selectedFiles(in: items)
         if let tag = pane.tagFilter {
-            let items = pane.sortedItems
             let count = items.count == 1 ? "1 item" : "\(items.count.formatted()) items"
             let results = pane.savedSearchID != nil ? "\(count) in \(tag)" : "\(count) tagged \(tag)"
-            let selected = selectionStatus(in: items).map { ", " + $0 } ?? ""
-            return (pane.tagSearching ? "Searching, " : "") + results + selected
+            return (pane.tagSearching ? "Searching, " : "") + results + (selectionStatus(selected).map { ", " + $0 } ?? "")
         }
         if pane.searchActive {
             let n = pane.searchResults.count
             let results = n == 1 ? "1 result" : "\(n.formatted()) results"
             let folders = pane.foldersScanned.formatted()
             let progress = pane.searching ? "\(results), searching (\(folders) folders)" : "\(results) in \(folders) folders"
-            return progress + (selectionStatus(in: pane.searchResults).map { ", " + $0 } ?? "")
+            return progress + (selectionStatus(selected).map { ", " + $0 } ?? "")
         }
 
-        let items: [FileItem]
-        let total: Int
-        if pane.viewMode == 2 {
-            let columnStatus = pane.columns.status(in: pane)
-            guard let columnTotal = columnStatus.total else { return "Loading…" }
-            items = columnStatus.selectedItems
-            total = columnTotal
-        } else {
-            items = pane.sortedItems
-            total = items.count
-        }
+        let total = items.count
         let count = total == 1 ? "1 item" : "\(total.formatted()) items"
-        let selection = pane.viewMode == 2 ? Set(items.map(\.url)) : pane.selection
-        let status = selectionStatus(in: items, total: total, selection: selection) ?? count
+        let status = selectionStatus(selected, total: total) ?? count
         if let freeSpace, freeSpace.url == pane.fileDirectory, !freeSpace.text.isEmpty {
             return status + ", " + freeSpace.text
         }
         return status
     }
 
-    private func selectionStatus(in items: [FileItem], total: Int? = nil, selection: Set<URL>? = nil) -> String? {
-        let selection = selection ?? pane.selection
-        guard !selection.isEmpty else { return nil }
-        var text = selection.count.formatted()
+    private func selectionStatus(_ selected: [FileItem], total: Int? = nil) -> String? {
+        guard !selected.isEmpty else { return nil }
+        var text = selected.count.formatted()
         if let total { text += " of \(total.formatted())" }
         text += " selected"
 
-        var remaining = selection
+        var remaining = Set(selected.map(\.url))
         var bytes: Int64 = 0
-        for item in items where !item.isDirectory || item.sizeCalculated {
+        for item in selected where !item.isDirectory || item.sizeCalculated {
             guard remaining.remove(item.url) != nil else { continue }
             bytes += item.size
         }
@@ -189,10 +180,10 @@ struct FileListView: View {
             }
         }
 
-        let sizedCount = selection.count - remaining.count
+        let sizedCount = selected.count - remaining.count
         if sizedCount > 0 {
             let size = ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
-            text += remaining.isEmpty ? " (\(size))" : " (\(size) for \(sizedCount.formatted()) of \(selection.count.formatted()))"
+            text += remaining.isEmpty ? " (\(size))" : " (\(size) for \(sizedCount.formatted()) of \(selected.count.formatted()))"
         }
         return text
     }

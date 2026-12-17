@@ -20,8 +20,6 @@ enum PaneCommandRequirement {
 @MainActor protocol FilePaneCommandTarget {
     var app: AppModel { get }
     var pane: PaneModel { get }
-    var visibleFiles: [FileItem] { get }
-
     func setFileSelection(_ urls: Set<URL>)
 }
 
@@ -35,9 +33,7 @@ final class FilePaneCommands: NSObject, QLPreviewPanelDataSource, QLPreviewPanel
     weak var responder: NSView?
 
     private var selectedFiles: [FileItem] {
-        guard let target = target?(), target.pane.isFolderLocation else { return [] }
-        let selection = target.pane.selection
-        return target.visibleFiles.filter { selection.contains($0.url) }
+        target?()?.pane.selectedFiles() ?? []
     }
 
     @discardableResult
@@ -46,7 +42,7 @@ final class FilePaneCommands: NSObject, QLPreviewPanelDataSource, QLPreviewPanel
               target.app.canFocusContent(of: target.pane) else { return false }
         switch action {
         case .selectAll:
-            target.setFileSelection(Set(target.visibleFiles.map(\.url)))
+            target.setFileSelection(Set(target.pane.visibleFiles(ordered: false).map(\.url)))
         case .copy:
             writeSelection(to: .general)
         case .paste:
