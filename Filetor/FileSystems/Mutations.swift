@@ -108,6 +108,103 @@ nonisolated struct FileObjectIdentity: Equatable, Codable, Sendable {
     }
 }
 
+/// Snapshot for a regular file copied onto a volume where Trash may be unavailable.
+nonisolated struct CopiedFileVersion: Equatable, Sendable {
+    private struct Metadata: Equatable, Sendable {
+        let device: dev_t
+        let mode: mode_t
+        let size: off_t
+        let created: LocalFileTreeVersion.Timestamp
+        let modified: LocalFileTreeVersion.Timestamp
+        let changed: LocalFileTreeVersion.Timestamp
+
+        init(_ value: stat) throws {
+            guard value.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG) else {
+                throw CocoaError(.fileReadUnknown)
+            }
+            device = value.st_dev
+            mode = value.st_mode
+            size = value.st_size
+            created = .init(value.st_birthtimespec)
+            modified = .init(value.st_mtimespec)
+            changed = .init(value.st_ctimespec)
+        }
+    }
+
+    private enum Failure: LocalizedError {
+        case unverified, changed, sourceChanged
+
+        var errorDescription: String? {
+            switch self {
+            case .unverified: "The copy could not be verified and was left in place."
+            case .changed: "The copy changed after it was created and was left in place."
+            case .sourceChanged: "This volume has no Trash and the original file is missing or has changed. The copy was left in place."
+            }
+        }
+    }
+
+    private let metadata: Metadata
+    // Network servers can report a different inode on a later lookup.
+    private let checksum: Data
+
+    init(at url: URL, cancelled: () -> Bool = { false }) throws {
+        guard !cancelled() else { throw CancellationError() }
+        let descriptor = url.withUnsafeFileSystemRepresentation { path in
+            path.map { Darwin.open($0, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK) } ?? -1
+        }
+        guard descriptor >= 0 else { throw Failure.unverified }
+        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        defer { try? handle.close() }
+        var info = stat()
+        guard fstat(descriptor, &info) == 0 else { throw Failure.unverified }
+        let start = try Metadata(info)
+        var hasher = SHA256()
+        var count: off_t = 0
+        while let chunk = try handle.read(upToCount: 1 << 20), !chunk.isEmpty {
+            guard !cancelled() else { throw CancellationError() }
+            count += off_t(chunk.count)
+            guard count <= start.size else { throw Failure.changed }
+            hasher.update(data: chunk)
+        }
+        guard count == start.size, fstat(descriptor, &info) == 0, try Metadata(info) == start,
+              try Self.metadata(at: url) == start else { throw Failure.changed }
+        metadata = start
+        checksum = Data(hasher.finalize())
+    }
+
+    private static func metadata(at url: URL) throws -> Metadata {
+        var info = stat()
+        let result = url.withUnsafeFileSystemRepresentation { path in
+            path.map { lstat($0, &info) } ?? -1
+        }
+        guard result == 0 else { throw Failure.unverified }
+        return try Metadata(info)
+    }
+
+    func undoCopy(at url: URL, from source: URL, trash: (URL) throws -> Void) throws {
+        guard let currentMetadata = try? Self.metadata(at: url) else { throw Failure.unverified }
+        guard currentMetadata == metadata else { throw Failure.changed }
+        guard let current = try? Self(at: url) else { throw Failure.unverified }
+        guard current == self else { throw Failure.changed }
+        do {
+            try trash(url)
+        } catch {
+            let systemError = error as NSError
+            let cause = systemError.userInfo[NSUnderlyingErrorKey] as? NSError ?? systemError
+            let unsupported = cause.domain == NSPOSIXErrorDomain && [Int(ENOTSUP), Int(EOPNOTSUPP)].contains(cause.code)
+            guard (error as? CocoaError)?.code == .featureUnsupported || unsupported else { throw error }
+            guard let original = try? Self(at: source), original.checksum == checksum,
+                  try Self.metadata(at: source) == original.metadata else { throw Failure.sourceChanged }
+            guard try Self.metadata(at: url) == metadata else { throw Failure.changed }
+            let result = url.withUnsafeFileSystemRepresentation { path -> Int32 in
+                guard let path else { return EINVAL }
+                return Darwin.unlink(path) == 0 ? 0 : errno
+            }
+            guard result == 0 else { throw POSIXError(POSIXErrorCode(rawValue: result) ?? .EIO) }
+        }
+    }
+}
+
 /// A metadata snapshot of a local file or tree. Directory links are leaf entries.
 nonisolated struct LocalFileTreeVersion: Sendable {
     nonisolated struct Timestamp: Codable, Equatable, Sendable {

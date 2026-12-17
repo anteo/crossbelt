@@ -157,6 +157,79 @@ private actor GatedExportProvider: FileSystemProvider {
     #expect(try Data(contentsOf: destination.appending(path: "second/old")) == original)
 }
 
+enum CopyUndoScenario: CaseIterable, Equatable, Sendable {
+    case noTrash, withTrash, editedCopy, replacedCopy, editedSource, missingSource
+}
+
+@Test(arguments: CopyUndoScenario.allCases)
+func undoOfOrdinaryCopyOnNetworkOrRemovableVolume(_ scenario: CopyUndoScenario) async throws {
+    let root = try temporaryDirectory()
+    let fm = FileManager.default
+    defer { try? fm.removeItem(at: root) }
+    let source = root.appending(path: "document")
+    let folder = root.appending(path: "Съёмный том", directoryHint: .isDirectory)
+    let destination = folder.appending(path: source.lastPathComponent)
+    let trashItem = root.appending(path: "trashed")
+    let contents = Data([1, 2])
+    let edited = Data([3, 4])
+    try fm.createDirectory(at: folder, withIntermediateDirectories: false)
+    try contents.write(to: source)
+
+    let engine = TransferEngine(fileSystems: .shared, move: false, control: TransferControl(),
+                                needsCopyVersion: { $0 == folder }) { _ in
+        Issue.record("An ordinary copy shouldn't ask for a conflict decision.")
+        return ConflictAnswer(choice: .stop, applyToAll: false)
+    }
+    let failures = await engine.run(items: [(src: source, dstDir: folder)])
+    try #require(failures.isEmpty)
+    var record = try #require(engine.records.first)
+    try #require(record.copiedFileVersion != nil)
+    // Simulate a volume that provides no usable inode identity.
+    record.destinationIdentity = nil
+    switch scenario {
+    case .noTrash:
+        break
+    case .editedCopy:
+        let handle = try FileHandle(forWritingTo: destination)
+        try handle.write(contentsOf: edited)
+        try handle.close()
+    case .replacedCopy:
+        try fm.moveItem(at: destination, to: root.appending(path: "previous copy"))
+        try edited.write(to: destination)
+    case .editedSource:
+        try edited.write(to: source)
+    case .withTrash, .missingSource:
+        try fm.removeItem(at: source)
+    }
+
+    let work = AppModel.transferUndoWork([record], trash: { url in
+        guard scenario == .withTrash else { throw CocoaError(.featureUnsupported) }
+        try fm.moveItem(at: url, to: trashItem)
+    })
+    let error = work.perform(undoing: true)
+    switch scenario {
+    case .noTrash:
+        try #require(error == nil)
+        #expect(try fm.contentsOfDirectory(atPath: folder.path).isEmpty)
+        #expect(try Data(contentsOf: source) == contents)
+        try #require(work.perform(undoing: false) == nil)
+        #expect(try Data(contentsOf: destination) == contents)
+        try #require(work.perform(undoing: true) == nil)
+        #expect(try fm.contentsOfDirectory(atPath: folder.path).isEmpty)
+    case .withTrash:
+        try #require(error == nil)
+        #expect(try fm.contentsOfDirectory(atPath: folder.path).isEmpty)
+        #expect(try Data(contentsOf: trashItem) == contents)
+    case .editedCopy, .replacedCopy:
+        #expect(error?.contains("The copy changed") == true)
+        #expect(try Data(contentsOf: destination) == edited)
+        #expect(try Data(contentsOf: source) == contents)
+    case .editedSource, .missingSource:
+        #expect(error?.contains("the original file is missing or has changed") == true)
+        #expect(try Data(contentsOf: destination) == contents)
+    }
+}
+
 @Test(arguments: [false, true])
 @MainActor func replacingAFileCanBeUndoneAndRedone(move: Bool) async throws {
     let root = try temporaryDirectory()

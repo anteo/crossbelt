@@ -121,6 +121,7 @@ nonisolated struct TransferRecord: Sendable {
     var backup: TransferBackup?
     var sourceIdentity: FileObjectIdentity?
     var destinationIdentity: FileObjectIdentity?
+    var copiedFileVersion: CopiedFileVersion? = nil
 }
 
 /// Keeps the replaced item on the destination volume while it is needed by undo history.
@@ -159,6 +160,7 @@ nonisolated final class TransferEngine: @unchecked Sendable {
     private let workspace: LocalFileWorkspace
     private let move: Bool
     private let control: TransferControl
+    private let needsCopyVersion: @Sendable (URL) -> Bool
     private let ask: @Sendable (ConflictInfo) async -> ConflictAnswer
     private var sticky: ConflictChoice?
     private var stickyReplacementIsUndoable = true
@@ -171,12 +173,14 @@ nonisolated final class TransferEngine: @unchecked Sendable {
          control: TransferControl,
          preset: ConflictChoice? = nil,
          workspace: LocalFileWorkspace = .shared,
+         needsCopyVersion: @escaping @Sendable (URL) -> Bool = TransferEngine.requiresCopyVersion,
          ask: @escaping @Sendable (ConflictInfo) async -> ConflictAnswer) {
         self.fileSystems = fileSystems
         self.workspace = workspace
         self.sticky = preset
         self.move = move
         self.control = control
+        self.needsCopyVersion = needsCopyVersion
         self.ask = ask
     }
 
@@ -312,8 +316,13 @@ nonisolated final class TransferEngine: @unchecked Sendable {
             try doTransfer(src, to: dst)
             backup = nil
         }
-        records.append(TransferRecord(src: src, dst: dst, moved: move, backup: backup,
-                                      sourceIdentity: original, destinationIdentity: FileObjectIdentity(at: dst)))
+        var record = TransferRecord(src: src, dst: dst, moved: move, backup: backup,
+                                    sourceIdentity: original, destinationIdentity: FileObjectIdentity(at: dst))
+        if !move, backup == nil, needsCopyVersion(dst.deletingLastPathComponent()),
+           (try? URL(fileURLWithPath: dst.path).resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true {
+            record.copiedFileVersion = try? CopiedFileVersion(at: dst, cancelled: { [control] in control.cancelled })
+        }
+        records.append(record)
     }
 
     private func replaceWithoutUndo(_ src: URL, at dst: URL, source: FileObjectIdentity?, destination: FileObjectIdentity) throws {
@@ -606,6 +615,14 @@ nonisolated final class TransferEngine: @unchecked Sendable {
     }
 
     // MARK: Helpers
+
+    static func requiresCopyVersion(for directory: URL) -> Bool {
+        guard let volume = try? directory.resourceValues(forKeys: [
+            .volumeIsLocalKey, .volumeIsInternalKey, .volumeIsRemovableKey, .volumeIsEjectableKey
+        ]) else { return false }
+        return volume.volumeIsLocal == false || volume.volumeIsInternal == false
+            || volume.volumeIsRemovable == true || volume.volumeIsEjectable == true
+    }
 
     private static func canUndoReplacement(_ src: URL, at dst: URL, move: Bool, workspace: LocalFileWorkspace) -> Bool {
         workspace.supportsWorkspace(at: dst.deletingLastPathComponent())

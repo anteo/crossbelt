@@ -522,7 +522,9 @@ extension AppModel {
         pushUndo(title, retryOnFailure: true, work: Self.transferUndoWork(b.records))
     }
 
-    nonisolated private static func transferUndoWork(_ records: [TransferRecord]) -> FileUndoWork {
+    nonisolated static func transferUndoWork(_ records: [TransferRecord], trash: @escaping (URL) throws -> Void = {
+        try FileManager.default.trashItem(at: $0, resultingItemURL: nil)
+    }) -> FileUndoWork {
         let fm = FileManager.default
         var recs = records
         var applied = Set(records.indices)
@@ -539,9 +541,16 @@ extension AppModel {
             return FileUndoWork.Operation(describe: { undoing in
                 let receipt = recs[i]
                 guard undoing else { return FileErrorItem(receipt.src, expected: receipt.sourceIdentity) }
-                return FileErrorItem(receipt.dst, expected: receipt.destinationIdentity)
+                return FileErrorItem(receipt.dst, expected: receipt.copiedFileVersion == nil ? receipt.destinationIdentity : nil)
             }, undo: {
                 let r = recs[i]
+                if let version = r.copiedFileVersion {
+                    do {
+                        try version.undoCopy(at: r.dst, from: r.src, trash: trash)
+                        applied.remove(i)
+                        return nil
+                    } catch { return error.localizedDescription }
+                }
                 guard let identity = r.destinationIdentity, FileObjectIdentity(at: r.dst) == identity else {
                     return r.moved ? "The moved item could not be verified." : "The copy could not be verified."
                 }
@@ -556,7 +565,7 @@ extension AppModel {
                         try fm.createDirectory(at: r.src.deletingLastPathComponent(), withIntermediateDirectories: true)
                         try fm.moveItem(at: r.dst, to: r.src)
                     } else {
-                        do { try fm.trashItem(at: r.dst, resultingItemURL: nil) }
+                        do { try trash(r.dst) }
                         catch let error as CocoaError where error.code == .featureUnsupported {
                             return "This volume has no Trash. The copy was left in place."
                         }
@@ -581,6 +590,9 @@ extension AppModel {
                         try TransferEngine.copyTree(r.src, to: r.dst)
                     }
                     recs[i].destinationIdentity = FileObjectIdentity(at: r.dst)
+                    if r.copiedFileVersion != nil {
+                        recs[i].copiedFileVersion = try? CopiedFileVersion(at: r.dst)
+                    }
                     applied.insert(i)
                     return nil
                 } catch { return error.localizedDescription }
