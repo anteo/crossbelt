@@ -501,7 +501,7 @@ final class AppModel {
     /// Opens Finder's Get Info window for the selection through the system "Show Info in Finder" service.
     func getInfo(_ urls: Set<URL>) {
         guard !urls.isEmpty, urls.allSatisfy(\.isFileURL) else { return }
-        let pb = NSPasteboard(name: NSPasteboard.Name("com.davidpraznik.Filetor.getinfo"))
+        let pb = NSPasteboard(name: NSPasteboard.Name("com.anteo.Filetor.getinfo"))
         pb.clearContents()
         pb.writeObjects(urls.sorted { $0.path < $1.path } as [NSURL])
         if !NSPerformService("Finder/Show Info", pb) {

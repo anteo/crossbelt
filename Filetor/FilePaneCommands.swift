@@ -195,7 +195,7 @@ final class FilePaneCommands: NSObject, QLPreviewPanelDataSource, QLPreviewPanel
 }
 
 enum PaneFilePasteboard {
-    private static let providerItem = NSPasteboard.PasteboardType("com.davidpraznik.filetor.provider-item")
+    private static let providerItem = NSPasteboard.PasteboardType("com.anteo.Filetor.provider-item")
     static let types: [NSPasteboard.PasteboardType] = [.fileURL, providerItem]
 
     static func writer(_ url: URL) -> any NSPasteboardWriting {
