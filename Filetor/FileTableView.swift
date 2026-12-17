@@ -381,10 +381,7 @@ struct FileTableView: NSViewRepresentable {
                     return nil
                 }
                 if event.isPlainTab, let editor = field.currentEditor(), window?.firstResponder === editor {
-                    let name = editor.string
-                    field.delegate = nil
-                    field.abortEditing()
-                    confirmInlineRename(edit, name: name)
+                    confirmInlineRename(edit, name: editor.string, endFieldEditing: true)
                     return nil
                 }
                 return event
@@ -398,9 +395,7 @@ struct FileTableView: NSViewRepresentable {
 
         func cancelInlineRename() {
             guard let edit = inlineRename else { return }
-            edit.field.delegate = nil
-            edit.field.abortEditing()
-            finishInlineRename(edit, newName: nil)
+            finishInlineRename(edit, newName: nil, endFieldEditing: true)
         }
 
         func cancelStaleInlineRename() {
@@ -420,24 +415,33 @@ struct FileTableView: NSViewRepresentable {
             }
         }
 
-        private func confirmInlineRename(_ edit: InlineRename, name: String) {
+        func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+            guard commandSelector == #selector(NSResponder.insertNewline(_:)), !textView.hasMarkedText(),
+                  let edit = inlineRename, control === edit.field, edit.field.currentEditor() === textView else { return false }
+            // Read the live field editor before detaching it. AppKit otherwise still owns it when
+            // the end-editing notification arrives and the row's label is restored.
+            confirmInlineRename(edit, name: textView.string, endFieldEditing: true)
+            return true
+        }
+
+        private func confirmInlineRename(_ edit: InlineRename, name: String, endFieldEditing: Bool = false) {
             var newName = name
             if !edit.hiddenExtension.isEmpty, !newName.lowercased().hasSuffix(edit.hiddenExtension.lowercased()) {
                 newName += edit.hiddenExtension
             }
-            finishInlineRename(edit, newName: newName)
+            finishInlineRename(edit, newName: newName, endFieldEditing: endFieldEditing)
             table?.window?.makeFirstResponder(table)
         }
 
-        private func finishInlineRename(_ edit: InlineRename, newName: String?) {
+        private func finishInlineRename(_ edit: InlineRename, newName: String?, endFieldEditing: Bool = false) {
             inlineRename = nil
             if let renameEventMonitor {
                 NSEvent.removeMonitor(renameEventMonitor)
                 self.renameEventMonitor = nil
             }
-            edit.pane.isRenaming = false
             let field = edit.field
             field.delegate = nil
+            if endFieldEditing { field.abortEditing() }
             field.isEditable = false
             field.isSelectable = false
             field.isBezeled = false
@@ -445,6 +449,7 @@ struct FileTableView: NSViewRepresentable {
             field.stringValue = edit.displayedName
             field.textColor = edit.labelColor
             (field.cell as? NSTextFieldCell)?.backgroundStyle = (field.superview as? NSTableCellView)?.backgroundStyle ?? .normal
+            edit.pane.isRenaming = false
             if let newName { parent.app.commitRename(edit.request, name: newName) }
             else { parent.app.cancelRename(edit.request) }
             if needsReload {

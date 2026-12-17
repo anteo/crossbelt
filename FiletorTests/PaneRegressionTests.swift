@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Testing
 @testable import Filetor
@@ -10,6 +11,66 @@ func waitForPane(_ condition: () -> Bool) async throws -> Bool {
         try await Task.sleep(for: .milliseconds(10))
     }
     return true
+}
+
+@Test @MainActor func acceptingANewFolderNameClosesTheRowEditorAndRefreshesBothPanes() async throws {
+    let root = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let app = AppModel()
+    let pane = app.active
+    let other = try #require(app.groups.map(\.current).first { $0 !== pane })
+    pane.viewMode = 0
+    pane.navigate(to: root)
+    other.navigate(to: root)
+    app.newFolder()
+
+    let editorRequested = try await waitForPane { app.renameRequest(in: pane) != nil }
+    try #require(editorRequested)
+    let request = try #require(app.renameRequest(in: pane))
+    let item = FileItem(url: request.url)
+    let view = FileTableView(pane: pane, app: app, navigationGeneration: pane.navigationGeneration,
+                             items: [item], selection: [request.url], renameRequest: request, folderToReveal: nil,
+                             selectionColor: nil, sortOrder: pane.sortOrder, nameLeadingInset: 0, scale: 1,
+                             striped: false, compact: false, iconSize: 17, showExtensions: true,
+                             previews: false, themed: false, tint: FolderTint("multi"), loading: [])
+    let coordinator = view.makeCoordinator()
+    coordinator.items = [item]
+    let frame = NSRect(x: 0, y: 0, width: 400, height: 180)
+    let table = PaneTableView(frame: frame)
+    table.dataSource = coordinator
+    table.delegate = coordinator
+    table.addPaneColumn("name", "Name", 380, minWidth: 140)
+    coordinator.table = table
+    let window = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = table.makePaneScrollView()
+    defer {
+        coordinator.cancelInlineRename()
+        window.close()
+    }
+    window.contentView?.layoutSubtreeIfNeeded()
+    table.reloadData()
+    coordinator.beginInlineRename(request)
+
+    let cell = try #require(table.view(atColumn: 0, row: 0, makeIfNecessary: false) as? NSTableCellView)
+    let field = try #require(cell.textField)
+    let editor = try #require(field.currentEditor() as? NSTextView)
+    editor.string = "666"
+    editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+
+    #expect(field.currentEditor() == nil)
+    #expect(!coordinator.renaming)
+    #expect(!pane.isRenaming)
+    #expect(app.renameRequest(in: pane) == nil)
+    let renamed = try await waitForPane { app.undoTitle == "Undo Rename" }
+    try #require(renamed)
+    let leftWatch = try #require(pane.directoryWatches.first)
+    let rightWatch = try #require(other.directoryWatches.first)
+    let left = Task { await pane.watchDirectory(leftWatch) }
+    let right = Task { await other.watchDirectory(rightWatch) }
+    defer { left.cancel(); right.cancel() }
+    let bothPanesRefreshed = try await waitForPane { pane.items.map(\.name) == ["666"] && other.items.map(\.name) == ["666"] }
+    #expect(bothPanesRefreshed)
 }
 
 @Test @MainActor func dropDestinationsFollowTheWorkingColumnAndAnExplicitFolder() throws {
