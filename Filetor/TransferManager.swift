@@ -184,14 +184,21 @@ struct ConflictSheet: View {
         return d.isEmpty ? s : "\(s), \(d)"
     }
 
+    private func itemRow(_ label: String, url: URL, isDirectory: Bool, size: Int64, date: Date?) -> some View {
+        HStack(spacing: 8) {
+            FileDialogIcon(file: url, isDirectory: isDirectory, iconURL: url)
+            Text(label + ": " + describe(isDir: isDirectory, size: size, date: date))
+        }
+    }
+
     var body: some View {
         let i = request.info
         VStack(alignment: .leading, spacing: 12) {
             Text("\"\(i.name)\" already exists in this location.")
                 .font(.headline)
             VStack(alignment: .leading, spacing: 4) {
-                Text("Existing: " + describe(isDir: i.dstIsDir, size: i.dstSize, date: i.dstDate))
-                Text("New: " + describe(isDir: i.srcIsDir, size: i.srcSize, date: i.srcDate))
+                itemRow("Existing", url: i.dst, isDirectory: i.dstIsDir, size: i.dstSize, date: i.dstDate)
+                itemRow("New", url: i.src, isDirectory: i.srcIsDir, size: i.srcSize, date: i.srcDate)
             }
             .foregroundStyle(.secondary)
 

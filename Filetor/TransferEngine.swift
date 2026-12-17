@@ -4,7 +4,8 @@ import Darwin
 // MARK: - Shared value types (no actor isolation, used from background work)
 
 nonisolated struct ConflictInfo: Sendable {
-    let name: String
+    let src: URL
+    let dst: URL
     let srcIsDir: Bool
     let dstIsDir: Bool
     let srcSize: Int64
@@ -12,6 +13,8 @@ nonisolated struct ConflictInfo: Sendable {
     let srcDate: Date?
     let dstDate: Date?
     let replacementIsUndoable: Bool
+
+    var name: String { src.lastPathComponent }
 }
 
 nonisolated enum ConflictChoice: Sendable {
@@ -619,7 +622,7 @@ nonisolated final class TransferEngine: @unchecked Sendable {
 
         if let sticky, (sticky != .merge || canMerge),
            (sticky != .replace || stickyReplacementIsUndoable == replacementIsUndoable) { return sticky }
-        let info = ConflictInfo(name: src.lastPathComponent,
+        let info = ConflictInfo(src: src, dst: dst,
                                 srcIsDir: srcDir, dstIsDir: dstDir,
                                 srcSize: Int64(sv?.fileSize ?? 0), dstSize: Int64(dv?.fileSize ?? 0),
                                 srcDate: sv?.contentModificationDate, dstDate: dv?.contentModificationDate,

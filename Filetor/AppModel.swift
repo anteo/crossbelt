@@ -737,14 +737,15 @@ final class AppModel {
         var identity = item.identity
         var trashed: URL?
         var removedEmptyFolder = false
+        let unverifiedItem = "The created item could not be verified."
         let undo: () -> String? = {
             do {
-                try FileObjectIdentity.require(identity, at: url)
+                try FileObjectIdentity.require(identity, at: url, message: unverifiedItem)
                 do {
                     trashed = try trash(url)
                     identity = trashed.flatMap { FileObjectIdentity(at: $0) }
                 } catch let error as CocoaError where error.code == .featureUnsupported && url.hasDirectoryPath {
-                    try FileObjectIdentity.require(identity, at: url)
+                    try FileObjectIdentity.require(identity, at: url, message: unverifiedItem)
                     if url.path.withCString({ rmdir($0) }) != 0 {
                         let code = errno
                         if code == ENOTEMPTY || code == EEXIST {
@@ -885,7 +886,7 @@ final class AppModel {
                 } catch { return error.localizedDescription }
             }, redo: {
                 do {
-                    try FileObjectIdentity.require(item.identity, at: item.original)
+                    try FileObjectIdentity.require(item.identity, at: item.original, message: "The restored item could not be verified.")
                     var result: NSURL?
                     try FileManager.default.trashItem(at: item.original, resultingItemURL: &result)
                     if let result {

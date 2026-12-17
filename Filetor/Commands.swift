@@ -543,8 +543,7 @@ extension AppModel {
             }, undo: {
                 let r = recs[i]
                 guard let identity = r.destinationIdentity, FileObjectIdentity(at: r.dst) == identity else {
-                    return r.moved ? "The moved item at \(r.dst.path) could not be verified."
-                        : "The copy at \(r.dst.path) could not be verified."
+                    return r.moved ? "The moved item could not be verified." : "The copy could not be verified."
                 }
                 do {
                     if let backup = r.backup {
@@ -559,7 +558,7 @@ extension AppModel {
                     } else {
                         do { try fm.trashItem(at: r.dst, resultingItemURL: nil) }
                         catch let error as CocoaError where error.code == .featureUnsupported {
-                            return "This volume has no Trash. The copy at \(r.dst.path) was left in place."
+                            return "This volume has no Trash. The copy was left in place."
                         }
                     }
                     if r.moved { recs[i].sourceIdentity = FileObjectIdentity(at: r.src) }
@@ -569,7 +568,7 @@ extension AppModel {
             }, redo: {
                 let r = recs[i]
                 do {
-                    try FileObjectIdentity.require(r.sourceIdentity, at: r.src)
+                    try FileObjectIdentity.require(r.sourceIdentity, at: r.src, message: "The source item could not be verified.")
                     if let backup = r.backup {
                         let latestIdentity = predecessor.flatMap { applied.contains($0) ? recs[$0].destinationIdentity : nil }
                         try FileObjectIdentity.require(latestIdentity ?? backup.identity, at: r.dst)

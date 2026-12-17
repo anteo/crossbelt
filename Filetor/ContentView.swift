@@ -385,6 +385,29 @@ private enum FileOperationPrompt: Identifiable {
     }
 }
 
+struct FileDialogIcon: View {
+    let file: URL
+    let isDirectory: Bool
+    let iconURL: URL?
+    @State private var loaded: (url: URL, image: NSImage)?
+    private let side: CGFloat = 28
+
+    var body: some View {
+        let type = isDirectory ? UTType.folder : (UTType(filenameExtension: file.pathExtension.lowercased()) ?? .data)
+        let image = loaded.flatMap { $0.url == iconURL ? $0.image : nil } ?? NSWorkspace.shared.icon(for: type)
+        Image(nsImage: image)
+            .resizable()
+            .scaledToFit()
+            .frame(width: side, height: side)
+            .accessibilityHidden(true)
+            .task(id: iconURL) {
+                guard let iconURL, let icon = await PanePathIcon.image(for: iconURL, side: side),
+                      !Task.isCancelled else { return }
+                loaded = (iconURL, icon)
+            }
+    }
+}
+
 private struct UndoFailureSheet: View {
     let app: AppModel
 
@@ -395,9 +418,7 @@ private struct UndoFailureSheet: View {
                     .font(.headline)
                 if let item = failure.item {
                     HStack(alignment: .top, spacing: 10) {
-                        Image(systemName: item.isDirectory ? "folder" : "doc")
-                            .font(.title2)
-                            .accessibilityHidden(true)
+                        FileDialogIcon(file: item.url, isDirectory: item.isDirectory, iconURL: item.iconURL)
                         VStack(alignment: .leading, spacing: 4) {
                             Text(item.url.lastPathComponent).fontWeight(.medium).foregroundStyle(.primary)
                             Text(item.url.isFileURL ? item.url.path : item.url.absoluteString)

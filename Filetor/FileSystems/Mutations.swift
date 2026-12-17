@@ -4,6 +4,7 @@ import CryptoKit
 
 nonisolated struct FileErrorItem: Sendable {
     let url: URL
+    let iconURL: URL?
     let isDirectory: Bool
     let size: Int?
     let modified: Date?
@@ -18,6 +19,7 @@ nonisolated struct FileErrorItem: Sendable {
         } else {
             attributes = nil
         }
+        iconURL = attributes == nil ? nil : location
         isDirectory = attributes?.isDirectory ?? url.hasDirectoryPath
         size = isDirectory ? nil : attributes?.fileSize
         modified = attributes?.contentModificationDate
@@ -97,10 +99,10 @@ nonisolated struct FileObjectIdentity: Equatable, Codable, Sendable {
         birthNanoseconds = attributes.st_birthtimespec.tv_nsec
     }
 
-    static func require(_ expected: Self?, at url: URL) throws {
+    static func require(_ expected: Self?, at url: URL, message: String? = nil) throws {
         guard let expected, Self(at: url) == expected else {
             throw NSError(domain: "Filetor.FileIdentity", code: 1, userInfo: [
-                NSLocalizedDescriptionKey: "The original item at \(url.path) could not be verified."
+                NSLocalizedDescriptionKey: message ?? "The original item at \(url.path) could not be verified."
             ])
         }
     }
