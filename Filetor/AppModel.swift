@@ -540,7 +540,7 @@ final class AppModel {
 
     /// Reloads every pane, for example after a setting that changes the listing.
     func reloadPanes() {
-        for group in groups { group.current.load() }
+        for group in groups where group.current.isFolderLocation { group.current.reloadDisplayedContent() }
     }
 
     func refresh(in paths: Set<String>? = nil) {

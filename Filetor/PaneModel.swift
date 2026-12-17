@@ -338,6 +338,7 @@ final class PaneModel: Identifiable {
         selection.removeAll()
         children.removeAll()
         directoryRevisions.removeAll()
+        recomputeFolderSizes = false
         sizeTask?.cancel()
         stopSearch()
         searchDirectory = nil
@@ -695,6 +696,7 @@ final class PaneModel: Identifiable {
     }
 
     private var directoryRevisions: [String: UUID] = [:]
+    @ObservationIgnored private var recomputeFolderSizes = false
 
     var directoryWatches: [DirectoryWatch] {
         guard isFolderLocation, fileContent == .folder else { return [] }
@@ -705,6 +707,12 @@ final class PaneModel: Identifiable {
 
     private func directoryWatch(_ url: URL, slot: DirectoryWatch.Slot) -> DirectoryWatch {
         DirectoryWatch(url: url, slot: slot, showHidden: showHidden, revision: directoryRevisions[url.standardizedFileURL.path])
+    }
+
+    func reloadDisplayedContent() {
+        recomputeFolderSizes = true
+        sizeTask?.cancel()
+        refreshContent()
     }
 
     func refreshContent(in paths: Set<String>? = nil) {
@@ -780,9 +788,10 @@ final class PaneModel: Identifiable {
     /// Shows a folder that was read in the background, keeping the selection and the calculated folder sizes.
     private func applyListing(_ listing: FolderListing, keepSizes: Bool = true) {
         var knownSizes: [URL: Int64] = [:]
-        if keepSizes {
+        if keepSizes, !recomputeFolderSizes {
             for item in items where item.sizeCalculated { knownSizes[item.url] = item.size }
         }
+        recomputeFolderSizes = false
         var rows = listing.items
         for i in rows.indices {
             if let size = knownSizes[rows[i].url] {
