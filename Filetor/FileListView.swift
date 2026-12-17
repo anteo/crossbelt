@@ -40,9 +40,9 @@ struct FileListView: View {
         let freeSpaceURL = statusBar && pane.tagFilter == nil && !pane.searchActive
             ? pane.fileDirectory : nil
         return PaneLayout(scale: scale, isActive: isActive, dual: app.dual) {
-            PaneHeader(
+            FolderPaneHeader(
                 pane: pane, app: app, status: statusBar || pane.searchActive ? statusText : nil,
-                onNewTab: onNewTab
+                scale: scale, onNewTab: onNewTab
             )
         } content: {
             if app.showFilterBar && pane === app.active && !app.searchFieldVisible {

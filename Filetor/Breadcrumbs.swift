@@ -25,19 +25,64 @@ struct PaneLayout<Header: View, Content: View>: View {
     }
 }
 
+struct PaneHeaderBar<Icon: View, Title: View, Status: View, Actions: View>: View {
+    let scale: CGFloat
+    let onNewTab: () -> Void
+    @ViewBuilder let icon: () -> Icon
+    @ViewBuilder let title: () -> Title
+    @ViewBuilder let status: () -> Status
+    @ViewBuilder let actions: () -> Actions
+
+    var body: some View {
+        HStack(spacing: 0) {
+            icon()
+                .font(.system(size: 26 * scale))
+                .foregroundStyle(Color.primary.opacity(0.55))
+                .frame(width: 32 * scale)
+                .padding(.leading, 14)
+
+            VStack(alignment: .leading, spacing: 2 * scale) {
+                title()
+                    .font(.system(size: 14 * scale))
+                    .frame(height: 19 * scale)
+                status()
+                    .font(.system(size: 13 * scale))
+                    .foregroundStyle(Color.primary.opacity(0.55))
+                    .lineLimit(1)
+                    .padding(.leading, 8 * scale)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            actions()
+
+            Button(action: onNewTab) {
+                Image(systemName: "plus")
+                    .font(.system(size: 14 * scale))
+                    .foregroundStyle(Color.primary.opacity(0.55))
+                    .frame(width: 36 * scale, height: 30 * scale)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .focusEffectDisabled()
+            .help("New Tab")
+            .accessibilityLabel("New Tab")
+        }
+    }
+}
+
 /// Clickable path and status above the file list.
-struct PaneHeader: View {
+struct FolderPaneHeader: View {
     let pane: PaneModel
     let app: AppModel
     let status: String?
+    let scale: CGFloat
     let onNewTab: () -> Void
-    @AppStorage("textSize") private var textSize = 1
     @AppStorage("themedFolders") private var themedFolders = false
     @AppStorage("folderColor") private var folderColor = "multi"
     @State private var contentWidth: CGFloat = 0
     @State private var viewWidth: CGFloat = 0
 
-    private var s: CGFloat { UIScale.value(textSize) }
+    private var s: CGFloat { scale }
 
     private func crumbIcon(_ url: URL) -> NSImage {
         _ = folderColor
@@ -125,48 +170,30 @@ struct PaneHeader: View {
 
     var body: some View {
         let location = root
-        HStack(spacing: 0) {
+        PaneHeaderBar(scale: scale, onNewTab: onNewTab) {
             Button { pane.navigate(to: location.url) } label: {
                 Image(systemName: location.icon)
-                    .font(.system(size: 26 * s))
-                    .foregroundStyle(Color.primary.opacity(0.55))
-                    .frame(width: 32 * s)
+                    .frame(maxWidth: .infinity)
             }
             .buttonStyle(.plain)
             .accessibilityLabel(location.name)
             .contextMenu { crumbMenu(location.url, ejectable: location.ejectable) }
-            .padding(.leading, 14)
-
-            VStack(alignment: .leading, spacing: 2 * s) {
-                pathBar(base: location.url, name: location.name, ejectable: location.ejectable)
-                if let status {
-                    HStack(spacing: 10) {
-                        if pane.searching { ProgressView().controlSize(.small) }
-                        Text(status)
-                            .lineLimit(1)
-                            .help(status)
-                        if pane.searching {
-                            Button("Stop") { pane.stopSearch() }
-                                .controlSize(.small)
-                                .fixedSize()
-                        }
+        } title: {
+            pathBar(base: location.url, name: location.name, ejectable: location.ejectable)
+        } status: {
+            if let status {
+                HStack(spacing: 10) {
+                    if pane.searching { ProgressView().controlSize(.small) }
+                    Text(status).help(status)
+                    if pane.searching {
+                        Button("Stop") { pane.stopSearch() }
+                            .controlSize(.small)
+                            .fixedSize()
                     }
-                    .font(.system(size: 13 * s))
-                    .foregroundStyle(Color.primary.opacity(0.55))
-                    .padding(.leading, 8 * s)
                 }
             }
-
-            Button(action: onNewTab) {
-                Image(systemName: "plus")
-                    .font(.system(size: 14 * s))
-                    .foregroundStyle(Color.primary.opacity(0.55))
-                    .frame(width: 36 * s, height: 30 * s)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .focusEffectDisabled()
-            .help("New Tab")
+        } actions: {
+            EmptyView()
         }
     }
 
@@ -192,7 +219,6 @@ struct PaneHeader: View {
                                             .frame(width: 15 * s, height: 15 * s)
                                     }
                                     Text(index == 0 ? name : url.lastPathComponent)
-                                        .font(.system(size: 14 * s))
                                         .lineLimit(1)
                                 }
                             }
@@ -220,7 +246,6 @@ struct PaneHeader: View {
             }
             .onChange(of: pane.currentURL) { _, _ in align(proxy) }
         }
-        .frame(height: 19 * s)
         .help(pane.currentURL.path)
     }
 }

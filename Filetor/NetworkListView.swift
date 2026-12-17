@@ -49,35 +49,29 @@ struct NetworkListView: View {
     }
 
     private var header: some View {
-        HStack(spacing: 8 * scale) {
+        PaneHeaderBar(scale: scale, onNewTab: onNewTab) {
             Image(systemName: "globe")
-                .font(.system(size: 26 * scale))
-                .foregroundStyle(.secondary)
-                .frame(width: 32 * scale)
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2 * scale) {
-                Text("Network")
-                    .font(.system(size: 14 * scale, weight: .medium))
-                status
-            }
-            Spacer(minLength: 0)
+        } title: {
+            Text("Network")
+                .fontWeight(.medium)
+                .padding(.leading, 8 * scale)
+        } status: {
+            status
+        } actions: {
             Button(action: openAddress) {
                 Image(systemName: "link")
-                    .frame(width: 26 * scale, height: 30 * scale)
+                    .font(.system(size: 14 * scale))
+                    .foregroundStyle(Color.filetor)
+                    .frame(width: 36 * scale, height: 30 * scale)
+                    .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .focusEffectDisabled()
             .help("Enter Server Address…")
             .accessibilityLabel("Enter Server Address…")
             .disabled(!canConnect)
-            Button(action: onNewTab) {
-                Image(systemName: "plus")
-                    .frame(width: 26 * scale, height: 30 * scale)
-            }
-            .help("New Tab")
-            .accessibilityLabel("New Tab")
         }
-        .buttonStyle(.borderless)
-        .font(.system(size: 14 * scale))
-        .padding(.horizontal, 14)
     }
 
     private var status: some View {
@@ -97,9 +91,6 @@ struct NetworkListView: View {
                 Text(servers.count == 1 ? "1 server" : "\(servers.count) servers")
             }
         }
-        .lineLimit(1)
-        .font(.system(size: 13 * scale))
-        .foregroundStyle(.secondary)
     }
 
     private var emptyState: some View {
