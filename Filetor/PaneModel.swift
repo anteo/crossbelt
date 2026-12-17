@@ -8,10 +8,13 @@ final class PaneModel: Identifiable {
     private(set) var location: PaneLocation
     let columns = FileColumnState()
     var iconSelectionCursor = FileSelectionCursor()
-    var currentURL: URL = FileManager.default.homeDirectoryForCurrentUser {
-        didSet { if currentURL != oldValue { resetFileViewState() } }
-    }
-    var items: [FileItem] = []
+    private var folder: FolderContents
+    var currentURL: URL { folder.url }
+    var items: [FileItem] { folder.items }
+    var errorMessage: String? { folder.error }
+    var isAwaitingFolder: Bool { folder.signature == nil && folder.error == nil }
+    var isOpening: Bool { isAwaitingFolder && folder.showsProgress }
+    private(set) var navigationGeneration = 0
     var selection = Set<URL>()
     private var enclosingFolderSelection: URL?
     var folderToReveal: URL? {
@@ -42,7 +45,6 @@ final class PaneModel: Identifiable {
         default: return [KeyPathComparator(\FileItem.name, comparator: .localizedStandard, order: order)]
         }
     }
-    var errorMessage: String?
     var filter = "" { didSet { filterChanged() } }
     /// Search the filter text in all subfolders instead of only filtering the current folder.
     var searchSubfolders = UserDefaults.standard.bool(forKey: "searchSubfolders") {
@@ -262,14 +264,16 @@ final class PaneModel: Identifiable {
         let folders = PaneLocation()
         folderLocation = folders
         location = folders
-        if let url { currentURL = url }
-        loadInBackground()
+        folder = FolderContents(url: url ?? FileManager.default.homeDirectoryForCurrentUser)
+        load()
     }
 
     func openLocation(_ location: PaneLocation) {
         selection.removeAll()
         resetFileViewState()
         loadGeneration += 1
+        navigationGeneration += 1
+        watchTask?.cancel()
         self.location = location
     }
 
@@ -280,10 +284,15 @@ final class PaneModel: Identifiable {
 
     var isFolderLocation: Bool { location === folderLocation }
 
+    func isCurrentFileView(_ generation: Int, mode: Int) -> Bool {
+        isFolderLocation && navigationGeneration == generation && viewMode == mode
+    }
+
     func showFolder() {
         guard !isFolderLocation else { return }
         location = folderLocation
-        if !openingDone { load() }
+        navigationGeneration += 1
+        if isAwaitingFolder { load() } else { startWatching() }
     }
 
     func isShowingFolder(_ url: URL) -> Bool {
@@ -295,15 +304,18 @@ final class PaneModel: Identifiable {
         let target = url.standardizedFileURL
         if tagFilter != nil {
             clearTag()
-            if target == currentURL { load(); return }
+            if target == currentURL { load(selecting: child); return }
         }
-        guard target != currentURL else { return }
+        guard target != currentURL else {
+            if let child { reveal(child) }
+            return
+        }
         folderLocation.recordNavigation(from: currentURL)
-        currentURL = target
+        replaceFolder(with: target)
         filter = ""
         aiQuery = nil
         aiMessage = nil
-        loadInBackground(selecting: child)
+        load(selecting: child)
     }
 
     func goBack() { location.goBack(in: self) }
@@ -313,8 +325,27 @@ final class PaneModel: Identifiable {
 
     func restoreFolder(to url: URL) {
         clearTag()
-        currentURL = url
-        loadInBackground()
+        replaceFolder(with: url)
+        load()
+    }
+
+    private func replaceFolder(with url: URL) {
+        navigationGeneration += 1
+        folder = FolderContents(url: url)
+        selection.removeAll()
+        children.removeAll()
+        loading.removeAll()
+        childRequests.removeAll()
+        sizeTask?.cancel()
+        stopSearch()
+        searchResults.removeAll()
+        foldersScanned = 0
+        resetFileViewState()
+    }
+
+    private func reveal(_ url: URL) {
+        selection = [url]
+        enclosingFolderSelection = url
     }
 
     func dragURLs(startingAt url: URL) -> [URL] {
@@ -343,21 +374,16 @@ final class PaneModel: Identifiable {
         load()
     }
 
-    func load() { reload(keepSelection: false) }
+    func load() { load(selecting: nil) }
+
+    private func load(selecting child: URL?) { reload(keepSelection: false, selecting: child) }
 
     @ObservationIgnored private var loadGeneration = 0
-    /// True while a folder is being read in the background and the list has already been cleared for it.
-    var isOpening = false
-    @ObservationIgnored private var openingDone = true
 
-    /// Opens the folder shown now without blocking the window: it is read off the main thread, and the old rows
-    /// stay until the new ones are ready. A network disk (especially while it is busy with a copy) can take seconds.
-    func loadInBackground(selecting child: URL? = nil) {
-        reload(keepSelection: false, selecting: child, navigating: true)
-    }
-
-    private func reload(keepSelection: Bool, selecting child: URL? = nil, navigating: Bool = false) {
+    private func reload(keepSelection: Bool, selecting child: URL? = nil) {
         guard isFolderLocation else { return }
+        watchTask?.cancel()
+        let navigating = isAwaitingFolder
         if !keepSelection && !isRenaming { selection.removeAll() }
         if !keepSelection { enclosingFolderSelection = nil }
         loadGeneration += 1
@@ -365,17 +391,13 @@ final class PaneModel: Identifiable {
         let dir = currentURL
         let hidden = showHidden
         let childPath = child?.standardizedFileURL.path
-        openingDone = false
         if navigating {
-            // A quick navigation keeps the old rows until the new ones arrive. A slow one clears them.
+            // Delay the spinner for quick reads. The new folder is empty until its own rows arrive.
             Task { [weak self] in
                 try? await Task.sleep(for: .milliseconds(150))
                 guard let self, self.matchesFolderRequest(dir, hidden: hidden, generation: generation),
-                      !self.openingDone else { return }
-                self.items = []
-                self.children = [:]
-                self.errorMessage = nil
-                self.isOpening = true
+                      self.isAwaitingFolder else { return }
+                self.folder.showsProgress = true
             }
         }
         Task { [weak self] in
@@ -388,18 +410,14 @@ final class PaneModel: Identifiable {
                 guard self.matchesFolderRequest(dir, hidden: hidden, generation: generation), let listing else { return }
                 // Retry a refresh if an edit began after its listing was requested.
                 if self.isRenaming && !navigating { continue }
-                self.openingDone = true
-                self.isOpening = false
                 if let error = listing.error {
-                    self.items = []
+                    self.folder = FolderContents(url: dir, error: error)
                     self.children = [:]
-                    self.errorMessage = error
                     self.sizeTask?.cancel()
                 } else {
                     self.applyListing(listing, keepSizes: keepSelection)
                     if let childPath, let child = listing.items.first(where: { $0.url.path == childPath }) {
-                        self.selection = [child.url]
-                        self.enclosingFolderSelection = child.url
+                        self.reveal(child.url)
                     }
                 }
                 self.startWatching()
@@ -434,7 +452,7 @@ final class PaneModel: Identifiable {
         let parent = url.deletingLastPathComponent().standardizedFileURL.path
         guard parent == fileDirectory?.standardizedFileURL.path else { return }
         if parent == currentURL.standardizedFileURL.path, !items.contains(where: { $0.url == url }) {
-            items.append(FileItem(url: url))
+            folder.items.append(FileItem(url: url))
         }
         selection = [url]
     }
@@ -450,7 +468,7 @@ final class PaneModel: Identifiable {
 
     /// Shows new tags on files without re-reading the folder.
     func applyTagChanges(_ map: [URL: [String]]) {
-        for i in items.indices { if let t = map[items[i].url] { items[i].tags = t } }
+        for i in folder.items.indices { if let t = map[folder.items[i].url] { folder.items[i].tags = t } }
         for key in Array(children.keys) {
             guard var list = children[key] else { continue }
             for i in list.indices { if let t = map[list[i].url] { list[i].tags = t } }
@@ -469,7 +487,7 @@ final class PaneModel: Identifiable {
 
     /// Takes the tag change as the new state, so the 2-second folder watcher does not reload the folder for it.
     private func resyncSignature() {
-        guard isFolderLocation else { return }
+        guard isFolderLocation, folder.signature != nil else { return }
         let dir = currentURL
         let hidden = showHidden
         let generation = loadGeneration
@@ -480,7 +498,7 @@ final class PaneModel: Identifiable {
                 return Self.signature(of: urls)
             }.value
             guard let self, self.matchesFolderRequest(dir, hidden: hidden, generation: generation), let sig else { return }
-            self.lastSignature = sig
+            self.folder.signature = sig
         }
     }
 
@@ -624,7 +642,6 @@ final class PaneModel: Identifiable {
     // MARK: Watching the folder for changes made outside the app
 
     @ObservationIgnored private var watchTask: Task<Void, Never>?
-    @ObservationIgnored private var lastSignature = 0
 
     /// Checks the current folder every 2 seconds (only while the app is active) and reloads it when a name,
     /// size, modified date or created date has changed.
@@ -635,10 +652,10 @@ final class PaneModel: Identifiable {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(2))
                 guard let self, !Task.isCancelled, self.currentURL == dir else { return }
-                guard self.isFolderLocation, self.openingDone, !self.isRenaming, NSApplication.shared.isActive else { continue }
+                guard self.isFolderLocation, !self.isRenaming, NSApplication.shared.isActive else { continue }
                 let hidden = self.showHidden
                 let generation = self.loadGeneration
-                let previousSignature = self.errorMessage == nil ? self.lastSignature : nil
+                let previousSignature = self.folder.signature
                 // Read the folder off the main thread: on a network disk every file costs a round trip,
                 // and a file that is being copied changes the folder every 2 seconds.
                 let listing = await Task.detached(priority: .utility) {
@@ -660,22 +677,25 @@ final class PaneModel: Identifiable {
         if keepSizes {
             for item in items where item.sizeCalculated { knownSizes[item.url] = item.size }
         }
-        items = listing.items
-        rebuildChildren()
-        TagStore.shared.remember(items.flatMap(\.tags))
-        lastSignature = listing.signature
-        errorMessage = nil
-        for i in items.indices {
-            if let size = knownSizes[items[i].url] {
-                items[i].size = size
-                items[i].sizeCalculated = true
+        var rows = listing.items
+        for i in rows.indices {
+            if let size = knownSizes[rows[i].url] {
+                rows[i].size = size
+                rows[i].sizeCalculated = true
             }
         }
+        folder = FolderContents(url: currentURL, items: rows, signature: listing.signature)
+        rebuildChildren()
+        TagStore.shared.remember(rows.flatMap(\.tags))
         restoreSelection(previousSelection)
+        if viewMode == 2, tagFilter == nil, !searchActive {
+            columns.reconcileBranch(in: currentURL, items: rows, pane: self)
+        }
         startFolderSizes()
     }
 
     private func restoreSelection(_ previousSelection: Set<URL>) {
+        guard tagFilter == nil, !searchActive else { return }
         let present = Set(items.map(\.url)).union(children.values.flatMap { $0.map(\.url) })
         let root = currentURL.standardizedFileURL.path
         let prefix = root == "/" ? root : root + "/"
@@ -720,8 +740,8 @@ final class PaneModel: Identifiable {
                 guard let self, self.currentURL == dir, !found.isEmpty else { return }
                 for (url, size) in found {
                     if let i = self.items.firstIndex(where: { $0.url == url }) {
-                        self.items[i].size = size
-                        self.items[i].sizeCalculated = true
+                        self.folder.items[i].size = size
+                        self.folder.items[i].sizeCalculated = true
                     }
                 }
                 found.removeAll()
@@ -737,6 +757,14 @@ final class PaneModel: Identifiable {
             apply()
         }
     }
+}
+
+private struct FolderContents {
+    let url: URL
+    var items: [FileItem] = []
+    var signature: Int?
+    var error: String?
+    var showsProgress = false
 }
 
 nonisolated struct FolderListing: Sendable {

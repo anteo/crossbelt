@@ -115,8 +115,7 @@ enum FileContextMenu {
             menu.addItem(.separator())
             menu.addItem(PaneMenuAction.item("Show in Folder") {
                 pane.filter = ""
-                pane.navigate(to: url.deletingLastPathComponent())
-                pane.selection = [url]
+                pane.navigate(to: url.deletingLastPathComponent(), selecting: url)
             })
         }
         menu.addItem(.separator())

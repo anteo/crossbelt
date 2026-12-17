@@ -18,22 +18,26 @@ struct IconGridView: View, FilePaneCommandTarget {
 
     var body: some View {
         let entries = pane.visibleFiles()
+        let generation = pane.navigationGeneration
         PaneIconGrid(app: app, pane: pane, iconSize: gridIconSize, scale: scale,
                      scrollTarget: pane.iconSelectionCursor.position ?? pane.folderToReveal, fileCommandTarget: self) {
+            guard pane.isCurrentFileView(generation, mode: 1) else { return }
             focus()
             pane.selection = []
             pane.iconSelectionCursor.reset()
         } handleKey: { event, columns in
-            handleKey(event, entries: entries, columns: columns)
+            pane.isCurrentFileView(generation, mode: 1) && handleKey(event, entries: entries, columns: columns)
         } content: {
             ForEach(entries) { item in
-                tile(item, entries: entries).id(item.id)
+                tile(item, entries: entries, generation: generation).id(item.id)
             }
         }
     }
 
-    private func tile(_ item: FileItem, entries: [FileItem]) -> some View {
+    private func tile(_ item: FileItem, entries: [FileItem], generation: Int) -> some View {
         let selected = pane.selection.contains(item.url)
+        let directory = item.isDirectory ? item.url : pane.currentURL
+        let isCurrent = { pane.isCurrentFileView(generation, mode: 1) }
         return PaneIconTile(name: item.displayName(showExtension: showExtensions), scale: scale,
                             selected: selected, selectionIsActive: app.active === pane) {
             PaneFileIcon(item: item, side: gridIconSize * scale, preview: iconPreviews, large: true)
@@ -46,7 +50,8 @@ struct IconGridView: View, FilePaneCommandTarget {
                 },
                 open: { pane.open([item.url]) },
                 dragURLs: { pane.dragURLs(startingAt: item.url) },
-                fileDrop: FilePaneDrop(app: app, directory: item.isDirectory ? item.url : pane.currentURL),
+                fileDrop: FilePaneDrop(app: app, directory: directory, isCurrent: isCurrent),
+                isCurrent: isCurrent,
                 makeMenu: {
                     if pane.selection.contains(item.url) { focus() }
                     else { select(item, in: entries) }
@@ -56,8 +61,8 @@ struct IconGridView: View, FilePaneCommandTarget {
         }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(selected ? .isSelected : [])
-        .accessibilityAction { select(item, in: entries) }
-        .accessibilityAction(named: Text("Open")) { pane.open([item.url]) }
+        .accessibilityAction { if isCurrent() { select(item, in: entries) } }
+        .accessibilityAction(named: Text("Open")) { if isCurrent() { pane.open([item.url]) } }
     }
 
     private func select(_ item: FileItem, modifiers: NSEvent.ModifierFlags = [], in entries: [FileItem]) {
@@ -133,6 +138,7 @@ struct PaneIconGrid<ID: Hashable, Content: View>: View {
 
     var body: some View {
         let minimumWidth = PaneIconGridLayout.minimumWidth(iconSize: iconSize, scale: scale)
+        let generation = pane.navigationGeneration
         GeometryReader { viewport in
             let columns = PaneIconGridLayout.columnCount(width: viewport.size.width, iconSize: iconSize, scale: scale)
             ScrollViewReader { proxy in
@@ -143,7 +149,9 @@ struct PaneIconGrid<ID: Hashable, Content: View>: View {
                         .frame(minHeight: viewport.size.height, alignment: .top)
                         .background {
                             let directory = fileCommandTarget.flatMap { $0.pane.fileDirectory }
-                            PaneContentBackground(fileDrop: directory.map { FilePaneDrop(app: app, directory: $0) },
+                            PaneContentBackground(fileDrop: directory.map { directory in
+                                FilePaneDrop(app: app, directory: directory) { pane.isCurrentFileView(generation, mode: 1) }
+                            },
                                                   pane: pane, onClick: onEmptyClick)
                         }
                 }

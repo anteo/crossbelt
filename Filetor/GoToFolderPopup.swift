@@ -161,8 +161,7 @@ struct GoToFolderPopup: View {
             recentFoldersRaw = remember(recentFoldersRaw, adding: url.standardizedFileURL.path)
             pane.navigate(to: url)
         } else {
-            pane.navigate(to: url.deletingLastPathComponent())
-            pane.selection = [url.standardizedFileURL]
+            pane.navigate(to: url.deletingLastPathComponent(), selecting: url.standardizedFileURL)
         }
         close()
     }

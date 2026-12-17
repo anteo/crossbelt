@@ -8,6 +8,7 @@ import UniformTypeIdentifiers
 struct FileTableView: NSViewRepresentable {
     let pane: PaneModel
     let app: AppModel
+    let navigationGeneration: Int
     let items: [FileItem]
     let selection: Set<URL>
     let folderToReveal: URL?
@@ -31,7 +32,10 @@ struct FileTableView: NSViewRepresentable {
         let c = context.coordinator
         let table = QLTableView()
         table.qlSource = c
-        table.fileCommands.target = { [weak c] in c }
+        table.fileCommands.target = { [weak c] in
+            guard let c, c.isCurrent else { return nil }
+            return c
+        }
         table.configurePaneRows()
         table.allowsMultipleSelection = true
         table.allowsColumnReordering = true
@@ -94,6 +98,7 @@ struct FileTableView: NSViewRepresentable {
         let c = context.coordinator
         let tintChanged = themed && tint != c.parent.tint
         let selectionColorChanged = selectionColor != c.parent.selectionColor
+        if navigationGeneration != c.parent.navigationGeneration { c.resetClickTracking() }
         c.parent = self
         guard let table = c.table else { return }
 
@@ -290,6 +295,7 @@ struct FileTableView: NSViewRepresentable {
 
         var app: AppModel { parent.app }
         var pane: PaneModel { parent.pane }
+        var isCurrent: Bool { pane.isCurrentFileView(parent.navigationGeneration, mode: 0) }
         var commandDirectory: URL { pane.currentURL }
 
         func setFileSelection(_ urls: Set<URL>) { pane.selection = urls }
@@ -312,7 +318,7 @@ struct FileTableView: NSViewRepresentable {
 
         func beginInlineRename(_ url: URL) {
             // Prefer the active pane when both panes display the item.
-            guard !renaming, parent.app.renameTarget == url, let table, let window = table.window,
+            guard isCurrent, !renaming, parent.app.renameTarget == url, let table, let window = table.window,
                   parent.pane === parent.app.active || !parent.app.active.items.contains(where: { $0.url == url }),
                   let row = items.firstIndex(where: { $0.url == url }),
                   let col = table.tableColumns.firstIndex(where: { $0.identifier.rawValue == "name" }) else { return }
@@ -442,7 +448,7 @@ struct FileTableView: NSViewRepresentable {
 
         /// Lets files be dragged out of the list (Drop Stack, Finder, other apps).
         func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? {
-            guard row < items.count else { return nil }
+            guard isCurrent, items.indices.contains(row) else { return nil }
             return items[row].url as NSURL
         }
 
@@ -643,7 +649,7 @@ struct FileTableView: NSViewRepresentable {
         }
 
         func tableViewSelectionDidChange(_ notification: Notification) {
-            guard !syncing, let table else { return }
+            guard isCurrent, !syncing, let table else { return }
             let urls = Set(table.selectedRowIndexes.compactMap { $0 < items.count ? items[$0].url : nil })
             parent.pane.selection = urls
             (table as? QLTableView)?.fileCommands.reloadPreview()
@@ -671,6 +677,7 @@ struct FileTableView: NSViewRepresentable {
 
         func tableView(_ tableView: NSTableView, validateDrop info: NSDraggingInfo, proposedRow row: Int,
                        proposedDropOperation op: NSTableView.DropOperation) -> NSDragOperation {
+            guard isCurrent else { return [] }
             if op != .on || !items.indices.contains(row) || !items[row].isDirectory {
                 tableView.setDropRow(-1, dropOperation: .on)
             }
@@ -679,6 +686,7 @@ struct FileTableView: NSViewRepresentable {
 
         func tableView(_ tableView: NSTableView, acceptDrop info: NSDraggingInfo, row: Int,
                        dropOperation op: NSTableView.DropOperation) -> Bool {
+            guard isCurrent else { return false }
             let target = dropTarget(row: row, operation: op)
             let operation = target.operation(allowed: info.draggingSourceOperationMask)
             guard !operation.isEmpty else { return false }
@@ -756,7 +764,7 @@ struct FileTableView: NSViewRepresentable {
         }
 
         @objc func arrowClicked(_ sender: NSButton) {
-            guard let table else { return }
+            guard isCurrent, let table else { return }
             let row = table.row(for: sender)
             guard row >= 0, row < items.count else { return }
             parent.pane.toggleExpanded(items[row].url)
@@ -788,7 +796,7 @@ struct FileTableView: NSViewRepresentable {
 
         @objc func doubleClicked() {
             lastClickRow = -1
-            guard let table, table.clickedRow >= 0, table.clickedRow < items.count else { return }
+            guard isCurrent, let table, items.indices.contains(table.clickedRow) else { return }
             parent.pane.open([items[table.clickedRow].url])
         }
 
@@ -796,8 +804,10 @@ struct FileTableView: NSViewRepresentable {
         private var lastClickRow = -1
         private var lastClickTime: TimeInterval = 0
 
+        func resetClickTracking() { lastClickRow = -1 }
+
         @objc func clicked() {
-            guard let table else { return }
+            guard isCurrent, let table else { return }
             let row = table.clickedRow, col = table.clickedColumn
             let mods = NSEvent.modifierFlags.intersection([.command, .shift, .option, .control])
             guard row >= 0, row < items.count, col >= 0, mods.isEmpty,
@@ -818,7 +828,7 @@ struct FileTableView: NSViewRepresentable {
 
         func menuNeedsUpdate(_ menu: NSMenu) {
             menu.removeAllItems()
-            guard let table else { return }
+            guard isCurrent, let table else { return }
             if menu === headerMenu {
                 let visible = Self.visibleColumns()
                 for col in Self.optionalColumns {
@@ -1021,6 +1031,7 @@ final class QLTableView: PaneTableView {
 
     override func keyDown(with event: NSEvent) {
         if paneFocus.handleTab(event, isEditing: qlSource?.renaming == true) { return }
+        guard qlSource?.isCurrent == true else { return }
         if fileCommands.handleKey(event) { return }
         if event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty {
             if moveSelectionForPageKey(event) { return }

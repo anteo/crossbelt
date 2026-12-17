@@ -65,8 +65,7 @@ extension AppModel {
     }
 
     func showLargeFile(_ file: LargeFile) {
-        active.navigate(to: file.url.deletingLastPathComponent())
-        active.selection = [file.url]
+        active.navigate(to: file.url.deletingLastPathComponent(), selecting: file.url)
     }
 }
 

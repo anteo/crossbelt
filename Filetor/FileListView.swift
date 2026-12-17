@@ -101,6 +101,7 @@ struct FileListView: View {
     private var listTable: some View {
         FileTableView(
             pane: pane, app: app,
+            navigationGeneration: pane.navigationGeneration,
             items: pane.visibleFiles(),
             selection: pane.selection,
             folderToReveal: pane.folderToReveal,

@@ -149,8 +149,10 @@ final class FilePaneCommands: NSObject, QLPreviewPanelDataSource, QLPreviewPanel
 struct FilePaneDrop {
     let app: AppModel
     let directory: URL
+    var isCurrent: () -> Bool = { true }
 
     func operation(allowed: NSDragOperation) -> NSDragOperation {
+        guard isCurrent() else { return [] }
         if NSEvent.modifierFlags.contains(.command), allowed.contains(.move) { return .move }
         return allowed.contains(.copy) ? .copy : []
     }
@@ -165,7 +167,7 @@ struct FilePaneDrop {
     @discardableResult
     func receive(_ urls: [URL], move: Bool) -> Bool {
         let files = urls.filter(\.isFileURL)
-        guard !files.isEmpty else { return false }
+        guard isCurrent(), !files.isEmpty else { return false }
         app.dropTransfer(files, into: directory, move: move)
         return true
     }
@@ -180,7 +182,7 @@ struct PaneContentBackground: View {
         Color(nsColor: .textBackgroundColor)
             .overlay {
                 if let fileDrop, let pane {
-                    PaneItemInteraction(select: { _ in onClick() }, open: onClick, fileDrop: fileDrop, makeMenu: {
+                    PaneItemInteraction(select: { _ in onClick() }, open: onClick, fileDrop: fileDrop, isCurrent: fileDrop.isCurrent, makeMenu: {
                         onClick()
                         return FileContextMenu.make(app: fileDrop.app, pane: pane, items: [])
                     })

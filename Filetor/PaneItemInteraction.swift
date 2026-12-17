@@ -7,6 +7,7 @@ struct PaneItemInteraction: NSViewRepresentable {
     let open: () -> Void
     var dragURLs: (() -> [URL])? = nil
     var fileDrop: FilePaneDrop? = nil
+    var isCurrent: () -> Bool = { true }
     var makeMenu: (() -> NSMenu)? = nil
 
     func makeNSView(context: Context) -> ItemView { ItemView() }
@@ -15,6 +16,7 @@ struct PaneItemInteraction: NSViewRepresentable {
         view.select = select
         view.open = open
         view.dragURLs = dragURLs
+        view.isCurrent = isCurrent
         view.makeMenu = makeMenu
         if view.fileDrop == nil && fileDrop != nil { view.registerForDraggedTypes([.fileURL]) }
         if view.fileDrop != nil && fileDrop == nil { view.unregisterDraggedTypes() }
@@ -26,12 +28,14 @@ struct PaneItemInteraction: NSViewRepresentable {
         var open: (() -> Void)?
         var dragURLs: (() -> [URL])?
         var fileDrop: FilePaneDrop?
+        var isCurrent: () -> Bool = { true }
         var makeMenu: (() -> NSMenu)?
         private var press: NSEvent?
         private let dragThreshold: CGFloat = 4
 
         override func mouseDown(with event: NSEvent) {
             press = nil
+            guard isCurrent() else { return }
             if event.modifierFlags.contains(.control), let menu = makeMenu?() {
                 NSMenu.popUpContextMenu(menu, with: event, for: self)
             } else {
@@ -43,7 +47,7 @@ struct PaneItemInteraction: NSViewRepresentable {
             guard let start = press else { return }
             press = nil
             let point = convert(event.locationInWindow, from: nil)
-            guard bounds.contains(point), distance(from: start, to: event) < dragThreshold else { return }
+            guard isCurrent(), bounds.contains(point), distance(from: start, to: event) < dragThreshold else { return }
             let modifiers = start.modifierFlags.intersection([.command, .shift, .option, .control])
             // AppKit identifies a double-click on the second press. The first release selects immediately.
             if start.clickCount == 2 && modifiers.isEmpty { open?() }
@@ -53,7 +57,7 @@ struct PaneItemInteraction: NSViewRepresentable {
         override func mouseDragged(with event: NSEvent) {
             guard let start = press, distance(from: start, to: event) >= dragThreshold else { return }
             press = nil
-            guard let urls = dragURLs?(), !urls.isEmpty else { return }
+            guard isCurrent(), let urls = dragURLs?(), !urls.isEmpty else { return }
 
             let point = convert(start.locationInWindow, from: nil)
             let frame = NSRect(x: point.x - 16, y: point.y - 16, width: 32, height: 32)
@@ -67,7 +71,7 @@ struct PaneItemInteraction: NSViewRepresentable {
             if items.count > 1 { session.draggingFormation = .stack }
         }
 
-        override func menu(for event: NSEvent) -> NSMenu? { makeMenu?() }
+        override func menu(for event: NSEvent) -> NSMenu? { isCurrent() ? makeMenu?() : nil }
 
         func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
             context == .withinApplication ? [.copy, .move] : .copy
