@@ -74,6 +74,15 @@ struct FiletorCommands: Commands {
     var body: some Commands {
         CommandGroup(after: .newItem) {
             if let app = focused {
+                let folder = CommandCatalog.newFolder
+                let file = CommandCatalog.newFile
+                Button(folder.title) { folder.run(app) }
+                    .keyboardShortcut("n", modifiers: [.command, .shift])
+                    .disabled(!folder.canRun(in: app))
+                Button(file.title) { file.run(app) }
+                    .keyboardShortcut("n", modifiers: [.command, .shift, .option])
+                    .disabled(!file.canRun(in: app))
+                Divider()
                 Button("New Tab") { app.newTab() }
                     .keyboardShortcut("t", modifiers: .command)
             }
@@ -144,9 +153,12 @@ struct FiletorCommands: Commands {
                 }
                 .disabled(!PaneCommandRequirement.localSelection.allows(app))
                 Divider()
-                Button("New Folder") { app.newFolder() }
-                    .keyboardShortcut("n", modifiers: [.command, .shift])
-                    .disabled(!PaneCommandRequirement.destination(.createDirectory).allows(app))
+                let folder = CommandCatalog.newFolder
+                let file = CommandCatalog.newFile
+                Button(folder.title) { folder.run(app) }
+                    .disabled(!folder.canRun(in: app))
+                Button(file.title) { file.run(app) }
+                    .disabled(!file.canRun(in: app))
                 Button("New Project Folder…") { app.openProjectFolder() }
                     .disabled(!PaneCommandRequirement.destination(.createDirectory, local: true).allows(app))
                 Button("Rename…") { app.beginRename(app.activeFileSelection) }

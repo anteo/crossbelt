@@ -13,6 +13,40 @@ func waitForPane(_ condition: () -> Bool) async throws -> Bool {
     return true
 }
 
+@Test(arguments: ["untitled.txt", "notes", "notes.md"])
+@MainActor func newFileCanKeepOrChangeItsDefaultName(_ proposed: String) async throws {
+    let root = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let app = AppModel()
+    let pane = app.active
+    pane.navigate(to: root)
+    let loaded = try await waitForPane { !pane.isAwaitingFolder }
+    try #require(loaded)
+
+    let command = try #require(CommandCatalog.all.first { $0.id == "newFile" })
+    #expect(command.canRun(in: app))
+    let menu = FileContextMenu.make(app: app, pane: pane, items: [])
+    #expect(Array(menu.items.prefix(2).map(\.title)) == ["New Folder", "New File"])
+    command.run(app)
+
+    let editing = try await waitForPane { app.renameRequest(in: pane) != nil }
+    try #require(editing)
+    let request = try #require(app.renameRequest(in: pane))
+    let initial = root.appending(path: "untitled.txt")
+    #expect(request.url == initial)
+    #expect(pane.selection == [initial])
+    #expect(try Data(contentsOf: initial).isEmpty)
+    app.commitRename(request, name: proposed)
+
+    let final = root.appending(path: proposed == "notes" ? "notes.txt" : proposed)
+    let expectedHistory = final == initial ? "Undo New File" : "Undo Rename"
+    let finished = try await waitForPane { app.undoTitle == expectedHistory }
+    try #require(finished)
+    #expect(try Data(contentsOf: final).isEmpty)
+    #expect(app.renameRequest(in: pane) == nil)
+    #expect(FileManager.default.fileExists(atPath: initial.path) == (final == initial))
+}
+
 @Test @MainActor func marqueeSelectsItemsIntersectingAnUpwardDrag() {
     let first = URL(fileURLWithPath: "/first")
     let second = URL(fileURLWithPath: "/second")

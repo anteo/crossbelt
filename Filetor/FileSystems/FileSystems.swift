@@ -213,7 +213,8 @@ nonisolated final class FileSystems: @unchecked Sendable {
         var suffix = 1
         while true {
             try Task.checkCancellation()
-            let name = suffix == 1 ? base : "\(base) \(suffix)"
+            let stem = suffix == 1 ? base : "\(base) \(suffix)"
+            let name = folder ? stem : stem + ".txt"
             let target = directory.appending(path: name, directoryHint: folder ? .isDirectory : .notDirectory)
             do {
                 let created = try await provider.create(FileReference(target), directory: folder, contentsOf: nil)

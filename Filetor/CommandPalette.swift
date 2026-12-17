@@ -17,6 +17,11 @@ struct AppCommand: Identifiable {
     @MainActor private static func hasImage(_ app: AppModel) -> Bool { app.activeFileSelection.contains { FileTools.isImage($0) } }
     @MainActor private static func hasArchive(_ app: AppModel) -> Bool { app.activeFileSelection.contains { FileTools.isArchive($0) } }
 
+    static let newFolder = AppCommand(id: "newFolder", title: "New Folder", keys: "⇧ ⌘ N",
+                                      requirement: .destination(.createDirectory)) { $0.newFolder() }
+    static let newFile = AppCommand(id: "newFile", title: "New File", keys: "⌥ ⇧ ⌘ N",
+                                    requirement: .destination(.createFile)) { $0.newFile() }
+
     static let calculateFolderSizes = AppCommand(
         id: "calculateFolderSizes", title: "Calculate Folder Sizes", keys: "⇧ ⌘ S",
         requirement: .localSelection,
@@ -26,7 +31,8 @@ struct AppCommand: Identifiable {
     }
 
     static let all: [AppCommand] = [
-        AppCommand(id: "newFolder", title: "New Folder", keys: "⇧ ⌘ N", requirement: .destination(.createDirectory)) { $0.newFolder() },
+        newFolder,
+        newFile,
         AppCommand(id: "projectFolder", title: "New Project Folder…", requirement: .destination(.createDirectory, local: true)) { $0.openProjectFolder() },
         AppCommand(id: "archiveProject", title: "Archive Project…", requirement: .localSelection) { app in
             let selected = app.active.selectedFiles(ordered: false)

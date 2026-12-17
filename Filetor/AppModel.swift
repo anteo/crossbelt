@@ -56,12 +56,14 @@ struct PaneRenameRequest: Equatable {
     let generation: Int
     let viewMode: Int
     let url: URL
+    let defaultExtension: String?
 
-    init(_ url: URL, in pane: PaneModel) {
+    init(_ url: URL, in pane: PaneModel, defaultExtension: String? = nil) {
         paneID = pane.id
         generation = pane.navigationGeneration
         viewMode = pane.viewMode
         self.url = url
+        self.defaultExtension = defaultExtension
     }
 
     func belongs(to pane: PaneModel) -> Bool {
@@ -581,8 +583,14 @@ final class AppModel {
                 }
                 self.refresh(in: [FileReference(directory)])
                 guard let pane, pane.navigationGeneration == generation, pane.fileWriteDirectory == directory else { return }
+                let isActive = self.active === pane
+                if !folder, isActive, !pane.filter.isEmpty, !item.url.lastPathComponent.localizedCaseInsensitiveContains(pane.filter) {
+                    pane.filter = ""
+                }
                 pane.addCreated(item.url)
-                if self.active === pane { self.beginRename([item.url], in: pane) }
+                if isActive {
+                    self.beginRename([item.url], in: pane, defaultExtension: folder ? nil : item.url.pathExtension)
+                }
             } catch {
                 self?.alert = error.localizedDescription
             }
@@ -942,7 +950,7 @@ final class AppModel {
         }
     }
 
-    func beginRename(_ urls: Set<URL>, in source: PaneModel? = nil) {
+    func beginRename(_ urls: Set<URL>, in source: PaneModel? = nil, defaultExtension: String? = nil) {
         let pane = source ?? active
         guard active === pane, pane.isFolderLocation,
               urls.allSatisfy({ fileSystems.allows(.rename, at: $0) }) else { return }
@@ -953,7 +961,7 @@ final class AppModel {
         }
         guard let url = urls.first else { return }
         renameText = url.lastPathComponent
-        renameRequest = PaneRenameRequest(url, in: pane)
+        renameRequest = PaneRenameRequest(url, in: pane, defaultExtension: defaultExtension)
     }
 
     func renameRequest(in pane: PaneModel) -> PaneRenameRequest? {
@@ -1001,9 +1009,12 @@ final class AppModel {
         guard renameRequest(in: active) == request else { cancelRename(request); return }
         renameRequest = nil
         let url = request.url
-        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty, name != url.lastPathComponent else { return }
-        applyBatchRename([(url, name)], inlineRequest: request)
+        var proposed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let ext = request.defaultExtension, !proposed.isEmpty, (proposed as NSString).pathExtension.isEmpty {
+            proposed += "." + ext
+        }
+        guard !proposed.isEmpty, proposed != url.lastPathComponent else { return }
+        applyBatchRename([(url, proposed)], inlineRequest: request)
     }
 
     /// Files dropped onto a pane or folder (from the other pane, Drop Stack, Finder).

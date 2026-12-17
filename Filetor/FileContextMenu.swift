@@ -13,11 +13,11 @@ enum FileContextMenu {
             requirement.allows(app, in: pane, items: items)
         }
         if items.isEmpty {
-            if allows(.destination(.createDirectory)) {
-                menu.addItem(PaneMenuAction.item("New Folder") { app.newFolder() })
-                if allows(.localDirectory) {
-                    menu.addItem(PaneMenuAction.item("New Project Folder…") { app.openProjectFolder() })
-                }
+            for command in [CommandCatalog.newFolder, CommandCatalog.newFile] where allows(command.requirement) {
+                menu.addItem(PaneMenuAction.item(command.title) { command.run(app) })
+            }
+            if allows(.destination(.createDirectory, local: true)) {
+                menu.addItem(PaneMenuAction.item("New Project Folder…") { app.openProjectFolder() })
             }
             return
         }

@@ -626,14 +626,14 @@ func smbReplacementWorksWithoutTemporaryFilesOrUndo(move: Bool, directory: Bool)
 @Test func concurrentCreatesChooseDistinctNamesAndKeepExistingFiles() async throws {
     let root = try temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: root) }
-    let existing = root.appending(path: "untitled")
+    let existing = root.appending(path: "untitled.txt")
     try Data([1, 2, 3]).write(to: existing)
 
     async let left = FileSystems.shared.create(in: root, folder: false)
     async let right = FileSystems.shared.create(in: root, folder: false)
     let (a, b) = try await (left, right)
 
-    #expect(Set([a.url.lastPathComponent, b.url.lastPathComponent]) == ["untitled 2", "untitled 3"])
+    #expect(Set([a.url.lastPathComponent, b.url.lastPathComponent]) == ["untitled 2.txt", "untitled 3.txt"])
     #expect(try Data(contentsOf: existing) == Data([1, 2, 3]))
     #expect(try Data(contentsOf: a.url).isEmpty)
     #expect(try Data(contentsOf: b.url).isEmpty)

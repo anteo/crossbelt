@@ -26,7 +26,8 @@ struct ShortcutGroup: Identifiable {
         ShortcutGroup(title: "Files", entries: [
             ("Select All", "⌘ A"),
             ("Open", "⌘ ↓"),
-            ("New Folder", "⇧ ⌘ N"),
+            (CommandCatalog.newFolder.title, CommandCatalog.newFolder.keys),
+            (CommandCatalog.newFile.title, CommandCatalog.newFile.keys),
             ("New Project Folder", "—"),
             ("Rename", "F2"),
             ("Rename (selected file)", "Return"),
