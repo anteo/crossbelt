@@ -8,6 +8,7 @@ actor MemoryProvider: FileSystemProvider {
     nonisolated let permissions: Set<FileOperation>
     nonisolated let blocked: Set<String>
     let failWrites: Bool
+    let failDeletes: Bool
     private var files: [URL: Data] = [:]
     private var directories: Set<URL> = []
     private var links: Set<URL> = []
@@ -15,11 +16,12 @@ actor MemoryProvider: FileSystemProvider {
     private var revision = 0
 
     init(_ host: String, permissions: Set<FileOperation> = Set(FileOperation.allCases),
-         blocked: Set<String> = [], failWrites: Bool = false) {
+         blocked: Set<String> = [], failWrites: Bool = false, failDeletes: Bool = false) {
         root = URL(string: "memory://\(host)/")!
         self.permissions = permissions
         self.blocked = blocked
         self.failWrites = failWrites
+        self.failDeletes = failDeletes
         directories.insert(root)
     }
 
@@ -80,6 +82,7 @@ actor MemoryProvider: FileSystemProvider {
     }
 
     func delete(_ item: FileMutationItem) async throws {
+        if failDeletes { throw CocoaError(.fileWriteNoPermission) }
         guard item.version == String(revision) else { throw CocoaError(.fileWriteUnknown) }
         files[item.url] = nil
         revision += 1

@@ -25,6 +25,7 @@ final class TransferJob: Identifiable {
     init(title: String) { self.title = title }
 
     var failedFiles: [TransferFile] { files.filter { $0.state == .failed } }
+    var retryableFailures: [TransferFile] { failedFiles.filter(\.failureCanRetry) }
 }
 
 final class ConflictRequest: Identifiable {
@@ -145,11 +146,14 @@ final class TransferManager {
         jobs.removeAll { $0.id == job.id }
     }
 
-    /// Starts a new transfer with only the items that failed.
+    /// Retry starts a fresh attempt, so keep partial outcomes in the original job.
     func retry(_ job: TransferJob) {
-        let failed = Set(job.failedFiles.map(\.id))
-        let again = job.items.enumerated().filter { failed.contains($0.offset) }.map(\.element)
-        jobs.removeAll { $0.id == job.id }
+        guard job.isFinished else { return }
+        let retryIDs = Set(job.retryableFailures.map(\.id))
+        let again = job.items.enumerated().filter { retryIDs.contains($0.offset) }.map(\.element)
+        guard !again.isEmpty else { return }
+        job.files.removeAll { retryIDs.contains($0.id) }
+        if job.failedFiles.isEmpty { dismiss(job) }
         start(items: again, move: job.move, conflict: job.conflict)
     }
 
@@ -336,9 +340,11 @@ private struct TransferJobView: View {
                 Spacer(minLength: 0)
                 if job.isFinished {
                     if failed > 0 {
-                        Button("Retry") { manager.retry(job) }
-                            .buttonStyle(.link)
-                            .font(.system(size: 12 * s))
+                        if !job.retryableFailures.isEmpty {
+                            Button("Retry") { manager.retry(job) }
+                                .buttonStyle(.link)
+                                .font(.system(size: 12 * s))
+                        }
                         Button { manager.dismiss(job) } label: { Image(systemName: "xmark") }
                             .buttonStyle(.plain)
                             .foregroundStyle(.secondary)

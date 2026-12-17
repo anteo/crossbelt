@@ -42,6 +42,12 @@ nonisolated enum FileOperation: CaseIterable, Sendable {
     case list, read, write, createFile, createDirectory, rename, delete, trash, copy, move
 }
 
+/// The destination may already contain data from this attempt.
+nonisolated struct PartialTransferError: LocalizedError {
+    let message: String
+    var errorDescription: String? { message }
+}
+
 /// Capabilities must be cheap to query from menus. Providers enforce their
 /// actual access rights again during I/O. Directory URLs carry a trailing slash.
 nonisolated protocol FileSystemProvider: Sendable {
@@ -310,7 +316,7 @@ nonisolated final class FileSystems: @unchecked Sendable {
                     throw error
                 }
                 let message = "\(error.localizedDescription) A partial folder may remain at \(created.url.absoluteString)."
-                throw NSError(domain: "Filetor.Copy", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
+                throw PartialTransferError(message: message)
             }
             return
         }
@@ -326,9 +332,15 @@ nonisolated final class FileSystems: @unchecked Sendable {
             try await writer.create(FileReference(output), directory: false, contentsOf: staged)
         }
         if move {
-            guard !cancelled() else { throw CancellationError() }
-            try Task.checkCancellation()
-            try await delete(snapshot)
+            let path = target.isFileURL ? target.path : target.absoluteString
+            guard !cancelled(), !Task.isCancelled else {
+                throw PartialTransferError(message: "Copied to \(path). The move stopped before removing the source.")
+            }
+            do {
+                try await delete(snapshot)
+            } catch {
+                throw PartialTransferError(message: "Copied to \(path). Source deletion could not be confirmed. \(error.localizedDescription)")
+            }
         }
     }
 }

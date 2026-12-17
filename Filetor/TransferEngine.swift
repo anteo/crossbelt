@@ -31,6 +31,7 @@ nonisolated struct TransferFile: Identifiable, Equatable, Sendable {
     var done: Int64 = 0
     var state: State = .waiting
     var message: String?
+    var failureCanRetry = true
 }
 
 nonisolated struct TransferSnapshot: Sendable {
@@ -71,11 +72,12 @@ nonisolated final class TransferControl: @unchecked Sendable {
         if _files.indices.contains(i) { _files[i].state = .active }
         lock.unlock()
     }
-    func finish(_ i: Int, _ state: TransferFile.State, message: String? = nil) {
+    func finish(_ i: Int, _ state: TransferFile.State, message: String? = nil, failureCanRetry: Bool = true) {
         lock.lock()
         if _files.indices.contains(i) {
             _files[i].state = state
             _files[i].message = message
+            _files[i].failureCanRetry = failureCanRetry
             if state == .done { _files[i].done = _files[i].size }
         }
         lock.unlock()
@@ -228,7 +230,7 @@ nonisolated final class TransferEngine: @unchecked Sendable {
             } catch {
                 let message = friendly(error)
                 failures.append("\(item.src.lastPathComponent): \(message)")
-                control.finish(i, .failed, message: message)
+                control.finish(i, .failed, message: message, failureCanRetry: !(error is PartialTransferError))
             }
         }
         control.cancelRemaining()

@@ -93,6 +93,36 @@ private actor GatedExportProvider: FileSystemProvider {
     #expect(try Data(contentsOf: existing) == Data([2]))
 }
 
+@Test @MainActor func retryLeavesACommittedCopyAlone() async throws {
+    let source = MemoryProvider("retry-source", failDeletes: true)
+    let destination = MemoryProvider("retry-destination")
+    let copied = await source.seed("copied", data: Data([1]))
+    let blocked = await source.seed("occupied", data: Data([2]))
+    let alreadyThere = await destination.seed("occupied", data: Data([3]))
+    let manager = TransferManager(fileSystems: FileSystems(additional: [source, destination]))
+    manager.start(items: [(src: copied, dstDir: destination.root), (src: blocked, dstDir: destination.root)], move: true)
+    let job = try #require(manager.jobs.first)
+    let finished = try await waitForPane { job.isFinished }
+    try #require(finished)
+    #expect(job.failedFiles.count == 2)
+    #expect(job.retryableFailures.map(\.name) == ["occupied"])
+
+    manager.retry(job)
+    let retry = try #require(manager.jobs.first { $0 !== job })
+    #expect(retry.items.map(\.src) == [blocked])
+    #expect(job.failedFiles.map(\.name) == ["copied"])
+    #expect(job.retryableFailures.isEmpty)
+    let retryFinished = try await waitForPane { retry.isFinished }
+    #expect(retryFinished)
+
+    let original = await source.contents(copied)
+    let output = await destination.contents(destination.root.appending(path: "copied"))
+    let existing = await destination.contents(alreadyThere)
+    #expect(original == Data([1]))
+    #expect(output == original)
+    #expect(existing == Data([3]))
+}
+
 @Test func mergeForAllKeepsPromptingOnFileConflicts() async throws {
     let root = try temporaryDirectory()
     let fm = FileManager.default
