@@ -239,21 +239,14 @@ struct PaneFileIcon: View {
         }
 
         let url = self.url
-        let backing = NSScreen.main?.backingScaleFactor ?? 2
-        let pixels = side * backing
-        let bitmap = await Task.detached(priority: .utility) { () -> CGImage? in
-            guard !Task.isCancelled else { return nil }
-            let icon = NSWorkspace.shared.icon(forFile: url.path)
-            var rect = CGRect(x: 0, y: 0, width: pixels, height: pixels)
-            return icon.cgImage(forProposedRect: &rect, context: nil, hints: nil)
-        }.value
+        let fileImage = await PanePathIcon.image(for: url, side: side)
         guard !Task.isCancelled else { return }
-        image = bitmap.map { NSImage(cgImage: $0, size: NSSize(width: side, height: side)) }
+        image = fileImage
 
         guard preview, item?.isDirectory == false else { return }
         let step = (side / 16).rounded(.up) * 16
         let request = QLThumbnailGenerator.Request(fileAt: url, size: CGSize(width: step, height: step),
-                                                   scale: backing, representationTypes: .thumbnail)
+                                                   scale: NSScreen.main?.backingScaleFactor ?? 2, representationTypes: .thumbnail)
         if let result = try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: request),
            !Task.isCancelled {
             image = result.nsImage
@@ -266,5 +259,38 @@ struct PaneFileIcon: View {
         let preview: Bool
         let themed: Bool
         let tint: FolderTint
+    }
+}
+
+@MainActor enum PanePathIcon {
+    private static let cache: NSCache<NSString, NSImage> = {
+        let cache = NSCache<NSString, NSImage>()
+        cache.countLimit = 1024
+        return cache
+    }()
+    private static var loading: [String: Task<CGImage?, Never>] = [:]
+
+    static func image(for url: URL, side: CGFloat) async -> NSImage? {
+        let pixels = max(16, ((side * (NSScreen.main?.backingScaleFactor ?? 2)) / 16).rounded(.up) * 16)
+        let key = "\(Int(pixels)):\(url.path)"
+        if let image = cache.object(forKey: key as NSString) { return image }
+        let reader: Task<CGImage?, Never>
+        if let existing = loading[key] {
+            reader = existing
+        } else {
+            reader = Task.detached(priority: .utility) {
+                let icon = NSWorkspace.shared.icon(forFile: url.path)
+                var rect = CGRect(x: 0, y: 0, width: pixels, height: pixels)
+                return icon.cgImage(forProposedRect: &rect, context: nil, hints: nil)
+            }
+            loading[key] = reader
+        }
+        let bitmap = await reader.value
+        if let image = cache.object(forKey: key as NSString) { return image }
+        loading[key] = nil
+        guard let bitmap else { return nil }
+        let image = NSImage(cgImage: bitmap, size: NSSize(width: pixels, height: pixels))
+        cache.setObject(image, forKey: key as NSString)
+        return image
     }
 }

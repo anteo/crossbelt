@@ -466,23 +466,30 @@ struct FileTableView: NSViewRepresentable {
         private static var iconCache: [String: NSImage] = [:]
 
         static func rowIcon(for item: FileItem) -> NSImage {
-            let key: String
-            if item.isDirectory || item.isPackage || item.isLink {
-                key = "path:" + item.url.path
-            } else {
-                key = "ext:" + item.url.pathExtension.lowercased()
-            }
+            let ext = item.url.pathExtension.lowercased()
+            let key = item.isDirectory ? "folder" : "ext:" + ext
             if let cached = iconCache[key] { return cached }
-            let image: NSImage
-            if key.hasPrefix("ext:") {
-                let ext = item.url.pathExtension
-                let type = ext.isEmpty ? UTType.data : (UTType(filenameExtension: ext) ?? .data)
-                image = NSWorkspace.shared.icon(for: type)
-            } else {
-                image = NSWorkspace.shared.icon(forFile: item.url.path)
-            }
+            let type = item.isDirectory ? UTType.folder : (UTType(filenameExtension: ext) ?? .data)
+            let image = NSWorkspace.shared.icon(for: type)
             iconCache[key] = image
             return image
+        }
+
+        private func loadRowIcon(for item: FileItem, into icon: NSImageView) {
+            let themed = parent.themed
+            let tint = parent.tint
+            let side = iconSide
+            let preview = parent.previews && !item.isDirectory
+            Task { [weak icon] in
+                let style = themed ? await Task.detached(priority: .utility) { ThemedFolderIcon.style(for: item) }.value : nil
+                if let style {
+                    icon?.image = ThemedFolderIcon.image(style.theme, side: side, link: style.link, tint: tint)
+                } else if item.isDirectory || item.isPackage || item.isLink,
+                          let image = await PanePathIcon.image(for: item.url, side: side) {
+                    icon?.image = image
+                }
+                if preview, let icon { Self.loadPreview(of: item, side: side, into: icon) }
+            }
         }
 
         fileprivate var rowFont: NSFont {
@@ -521,12 +528,7 @@ struct FileTableView: NSViewRepresentable {
                 let icon = NSImageView()
                 icon.imageScaling = .scaleProportionallyUpOrDown
                 icon.image = Self.rowIcon(for: item)
-                if parent.themed, let style = ThemedFolderIcon.style(for: item) {
-                    icon.image = ThemedFolderIcon.image(style.theme, side: iconSide, link: style.link, tint: parent.tint)
-                }
-                if parent.previews, !item.isDirectory {
-                    Self.loadPreview(of: item, side: iconSide, into: icon)
-                }
+                loadRowIcon(for: item, into: icon)
                 icon.translatesAutoresizingMaskIntoConstraints = false
                 cell.addSubview(icon)
                 cell.imageView = icon
