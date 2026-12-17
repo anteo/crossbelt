@@ -122,7 +122,7 @@ nonisolated enum FolderAnalysis {
 
 extension AppModel {
     func chooseFolderAndTransfer(_ urls: Set<URL>, move: Bool) {
-        guard fileSystems.allowsTransfer(Array(urls), to: nil, move: move) else { return }
+        guard allowsTransfer(Array(urls), to: nil, move: move) else { return }
         let panel = NSOpenPanel()
         panel.canChooseFiles = false
         panel.canChooseDirectories = true

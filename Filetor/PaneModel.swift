@@ -389,10 +389,11 @@ final class PaneModel: Identifiable {
         enclosingFolderSelection = url
     }
 
-    func dragURLs(startingAt url: URL) -> [URL] {
-        let selected = selection.contains(url) ? selectedFiles(ordered: false).map(\.url) : []
-        let files = selected.contains(url) ? selected.sorted { $0.path < $1.path } : [url]
-        return fileSystems.allowsTransfer(files, to: nil, move: false) ? files : []
+    func dragURLs(startingAt item: FileItem) -> [URL] {
+        let selected = selection.contains(item.url) ? selectedFiles(ordered: false) : []
+        let files = selected.contains(where: { $0.url == item.url }) ? selected : [item]
+        let urls = files.map(\.url).sorted { $0.path < $1.path }
+        return fileSystems.allowsTransfer(urls, to: nil, move: false, knownItems: files) ? urls : []
     }
 
     func open(_ urls: Set<URL>) {

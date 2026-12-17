@@ -70,6 +70,32 @@ func waitForPane(_ condition: () -> Bool) async throws -> Bool {
     #expect(app.transfers.jobs.isEmpty)
 }
 
+@Test @MainActor func paneTransfersRejectItemsThatCannotBeStaged() async throws {
+    let source = MemoryProvider("transfer-source")
+    let destination = MemoryProvider("transfer-destination")
+    let link = await source.seed("link", data: Data(), isLink: true)
+    let package = await source.seed("bundle.app", isPackage: true)
+    let file = await source.seed("plain.txt", data: Data([1]))
+    let systems = FileSystems(additional: [source, destination])
+    let app = AppModel(fileSystems: systems)
+    app.dual = true
+    let pane = app.active
+    pane.navigate(to: source.root)
+    app.groups[1].current.navigate(to: destination.root)
+    let loaded = try await waitForPane { pane.visibleFiles().count == 3 }
+    try #require(loaded)
+
+    for url in [link, package, file] {
+        let item = try #require(pane.visibleFiles().first { $0.url == url })
+        #expect(PaneCommandRequirement.transfer(move: false).allows(app, in: pane, items: [item]) == (url == file))
+    }
+    app.dropTransfer([link, package], into: destination.root, move: false)
+    #expect(app.transfers.jobs.isEmpty)
+    for url in [link, package] {
+        await #expect(throws: CocoaError.self) { try await systems.transfer(url, into: destination.root, move: false) }
+    }
+}
+
 @Test @MainActor func manuallyCalculatedSizesAppearInTheActiveColumnAndAreClearedOnReload() async throws {
     let root = try temporaryDirectory()
     let fm = FileManager.default

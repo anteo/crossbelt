@@ -88,9 +88,12 @@ nonisolated struct FileSystems: Sendable {
         item.isDirectory ? allows(.list, at: item.url) : item.url.isFileURL && allows(.read, at: item.url)
     }
 
-    func allowsTransfer(_ urls: [URL], to directory: URL?, move: Bool) -> Bool {
+    func allowsTransfer(_ urls: [URL], to directory: URL?, move: Bool, knownItems: [FileItem] = []) -> Bool {
         guard !urls.isEmpty else { return false }
         if let directory, !allows(.write, at: directory) { return false }
+        guard knownItems.allSatisfy({ item in
+            (item.url.isFileURL && directory?.isFileURL != false) || Self.canStage(item)
+        }) else { return false }
         return urls.allSatisfy { url in
             guard allows(.read, at: url), allows(move ? .move : .copy, at: url),
                   !move || allows(.delete, at: url) else { return false }
@@ -110,6 +113,8 @@ nonisolated struct FileSystems: Sendable {
             return true
         }
     }
+
+    private static func canStage(_ item: FileItem) -> Bool { !item.isLink && !item.isPackage }
 
     private func require(_ operation: FileOperation, at url: URL) throws -> any FileSystemProvider {
         guard let provider = provider(for: url), allows(operation, at: url) else { throw CocoaError(.featureUnsupported) }
@@ -210,7 +215,7 @@ nonisolated struct FileSystems: Sendable {
               let reader = provider(for: source), let writer = provider(for: directory),
               Self.validName(source.lastPathComponent) else { throw CocoaError(.featureUnsupported) }
         let item = try await reader.item(FileReference(source))
-        guard item.url == source, item.name == source.lastPathComponent, !item.isLink, !item.isPackage,
+        guard item.url == source, item.name == source.lastPathComponent, Self.canStage(item),
               !item.isDirectory || !move,
               allows(item.isDirectory ? .createDirectory : .createFile, at: directory) else {
             throw CocoaError(.featureUnsupported)

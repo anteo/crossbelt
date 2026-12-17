@@ -10,6 +10,8 @@ actor MemoryProvider: FileSystemProvider {
     let failWrites: Bool
     private var files: [URL: Data] = [:]
     private var directories: Set<URL> = []
+    private var links: Set<URL> = []
+    private var packages: Set<URL> = []
     private var revision = 0
 
     init(_ host: String, permissions: Set<FileOperation> = Set(FileOperation.allCases),
@@ -26,10 +28,12 @@ actor MemoryProvider: FileSystemProvider {
     }
 
     @discardableResult
-    func seed(_ path: String, data: Data? = nil) -> URL {
+    func seed(_ path: String, data: Data? = nil, isLink: Bool = false, isPackage: Bool = false) -> URL {
         let url = root.appending(path: path, directoryHint: data == nil ? .isDirectory : .notDirectory)
         if let data { files[url] = data }
         else { directories.insert(url) }
+        if isLink { links.insert(url) }
+        if isPackage { packages.insert(url) }
         revision += 1
         return url
     }
@@ -39,7 +43,8 @@ actor MemoryProvider: FileSystemProvider {
     func item(_ reference: FileReference) throws -> FileItem {
         let url = reference.url
         guard directories.contains(url) || files[url] != nil else { throw CocoaError(.fileReadNoSuchFile) }
-        return FileItem(reference: reference, isDirectory: directories.contains(url), size: Int64(files[url]?.count ?? 0))
+        return FileItem(reference: reference, isDirectory: directories.contains(url), isPackage: packages.contains(url),
+                        isLink: links.contains(url), size: Int64(files[url]?.count ?? 0))
     }
 
     func list(_ directory: FileReference, hidden: Bool, unlessUnchanged: Int?) throws -> FolderListing? {

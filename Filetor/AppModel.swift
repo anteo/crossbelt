@@ -870,8 +870,19 @@ final class AppModel {
         let items = urls
             .filter { $0 != dir && !(move && $0.deletingLastPathComponent() == dir) }
             .map { (src: $0, dstDir: dir) }
-        guard fileSystems.allowsTransfer(items.map(\.src), to: dir, move: move) else { return }
+        guard allowsTransfer(items.map(\.src), to: dir, move: move) else { return }
         transfers.start(items: items, move: move)
+    }
+
+    func allowsTransfer(_ urls: [URL], to directory: URL?, move: Bool) -> Bool {
+        if directory?.isFileURL != false && urls.allSatisfy(\.isFileURL) {
+            return fileSystems.allowsTransfer(urls, to: directory, move: move)
+        }
+        let requested = Set(urls)
+        let knownItems = groups.flatMap { group in
+            group.current.visibleFiles(ordered: false).filter { requested.contains($0.url) }
+        }
+        return fileSystems.allowsTransfer(urls, to: directory, move: move, knownItems: knownItems)
     }
 
     func transferIntoActivePane(_ urls: [URL], move: Bool) {

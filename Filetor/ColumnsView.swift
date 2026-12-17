@@ -72,7 +72,7 @@ struct ColumnsView: View, FilePaneCommandTarget {
                             select(item, in: index, modifiers: modifiers, ordered: items)
                         },
                         open: { pane.open([item.url]) },
-                        dragURLs: { pane.dragURLs(startingAt: item.url) },
+                        dragURLs: { pane.dragURLs(startingAt: item) },
                         fileDrop: FilePaneDrop(app: app, pane: pane, item: item, column: writeDirectory, isCurrent: isCurrentView),
                         isCurrent: isCurrentView,
                         makeMenu: {

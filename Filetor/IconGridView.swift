@@ -48,7 +48,7 @@ struct IconGridView: View, FilePaneCommandTarget {
                     select(item, modifiers: modifiers, in: entries)
                 },
                 open: { pane.open([item.url]) },
-                dragURLs: { pane.dragURLs(startingAt: item.url) },
+                dragURLs: { pane.dragURLs(startingAt: item) },
                 fileDrop: FilePaneDrop(app: app, pane: pane, item: item, isCurrent: isCurrent),
                 isCurrent: isCurrent,
                 makeMenu: {

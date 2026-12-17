@@ -31,14 +31,14 @@ enum PaneCommandRequirement {
         case .open:
             !files.isEmpty && files.allSatisfy { systems.canOpen($0) }
         case .duplicate:
-            destination.map { systems.allowsTransfer(urls, to: $0, move: false) } ?? false
+            destination.map { systems.allowsTransfer(urls, to: $0, move: false, knownItems: files) } ?? false
         case .archiveOutput(let operation):
             destination.map { $0.isFileURL && systems.allows(operation, at: $0) } == true &&
                 !urls.isEmpty && urls.allSatisfy { $0.isFileURL && systems.allows(.read, at: $0) }
         case .chooseTransfer(let move):
-            systems.allowsTransfer(urls, to: nil, move: move)
+            systems.allowsTransfer(urls, to: nil, move: move, knownItems: files)
         case .transfer(let move):
-            app.transferDestination(from: pane).map { systems.allowsTransfer(urls, to: $0, move: move) } ?? false
+            app.transferDestination(from: pane).map { systems.allowsTransfer(urls, to: $0, move: move, knownItems: files) } ?? false
         }
     }
 }
@@ -133,8 +133,9 @@ final class FilePaneCommands: NSObject, QLPreviewPanelDataSource, QLPreviewPanel
     @discardableResult
     func writeSelection(to pasteboard: NSPasteboard) -> Bool {
         guard let target = target?() else { return false }
-        let urls = selectedFiles.map(\.url)
-        guard target.pane.fileSystems.allowsTransfer(urls, to: nil, move: false) else { return false }
+        let files = selectedFiles
+        let urls = files.map(\.url)
+        guard target.pane.fileSystems.allowsTransfer(urls, to: nil, move: false, knownItems: files) else { return false }
         pasteboard.clearContents()
         return pasteboard.writeObjects(urls.map(PaneFilePasteboard.writer))
     }
@@ -235,16 +236,16 @@ struct FilePaneDrop {
         guard isCurrent() else { return [] }
         let urls = PaneFilePasteboard.read(from: info.draggingPasteboard)
         if NSEvent.modifierFlags.contains(.command), info.draggingSourceOperationMask.contains(.move) {
-            return app.fileSystems.allowsTransfer(urls, to: directory, move: true) ? .move : []
+            return app.allowsTransfer(urls, to: directory, move: true) ? .move : []
         }
         return info.draggingSourceOperationMask.contains(.copy) &&
-            app.fileSystems.allowsTransfer(urls, to: directory, move: false) ? .copy : []
+            app.allowsTransfer(urls, to: directory, move: false) ? .copy : []
     }
 
     @discardableResult
     func receive(from pasteboard: NSPasteboard, move: Bool) -> Bool {
         let urls = PaneFilePasteboard.read(from: pasteboard)
-        guard isCurrent(), app.fileSystems.allowsTransfer(urls, to: directory, move: move) else { return false }
+        guard isCurrent(), app.allowsTransfer(urls, to: directory, move: move) else { return false }
         app.dropTransfer(urls, into: directory, move: move)
         return true
     }

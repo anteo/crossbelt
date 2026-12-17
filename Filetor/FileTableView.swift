@@ -458,9 +458,10 @@ struct FileTableView: NSViewRepresentable {
 
         /// Lets files be dragged out of the list (Drop Stack, Finder, other apps).
         func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? {
-            guard isCurrent, items.indices.contains(row),
-                  pane.fileSystems.allowsTransfer([items[row].url], to: nil, move: false) else { return nil }
-            return PaneFilePasteboard.writer(items[row].url)
+            guard isCurrent, items.indices.contains(row) else { return nil }
+            let item = items[row]
+            guard pane.fileSystems.allowsTransfer([item.url], to: nil, move: false, knownItems: [item]) else { return nil }
+            return PaneFilePasteboard.writer(item.url)
         }
 
         /// Icons are remembered: asking the system for a file's icon reads the disk, and on a slow or sleeping
