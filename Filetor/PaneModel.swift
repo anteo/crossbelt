@@ -520,6 +520,8 @@ final class PaneModel: Identifiable {
 
     func showSaved(_ search: SavedSearch) {
         showFolder()
+        navigationGeneration += 1
+        resetFileViewState()
         savedSearchID = search.id
         tagFilter = search.name
         tagResults = []
@@ -530,6 +532,8 @@ final class PaneModel: Identifiable {
 
     func showTag(_ name: String) {
         showFolder()
+        navigationGeneration += 1
+        resetFileViewState()
         savedSearchID = nil
         let onNetwork = (try? currentURL.resourceValues(forKeys: [.volumeIsLocalKey]))?.volumeIsLocal == false
         tagScanRoot = onNetwork ? currentURL : nil
@@ -541,6 +545,10 @@ final class PaneModel: Identifiable {
     }
 
     func clearTag() {
+        if tagFilter != nil {
+            navigationGeneration += 1
+            resetFileViewState()
+        }
         tagTask?.cancel()
         tagFilter = nil
         savedSearchID = nil

@@ -73,7 +73,10 @@ final class AppModel {
         showSearchPopup = true
     }
     var showSearchPopup = false
-    var showGoTo = false
+    var showGoTo = false {
+        didSet { if showGoTo != oldValue { goToSession = UUID() } }
+    }
+    @ObservationIgnored private var goToSession = UUID()
     /// The list of running and failed transfers, opened from the toolbar indicator.
     var showTransfers = false
     func openGoTo() {
@@ -322,6 +325,30 @@ final class AppModel {
 
     func reloadActivePane() {
         active.reloadCurrentLocation()
+    }
+
+    @discardableResult
+    func connect(_ destination: NetworkBrowser.Destination, in pane: PaneModel, fromGoTo: Bool = false) -> Bool {
+        guard !fromGoTo || showGoTo else { return false }
+        let session = fromGoTo ? goToSession : nil
+        let generation = pane.navigationGeneration
+        let directory = pane.fileDirectory
+        return network.connect(destination) { [weak self, weak pane] result in
+            guard let self else { return }
+            if let session {
+                guard self.showGoTo, self.goToSession == session else { return }
+                self.dismissFileOverlay(\.showGoTo)
+            }
+            // macOS may still mount a share after the initiating panel has gone away.
+            guard let pane, pane.navigationGeneration == generation, pane.fileDirectory == directory,
+                  self.groups.contains(where: { $0.tabs.contains { $0 === pane } }),
+                  !fromGoTo || self.active === pane else { return }
+            switch result {
+            case .mounted(let url): pane.navigate(to: url)
+            case .failed(let message): self.alert = message
+            case .noMountPoint: break
+            }
+        }
     }
 
     func copyPath() {

@@ -244,9 +244,9 @@ struct NetworkListView: View {
     }
 
     private func connect(_ server: NetworkServer) {
-        guard canConnect else { return }
+        guard canConnect, pane.location === location else { return }
         app.activate(pane)
         location.viewState.selectedID = server.id
-        location.connect(server, in: pane)
+        app.connect(.server(server), in: pane)
     }
 }

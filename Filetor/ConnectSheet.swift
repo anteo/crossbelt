@@ -48,8 +48,7 @@ struct ConnectSheet: View {
     private func connect() {
         let text = address.trimmingCharacters(in: .whitespaces)
         guard let url = URL(string: text), url.scheme != nil else { return }
-        let pane = app.active
-        guard app.network.connect(address: url, onMounted: { [weak pane] url in pane?.navigate(to: url) }) else {
+        guard app.connect(.address(url), in: app.active) else {
             app.alert = "Another connection is in progress."
             return
         }

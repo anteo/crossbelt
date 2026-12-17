@@ -16,12 +16,22 @@ struct NetworkServer: Identifiable, Hashable {
 /// Finds file servers on the local network (Bonjour) so they can be listed under Shared and mounted with a click.
 @Observable
 final class NetworkBrowser: NSObject, NetServiceBrowserDelegate, NetServiceDelegate {
+    enum Destination {
+        case server(NetworkServer)
+        case address(URL)
+    }
+
+    enum ConnectionResult {
+        case mounted(URL)
+        case failed(String)
+        case noMountPoint
+    }
+
     private(set) var servers: [NetworkServer] = []
     /// Name of the server being resolved or mounted.
     private(set) var connecting: String?
     /// The first search of the network has finished.
     private(set) var searched = false
-    var onError: ((String) -> Void)?
     @ObservationIgnored private let ownName = Host.current().localizedName ?? ProcessInfo.processInfo.hostName
 
     @ObservationIgnored private var browsers: [NetServiceBrowser] = []
@@ -29,7 +39,7 @@ final class NetworkBrowser: NSObject, NetServiceBrowserDelegate, NetServiceDeleg
     @ObservationIgnored private var scanned: [String: NetworkServer] = [:]
     @ObservationIgnored private var scanTask: Task<Void, Never>?
     @ObservationIgnored private var resolving: NetService?
-    @ObservationIgnored private var onMounted: ((URL) -> Void)?
+    @ObservationIgnored private var connectionFinished: ((ConnectionResult) -> Void)?
 
     var isEnabled: Bool { UserDefaults.standard.object(forKey: "networkSearch") as? Bool ?? true }
 
@@ -60,11 +70,24 @@ final class NetworkBrowser: NSObject, NetServiceBrowserDelegate, NetServiceDeleg
         startScanning()
     }
 
+    @discardableResult
+    func connect(_ destination: Destination, completion: @escaping (ConnectionResult) -> Void) -> Bool {
+        guard connecting == nil else { return false }
+        connectionFinished = completion
+        switch destination {
+        case .server(let server):
+            connecting = server.name
+            resolveAndMount(server)
+        case .address(let address):
+            let name = address.host ?? address.absoluteString
+            connecting = name
+            mount(address, name: name)
+        }
+        return true
+    }
+
     /// Resolves the host name of the server, then macOS mounts it (and asks for the login).
-    func connect(_ server: NetworkServer, onMounted: @escaping (URL) -> Void) {
-        guard connecting == nil else { return }
-        self.onMounted = onMounted
-        connecting = server.name
+    private func resolveAndMount(_ server: NetworkServer) {
         if let host = server.host, let url = URL(string: "smb://\(host)") {
             mount(url, name: server.name)
             return
@@ -73,17 +96,6 @@ final class NetworkBrowser: NSObject, NetServiceBrowserDelegate, NetServiceDeleg
         svc.delegate = self
         resolving = svc
         svc.resolve(withTimeout: 6)
-    }
-
-    /// Connects to an address typed by the user (a server that does not announce itself on the network).
-    @discardableResult
-    func connect(address: URL, onMounted: @escaping (URL) -> Void) -> Bool {
-        guard connecting == nil else { return false }
-        let name = address.host ?? address.absoluteString
-        self.onMounted = onMounted
-        connecting = name
-        mount(address, name: name)
-        return true
     }
 
     /// Mounts the share without opening a Finder window; macOS asks for the login itself.
@@ -102,11 +114,12 @@ final class NetworkBrowser: NSObject, NetServiceBrowserDelegate, NetServiceDeleg
     }
 
     private func finishConnection(at url: URL? = nil, error: String? = nil) {
-        let mounted = onMounted
-        onMounted = nil
+        let complete = connectionFinished
+        connectionFinished = nil
         connecting = nil
-        if let url { mounted?(url) }
-        else if let error { onError?(error) }
+        if let url { complete?(.mounted(url)) }
+        else if let error { complete?(.failed(error)) }
+        else { complete?(.noMountPoint) }
     }
 
     // MARK: Address scan (servers that do not announce themselves)

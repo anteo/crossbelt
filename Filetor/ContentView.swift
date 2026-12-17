@@ -137,7 +137,6 @@ struct ContentView: View {
         .modifier(AppAlerts(app: app))
         .task { await app.restoreSession() }
         .task {
-            app.network.onError = { app.alert = $0 }
             app.network.start()
             app.downloadSorter.onMoved = { text, undo in
                 app.sortUndo = undo

@@ -61,13 +61,6 @@ final class NetworkPane: PaneLocation {
     override func goBack(in pane: PaneModel) { pane.showFolder() }
     override func goForward(in pane: PaneModel) {}
     override func reload(in pane: PaneModel) { browser.refresh() }
-
-    func connect(_ server: NetworkServer, in pane: PaneModel) {
-        browser.connect(server) { [weak self, weak pane] url in
-            guard let self, let pane, pane.location === self else { return }
-            pane.navigate(to: url)
-        }
-    }
 }
 
 @Observable
