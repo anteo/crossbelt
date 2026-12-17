@@ -160,6 +160,7 @@ The builds are not signed with a paid Apple Developer account, so macOS drops th
 3. Select the Filetor scheme and press Run (⌘R).
 
 Run the `FiletorTests` target from the Filetor scheme with Product > Test (⌘U).
+To build and install a Debug copy to `/Applications/Filetor.app`, run `make install`.
 
 ## Privacy
 
