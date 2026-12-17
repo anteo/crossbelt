@@ -1,6 +1,61 @@
 import SwiftUI
 import AppKit
 
+nonisolated enum GoToInput {
+    case location(URL)
+    case server(URL?)
+
+    init(_ text: String, from folder: URL?, using fileSystems: FileSystems) {
+        var path = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if path.count >= 2, (path.hasPrefix("\"") && path.hasSuffix("\"")) || (path.hasPrefix("'") && path.hasSuffix("'")) {
+            path = String(path.dropFirst().dropLast())
+        }
+        if path.range(of: "^[A-Za-z][A-Za-z0-9+.-]*://", options: .regularExpression) != nil {
+            let address = URL(string: path)
+            if let address, fileSystems.handles(address) {
+                self = .location(address.path.isEmpty ? FileReference(address).root ?? address : address)
+            } else {
+                self = .server(address.flatMap { $0.host?.isEmpty == false ? $0 : nil })
+            }
+            return
+        }
+        if let folder, !folder.isFileURL, let root = FileReference(folder).root {
+            let start = path.hasPrefix("/") ? [] : folder.pathComponents.filter { $0 != "/" }
+            var components = start
+            for component in path.split(separator: "/") {
+                switch component {
+                case ".": continue
+                case "..": if !components.isEmpty { components.removeLast() }
+                default: components.append(String(component))
+                }
+            }
+            let url = root.appending(path: components.joined(separator: "/"),
+                                     directoryHint: path.hasSuffix("/") ? .isDirectory : .notDirectory)
+            self = .location(components.isEmpty ? root : url)
+        } else {
+            self = .location(URL(filePath: (path as NSString).expandingTildeInPath,
+                                 directoryHint: path.hasSuffix("/") ? .isDirectory : .notDirectory))
+        }
+    }
+
+    var location: URL? {
+        if case .location(let url) = self { return url }
+        return nil
+    }
+
+    static func directoryURL(_ url: URL) -> URL {
+        guard !url.isFileURL, !url.hasDirectoryPath, var parts = URLComponents(url: url, resolvingAgainstBaseURL: true) else { return url }
+        parts.percentEncodedPath += "/"
+        return parts.url ?? url
+    }
+
+    static func entry(at url: URL, using fileSystems: FileSystems) async -> FileItem? {
+        if let item = try? await fileSystems.item(at: url) { return item }
+        guard !url.isFileURL, !url.hasDirectoryPath, !Task.isCancelled else { return nil }
+        return try? await fileSystems.item(at: directoryURL(url))
+    }
+}
+
 /// One popup for ⇧⌘G and Connect to Server: a path opens a folder (or a file's folder with the file selected),
 /// an address such as smb://server/share connects to the server.
 struct GoToFolderPopup: View {
@@ -63,53 +118,35 @@ struct GoToFolderPopup: View {
 
     private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-    /// The text starts with `scheme://`: it is a server address, not a path.
-    private var hasScheme: Bool {
-        trimmed.range(of: "^[A-Za-z][A-Za-z0-9+.-]*://", options: .regularExpression) != nil
-    }
+    private var input: GoToInput { GoToInput(trimmed, from: app.active.fileDirectory, using: app.fileSystems) }
+    private var isServerInput: Bool { input.location == nil }
 
     /// A complete address (scheme and host), or nil while it is still being typed.
     private var serverAddress: String? {
-        guard hasScheme, let url = URL(string: trimmed), let host = url.host, !host.isEmpty else { return nil }
-        return trimmed
+        if case .server(let address) = input { return address?.absoluteString }
+        return nil
     }
 
     /// Nothing typed yet: the recent list and the guide are shown.
     private var untouched: Bool { text == initialText || trimmed.isEmpty }
 
-    /// The typed text as a path: quotes removed, ~ expanded.
-    private var typedPath: String {
-        var t = trimmed
-        if t.count >= 2, (t.hasPrefix("\"") && t.hasSuffix("\"")) || (t.hasPrefix("'") && t.hasSuffix("'")) {
-            t = String(t.dropFirst().dropLast())
-        }
-        return (t as NSString).expandingTildeInPath
-    }
-
     /// Folder being typed in, and the start of the name after the last slash.
     private var split: (dir: URL, prefix: String) {
-        let path = typedPath
-        if path.isEmpty || path.hasSuffix("/") { return (URL(filePath: path.isEmpty ? "/" : path, directoryHint: .isDirectory), "") }
-        let url = URL(filePath: path, directoryHint: .notDirectory)
-        return (url.deletingLastPathComponent(), url.lastPathComponent)
+        guard let url = input.location else { return (app.active.currentURL, "") }
+        if url.hasDirectoryPath { return (url, "") }
+        return (GoToInput.directoryURL(url.deletingLastPathComponent()), url.lastPathComponent)
     }
 
     private var directoryQuery: DirectoryQuery? {
-        guard !hasScheme, !untouched else { return nil }
+        guard input.location != nil, !untouched else { return nil }
         let (directory, prefix) = split
         return DirectoryQuery(directory: directory, showHidden: prefix.hasPrefix("."))
     }
 
-    nonisolated private static func readDirectory(_ query: DirectoryQuery) -> [Entry] {
-        guard let urls = try? FileManager.default.contentsOfDirectory(
-            at: query.directory, includingPropertiesForKeys: [.isDirectoryKey],
-            options: query.showHidden ? [] : [.skipsHiddenFiles]) else { return [] }
-        var entries: [Entry] = []
-        entries.reserveCapacity(urls.count)
-        for url in urls {
-            if Task.isCancelled { return [] }
-            entries.append(Entry(url: url, isFolder: (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true))
-        }
+    nonisolated private static func readDirectory(_ query: DirectoryQuery, using fileSystems: FileSystems) async -> [Entry] {
+        guard let listing = try? await fileSystems.list(query.directory, hidden: query.showHidden),
+              listing.error == nil, !Task.isCancelled else { return [] }
+        let entries = listing.items.map { Entry(url: $0.url, isFolder: $0.isDirectory) }
         return entries.sorted {
             if $0.isFolder != $1.isFolder { return $0.isFolder }
             return $0.url.lastPathComponent.lowercased() < $1.url.lastPathComponent.lowercased()
@@ -124,7 +161,9 @@ struct GoToFolderPopup: View {
 
     private func loadSuggestions(for query: DirectoryQuery) async {
         if directorySnapshot?.query == query { return }
-        let worker = Task.detached(priority: .userInitiated) { Self.readDirectory(query) }
+        let worker = Task.detached(priority: .userInitiated) { [fileSystems = app.fileSystems] in
+            await Self.readDirectory(query, using: fileSystems)
+        }
         let entries = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
         guard !Task.isCancelled, app.showGoTo, directoryQuery == query else { return }
         directorySnapshot = (query, entries)
@@ -135,6 +174,11 @@ struct GoToFolderPopup: View {
 
     private func abbreviated(_ path: String) -> String {
         (path as NSString).abbreviatingWithTildeInPath
+    }
+
+    private func displayPath(_ url: URL, isFolder: Bool) -> String {
+        let path = url.isFileURL ? abbreviated(url.path) : url.absoluteString
+        return isFolder && !path.hasSuffix("/") ? path + "/" : path
     }
 
     /// `host/share` instead of `smb://host/share`.
@@ -152,7 +196,7 @@ struct GoToFolderPopup: View {
     // MARK: Rows
 
     private var rows: [Row] {
-        if hasScheme {
+        if case .server = input {
             var out: [Row] = []
             if let address = serverAddress {
                 out.append(Row(id: "connect:" + address, icon: "link", tinted: true, title: "Connect to \(serverTitle(address))",
@@ -166,6 +210,7 @@ struct GoToFolderPopup: View {
             return out
         }
         if untouched {
+            if !trimmed.isEmpty && input.location?.isFileURL == false { return [] }
             var out: [Row] = []
             for p in recentFolders.prefix(3) {
                 let url = URL(filePath: p, directoryHint: .isDirectory)
@@ -177,9 +222,9 @@ struct GoToFolderPopup: View {
         }
         guard let directorySnapshot, directorySnapshot.query == directoryQuery else { return [] }
         return Self.suggestions(in: directorySnapshot.entries, prefix: split.prefix).map { e in
-            Row(id: "entry:" + e.url.path, icon: e.isFolder ? "folder.fill" : "doc", tinted: e.isFolder,
+            Row(id: "entry:" + e.url.absoluteString, icon: e.isFolder ? "folder.fill" : "doc", tinted: e.isFolder,
                 title: e.url.lastPathComponent, kind: e.isFolder ? "Folder" : "File",
-                action: .folder(e.url), completion: abbreviated(e.url.path) + (e.isFolder ? "/" : ""))
+                action: .folder(e.url), completion: displayPath(e.url, isFolder: e.isFolder))
         }
     }
 
@@ -201,19 +246,18 @@ struct GoToFolderPopup: View {
                                 session: app.goToSession, paneID: pane.id, generation: pane.navigationGeneration)
     }
 
-    nonisolated private static func existingEntry(at url: URL) -> Entry? {
-        var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) else { return nil }
-        return Entry(url: url, isFolder: isDirectory.boolValue)
-    }
-
     private func resolve(_ intent: PathIntent) async {
-        let worker = Task.detached(priority: .userInitiated) { () -> Entry? in
-            if let exact = Self.existingEntry(at: intent.url) { return exact }
+        let worker = Task.detached(priority: .userInitiated) { [fileSystems = app.fileSystems] () -> Entry? in
+            if let exact = await GoToInput.entry(at: intent.url, using: fileSystems) {
+                return Entry(url: exact.url, isFolder: exact.isDirectory)
+            }
             guard !Task.isCancelled else { return nil }
-            if let fallback = intent.fallback { return Self.existingEntry(at: fallback) }
+            if let fallback = intent.fallback {
+                guard let item = await GoToInput.entry(at: fallback, using: fileSystems) else { return nil }
+                return Entry(url: item.url, isFolder: item.isDirectory)
+            }
             if let query = intent.query {
-                let matches = Self.suggestions(in: Self.readDirectory(query), prefix: intent.prefix)
+                let matches = Self.suggestions(in: await Self.readDirectory(query, using: fileSystems), prefix: intent.prefix)
                 if matches.indices.contains(intent.index) { return matches[intent.index] }
             }
             return nil
@@ -229,10 +273,12 @@ struct GoToFolderPopup: View {
             return
         }
         if result.isFolder {
-            recentFoldersRaw = remember(recentFoldersRaw, adding: result.url.standardizedFileURL.path)
+            if result.url.isFileURL {
+                recentFoldersRaw = remember(recentFoldersRaw, adding: result.url.standardizedFileURL.path)
+            }
             pane.navigate(to: result.url)
         } else {
-            pane.navigate(to: result.url.deletingLastPathComponent(), selecting: result.url.standardizedFileURL)
+            pane.navigate(to: GoToInput.directoryURL(result.url.deletingLastPathComponent()), selecting: result.url)
         }
         close()
     }
@@ -258,12 +304,11 @@ struct GoToFolderPopup: View {
 
     private func submit(_ list: [Row]) {
         if isBusy { return }
-        if hasScheme {
+        guard case .location(let exact) = input else {
             if let address = serverAddress { connect(address) } else { message = "Add a server name" }
             return
         }
-        if typedPath.isEmpty { message = "Type a path or server address"; return }
-        let exact = URL(filePath: typedPath, directoryHint: .notDirectory)
+        if trimmed.isEmpty { message = "Type a path or server address"; return }
         if untouched {
             if list.indices.contains(index) { run(list[index].action) } else { go(to: exact) }
             return
@@ -284,7 +329,7 @@ struct GoToFolderPopup: View {
     // MARK: View
 
     private var returnHint: String {
-        if hasScheme { return "Connect" }
+        if case .server = input { return "Connect" }
         if untouched { return "Go or connect" }
         return "Go"
     }
@@ -339,7 +384,7 @@ struct GoToFolderPopup: View {
                 .onTapGesture { app.dismissFileOverlay(\.showGoTo) }
             VStack(spacing: 0) {
                 HStack(spacing: 12) {
-                    Image(systemName: hasScheme ? "server.rack" : "folder").foregroundStyle(.secondary)
+                    Image(systemName: isServerInput ? "server.rack" : "folder").foregroundStyle(.secondary)
                     TextField("Path or server address", text: $text)
                         .textFieldStyle(.plain)
                         .font(.system(size: 16 * s))
@@ -438,7 +483,7 @@ struct GoToFolderPopup: View {
                         HStack(spacing: 6) { key("esc"); Text("Close") }
                     } else {
                         HStack(spacing: 6) { key("↩"); Text(returnHint) }
-                        if !hasScheme { HStack(spacing: 6) { key("tab"); Text("Complete") } }
+                        if !isServerInput { HStack(spacing: 6) { key("tab"); Text("Complete") } }
                         HStack(spacing: 6) { key("esc"); Text("Close") }
                     }
                     Spacer(minLength: 0)
@@ -462,8 +507,8 @@ struct GoToFolderPopup: View {
         .onAppear {
             let prefill = app.goToPrefill
             app.goToPrefill = nil
-            let folder = app.active.fileDirectory.map { abbreviated($0.path) }
-            initialText = prefill ?? folder.map { $0.hasSuffix("/") ? $0 : $0 + "/" } ?? ""
+            let folder = app.active.fileDirectory.map { displayPath($0, isFolder: true) }
+            initialText = prefill ?? folder ?? ""
             text = initialText
             // Let the menu key equivalent finish dispatching before focusing the new field.
             DispatchQueue.main.async {

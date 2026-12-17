@@ -11,12 +11,18 @@ nonisolated struct FileReference: Hashable, Sendable {
         if url.isFileURL { return LocalFileSystem.rootURL }
         guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: true),
               parts.scheme != nil, parts.host != nil, parts.user == nil, parts.password == nil,
-              parts.query == nil, parts.fragment == nil, parts.path.hasPrefix("/") else { return nil }
+              parts.query == nil, parts.fragment == nil,
+              parts.path.isEmpty || parts.path.hasPrefix("/") else { return nil }
         parts.path = "/"
         return parts.url
     }
 
-    var path: String { url.isFileURL ? url.standardizedFileURL.path : url.path }
+    var path: String {
+        if url.isFileURL { return url.standardizedFileURL.path }
+        let path = url.path
+        if path.isEmpty { return "/" }
+        return path.count > 1 && path.hasSuffix("/") ? String(path.dropLast()) : path
+    }
 
     func sameLocation(as other: URL) -> Bool {
         guard let root, root == FileReference(other).root else { return false }
@@ -80,6 +86,8 @@ nonisolated struct FileSystems: Sendable {
         return providers[root]
     }
 
+    func handles(_ url: URL) -> Bool { provider(for: url) != nil }
+
     func allows(_ operation: FileOperation, at url: URL) -> Bool {
         provider(for: url)?.capabilities(at: FileReference(url)).contains(operation) == true
     }
@@ -135,6 +143,14 @@ nonisolated struct FileSystems: Sendable {
             }
         }
         return listing
+    }
+
+    func item(at url: URL) async throws -> FileItem {
+        guard let provider = provider(for: url) else { throw CocoaError(.featureUnsupported) }
+        let item = try await provider.item(FileReference(url))
+        guard item.reference.sameLocation(as: url) else { throw CocoaError(.fileReadCorruptFile) }
+        guard allows(item.isDirectory ? .list : .read, at: item.url) else { throw CocoaError(.fileReadNoPermission) }
+        return item
     }
 
     private static func validName(_ name: String) -> Bool {
