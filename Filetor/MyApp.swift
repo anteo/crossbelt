@@ -159,7 +159,7 @@ struct FiletorCommands: Commands {
 
     private func commandButton(_ command: AppCommand, context: CommandContext) -> some View {
         Button {
-            command.perform(in: CommandContext.focused(context.app))
+            performMenuCommand(command, in: CommandContext.focused(context.app))
         } label: {
             if command.state?(context) == true {
                 Label(command.title(in: context), systemImage: "checkmark")
@@ -169,5 +169,18 @@ struct FiletorCommands: Commands {
         }
         .keyboardShortcut(command.menuShortcut)
         .disabled(!command.canRun(in: context))
+    }
+
+    private func performMenuCommand(_ command: AppCommand, in context: CommandContext) {
+        if let binding = command.menuBinding, binding.scope == .pane,
+           let event = NSApp.currentEvent, event.type == .keyDown, binding.matches(event) {
+            let responder = NSApp.keyWindow?.firstResponder
+            if let editor = responder as? NSTextView {
+                editor.keyDown(with: event)
+                return
+            }
+            guard responder is PaneContentResponder, context.app.canFocusContent(of: context.pane) else { return }
+        }
+        command.perform(in: context)
     }
 }

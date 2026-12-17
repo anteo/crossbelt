@@ -10,6 +10,8 @@ import Testing
 
     #expect(CommandCatalog["back"].shortcuts.map(\.text) == ["⌘ ←", "⌘ ["])
     #expect(CommandCatalog["rename"].shortcuts.map(\.text) == ["F2", "Return"])
+    #expect(CommandCatalog["open"].menuBinding?.text == "⌘ ↓")
+    #expect(CommandCatalog["open"].menuBinding?.scope == .pane)
     #expect(CommandCatalog["connectToServer"].shortcuts.first?.scope == .network)
     #expect(CommandCatalog["copyToClipboard"].keys == "⌘ C")
     #expect(CommandCatalog["copyToPane"].keys == "F5")

@@ -17,14 +17,16 @@ struct CommandShortcut {
     let scope: Scope
     let keyCodes: [UInt16]
     let nonLatinKeyCode: UInt16?
+    let showsInMenu: Bool
 
     init(_ key: KeyEquivalent, _ modifiers: EventModifiers = .command, scope: Scope = .menu,
-         keyCodes: [UInt16] = [], nonLatinKeyCode: UInt16? = nil) {
+         keyCodes: [UInt16] = [], nonLatinKeyCode: UInt16? = nil, showsInMenu: Bool = false) {
         self.key = key
         self.modifiers = modifiers
         self.scope = scope
         self.keyCodes = keyCodes
         self.nonLatinKeyCode = nonLatinKeyCode
+        self.showsInMenu = showsInMenu || scope == .menu
     }
 
     var keyboardShortcut: KeyboardShortcut { KeyboardShortcut(key, modifiers: modifiers) }
@@ -135,7 +137,8 @@ struct AppCommand: Identifiable {
     var run: ((CommandContext) -> Void)? = nil
 
     var keys: String { shortcuts.map(\.text).joined(separator: " / ") }
-    var menuShortcut: KeyboardShortcut? { shortcuts.first { $0.scope == .menu }?.keyboardShortcut }
+    var menuBinding: CommandShortcut? { shortcuts.first(where: \.showsInMenu) }
+    var menuShortcut: KeyboardShortcut? { menuBinding?.keyboardShortcut }
 
     func title(in context: CommandContext) -> String { displayTitle?(context) ?? title }
 
@@ -182,7 +185,7 @@ struct AppCommand: Identifiable {
         }),
 
         .init(id: "open", title: "Open", section: .files,
-              shortcuts: [.init(.downArrow, scope: .pane, keyCodes: [125])],
+              shortcuts: [.init(.downArrow, scope: .pane, keyCodes: [125], showsInMenu: true)],
               menu: .file, group: 1, toolbar: .init("open", "folder"),
               isEnabled: { c in c.targetURL.map { c.pane.fileSystems.allows(.list, at: $0) } ?? PaneCommandRequirement.open.allows(c.app, in: c.pane, items: c.items) }, run: {
             if let url = $0.targetURL { $0.pane.navigate(to: url) }
