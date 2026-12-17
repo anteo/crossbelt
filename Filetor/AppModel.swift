@@ -1,4 +1,5 @@
 import AudioToolbox
+import Darwin
 import SwiftUI
 import Observation
 
@@ -720,37 +721,62 @@ final class AppModel {
         if !paths.isEmpty { refresh(in: paths) }
     }
 
-    /// Undo of a created item sends it to the Trash; redo takes it back out.
-    nonisolated static func createdSteps(_ url: URL) -> FileUndoWork {
-        createdSteps(FileMutationItem(url))
+    /// Undo normally sends a created item to the Trash. An empty created folder can also be recreated.
+    nonisolated static func createdSteps(_ url: URL, trash: @escaping (URL) throws -> URL? = AppModel.trashWithResult) -> FileUndoWork {
+        createdSteps(FileMutationItem(url), trash: trash)
     }
 
-    nonisolated private static func createdSteps(_ item: FileMutationItem) -> FileUndoWork {
+    nonisolated static func trashWithResult(_ url: URL) throws -> URL? {
+        var result: NSURL?
+        try FileManager.default.trashItem(at: url, resultingItemURL: &result)
+        return result as URL?
+    }
+
+    nonisolated private static func createdSteps(_ item: FileMutationItem, trash: @escaping (URL) throws -> URL? = AppModel.trashWithResult) -> FileUndoWork {
         let url = item.url
         var identity = item.identity
         var trashed: URL?
+        var removedEmptyFolder = false
         let undo: () -> String? = {
             do {
                 try FileObjectIdentity.require(identity, at: url)
-                var result: NSURL?
-                try FileManager.default.trashItem(at: url, resultingItemURL: &result)
-                trashed = result as URL?
-                identity = trashed.flatMap { FileObjectIdentity(at: $0) }
+                do {
+                    trashed = try trash(url)
+                    identity = trashed.flatMap { FileObjectIdentity(at: $0) }
+                } catch let error as CocoaError where error.code == .featureUnsupported && url.hasDirectoryPath {
+                    try FileObjectIdentity.require(identity, at: url)
+                    if url.path.withCString({ rmdir($0) }) != 0 {
+                        let code = errno
+                        if code == ENOTEMPTY || code == EEXIST {
+                            return "This volume has no Trash. The folder contains files and was left in place."
+                        }
+                        throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+                    }
+                    removedEmptyFolder = true
+                }
                 return nil
             } catch { return error.localizedDescription }
         }
         let redo: () -> String? = {
-            guard let t = trashed else { return "Nothing to redo." }
             do {
-                try FileObjectIdentity.require(identity, at: t)
-                try FileManager.default.moveItem(at: t, to: url)
+                if removedEmptyFolder {
+                    if url.path.withCString({ mkdir($0, 0o777) }) != 0 {
+                        throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+                    }
+                    removedEmptyFolder = false
+                } else if let t = trashed {
+                    try FileObjectIdentity.require(identity, at: t)
+                    try FileManager.default.moveItem(at: t, to: url)
+                } else {
+                    return "Nothing to redo."
+                }
                 identity = FileObjectIdentity(at: url)
                 return nil
             }
             catch { return error.localizedDescription }
         }
         return FileUndoWork(operations: [.init(describe: { undoing in
-            FileErrorItem(url, reading: undoing ? url : trashed, expected: identity)
+            FileErrorItem(url, reading: undoing ? url : trashed, expected: removedEmptyFolder ? nil : identity)
         }, undo: undo, redo: redo)])
     }
 

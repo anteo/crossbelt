@@ -139,6 +139,29 @@ private struct HistoryFiles {
     #expect(try files.activeNames == files.names.sorted())
 }
 
+@Test(arguments: [false, true])
+func undoOfFolderCreationOnAVolumeWithoutTrashOnlyRemovesAnEmptyFolder(hasContents: Bool) throws {
+    let root = try temporaryDirectory()
+    let fm = FileManager.default
+    defer { try? fm.removeItem(at: root) }
+    let folder = root.appending(path: "New Folder", directoryHint: .isDirectory)
+    let child = folder.appending(path: "document")
+    try fm.createDirectory(at: folder, withIntermediateDirectories: false)
+    let work = AppModel.createdSteps(folder, trash: { _ in throw CocoaError(.featureUnsupported) })
+    if hasContents {
+        try Data([42]).write(to: child)
+        #expect(work.perform(undoing: true)?.contains("contains files") == true)
+        #expect(try Data(contentsOf: child) == Data([42]))
+    } else {
+        try #require(work.perform(undoing: true) == nil)
+        #expect(!fm.fileExists(atPath: folder.path))
+        try #require(work.perform(undoing: false) == nil)
+        #expect(try fm.contentsOfDirectory(atPath: folder.path).isEmpty)
+        try #require(work.perform(undoing: true) == nil)
+        #expect(!fm.fileExists(atPath: folder.path))
+    }
+}
+
 @Test @MainActor func undoOfCopyIdentifiesTheDestinationAndLeavesAnUnverifiedFileInPlace() async throws {
     let root = try temporaryDirectory()
     let fm = FileManager.default
