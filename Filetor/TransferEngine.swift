@@ -158,6 +158,7 @@ nonisolated final class TransferEngine: @unchecked Sendable {
     private let control: TransferControl
     private let ask: @Sendable (ConflictInfo) async -> ConflictAnswer
     private var sticky: ConflictChoice?
+    private var stickyReplacementIsUndoable = true
     /// Everything that was copied or moved so far (read after `run` has finished).
     private(set) var records: [TransferRecord] = []
     private let fm = FileManager.default
@@ -293,7 +294,11 @@ nonisolated final class TransferEngine: @unchecked Sendable {
     private func transferItem(_ src: URL, to dst: URL, replacing: FileObjectIdentity?) throws {
         let original = FileObjectIdentity(at: src)
         let backup: TransferBackup?
-        if replacing != nil {
+        if let replacing {
+            if !Self.canUndoReplacement(src, at: dst, move: move, workspace: workspace) {
+                try replaceWithoutUndo(src, at: dst, source: original, destination: replacing)
+                return
+            }
             var copied = false
             backup = try Self.replace(src, at: dst, move: move, workspace: workspace, cancelled: { [control] in control.cancelled }) { source, staged in
                 copied = true
@@ -306,6 +311,48 @@ nonisolated final class TransferEngine: @unchecked Sendable {
         }
         records.append(TransferRecord(src: src, dst: dst, moved: move, backup: backup,
                                       sourceIdentity: original, destinationIdentity: FileObjectIdentity(at: dst)))
+    }
+
+    private func replaceWithoutUndo(_ src: URL, at dst: URL, source: FileObjectIdentity?, destination: FileObjectIdentity) throws {
+        guard !workspace.isInsideServiceDirectory(dst), !workspace.containsPrimaryServiceDirectory(dst),
+              source != destination, !Self.hasAncestor(destination, at: src) else {
+            throw CocoaError(.featureUnsupported)
+        }
+        try FileObjectIdentity.require(source, at: src)
+        try FileObjectIdentity.require(destination, at: dst)
+        if control.cancelled { throw CancellationError() }
+
+        if move && Self.sameVolume(src, dst.deletingLastPathComponent()) {
+            let result = src.path.withCString { old in dst.path.withCString { new in Darwin.rename(old, new) } }
+            if result == 0 {
+                control.add(size(of: dst))
+                return
+            }
+            let code = errno
+            // Some filesystems reject overwrite renames, including for nonempty directories.
+            guard [EEXIST, ENOTEMPTY, EISDIR, ENOTDIR].contains(code) else {
+                throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+            }
+        }
+
+        try FileObjectIdentity.require(source, at: src)
+        try FileObjectIdentity.require(destination, at: dst)
+        if control.cancelled { throw CancellationError() }
+        try fm.removeItem(at: dst)
+        do { try doTransfer(src, to: dst) }
+        catch {
+            throw PartialTransferError(message: "The previous item at \(dst.path) was removed, but replacement did not finish. \(error.localizedDescription)")
+        }
+    }
+
+    private static func hasAncestor(_ identity: FileObjectIdentity, at url: URL) -> Bool {
+        var ancestor = url.deletingLastPathComponent().resolvingSymlinksInPath()
+        while true {
+            if FileObjectIdentity(at: ancestor) == identity { return true }
+            let parent = ancestor.deletingLastPathComponent()
+            guard !parent.path.isEmpty, parent.path.count < ancestor.path.count else { return false }
+            ancestor = parent
+        }
     }
 
     static func replace(_ src: URL, at dst: URL, move: Bool, workspace: LocalFileWorkspace = .shared, cancelled: () -> Bool = { false },
@@ -571,14 +618,17 @@ nonisolated final class TransferEngine: @unchecked Sendable {
         let replacementIsUndoable = Self.canUndoReplacement(src, at: dst, move: move, workspace: workspace)
 
         if let sticky, (sticky != .merge || canMerge),
-           (sticky != .replace || replacementIsUndoable) { return sticky }
+           (sticky != .replace || stickyReplacementIsUndoable == replacementIsUndoable) { return sticky }
         let info = ConflictInfo(name: src.lastPathComponent,
                                 srcIsDir: srcDir, dstIsDir: dstDir,
                                 srcSize: Int64(sv?.fileSize ?? 0), dstSize: Int64(dv?.fileSize ?? 0),
                                 srcDate: sv?.contentModificationDate, dstDate: dv?.contentModificationDate,
                                 replacementIsUndoable: replacementIsUndoable)
         let answer = await ask(info)
-        if answer.applyToAll { sticky = answer.choice }
+        if answer.applyToAll {
+            sticky = answer.choice
+            stickyReplacementIsUndoable = replacementIsUndoable
+        }
         return answer.choice
     }
 

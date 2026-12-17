@@ -410,6 +410,66 @@ func aMoveBetweenSMBAndALocalDiskNeverStagesOnSMB(towardLocal: Bool) throws {
     #expect(try Set(fm.contentsOfDirectory(atPath: smb.path)) == ["document", "document 2"])
 }
 
+@Test(arguments: [false, true], [false, true])
+func smbReplacementWorksWithoutTemporaryFilesOrUndo(move: Bool, directory: Bool) async throws {
+    let root = try temporaryDirectory()
+    let fm = FileManager.default
+    defer { try? fm.removeItem(at: root) }
+    let smb = root.appending(path: "share", directoryHint: .isDirectory)
+    let inbound = smb.appending(path: "incoming", directoryHint: .isDirectory)
+    try fm.createDirectory(at: inbound, withIntermediateDirectories: true)
+    let source = inbound.appending(path: "document", directoryHint: directory ? .isDirectory : .notDirectory)
+    let destination = smb.appending(path: "document", directoryHint: directory ? .isDirectory : .notDirectory)
+    if directory {
+        for folder in [source, destination] { try fm.createDirectory(at: folder, withIntermediateDirectories: false) }
+    }
+    let input = directory ? source.appending(path: "source-child") : source
+    let old = directory ? destination.appending(path: "old-child") : destination
+    let output = directory ? destination.appending(path: "source-child") : destination
+    try Data([1]).write(to: input)
+    try Data([2]).write(to: old)
+    let smbPath = smb.resolvingSymlinksInPath().path
+    let service = root.appending(path: "service")
+    let workspace = LocalFileWorkspace(root: service) {
+        let path = $0.resolvingSymlinksInPath().path
+        return path != smbPath && !path.hasPrefix(smbPath + "/")
+    }
+    let engine = TransferEngine(fileSystems: .shared, move: move, control: TransferControl(), workspace: workspace) { info in
+        #expect(!info.replacementIsUndoable)
+        return ConflictAnswer(choice: .replace, applyToAll: false)
+    }
+
+    let errors = await engine.run(items: [(src: source, dstDir: smb)])
+    #expect(errors.isEmpty)
+    #expect(engine.records.isEmpty)
+    #expect(try Data(contentsOf: output) == Data([1]))
+    if directory { #expect(!fm.fileExists(atPath: old.path)) }
+    #expect(fm.fileExists(atPath: source.path) == !move)
+    #expect(try Set(fm.contentsOfDirectory(atPath: smb.path)) == ["document", "incoming"])
+    #expect(try fm.contentsOfDirectory(atPath: inbound.path) == (move ? [] : ["document"]))
+    #expect(!fm.fileExists(atPath: service.path))
+}
+
+@Test func replacementWithoutUndoLeavesAnAncestorOfTheSourceIntact() async throws {
+    let root = try temporaryDirectory()
+    let fm = FileManager.default
+    defer { try? fm.removeItem(at: root) }
+    let destination = root.appending(path: "folder", directoryHint: .isDirectory)
+    let source = destination.appending(path: "folder", directoryHint: .isDirectory)
+    try fm.createDirectory(at: source, withIntermediateDirectories: true)
+    let file = source.appending(path: "file")
+    try Data([1]).write(to: file)
+    let workspace = LocalFileWorkspace(root: root.appending(path: "service")) { _ in false }
+    let engine = TransferEngine(fileSystems: .shared, move: false, control: TransferControl(), workspace: workspace) { _ in
+        ConflictAnswer(choice: .replace, applyToAll: false)
+    }
+
+    let errors = await engine.run(items: [(src: source, dstDir: root)])
+    #expect(!errors.isEmpty)
+    #expect(engine.records.isEmpty)
+    #expect(try Data(contentsOf: file) == Data([1]))
+}
+
 @Test func aReplacementCopySkipsTheServiceDirectoryInsideItsSource() async throws {
     let root = try temporaryDirectory()
     let fm = FileManager.default

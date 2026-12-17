@@ -195,6 +195,11 @@ struct ConflictSheet: View {
             }
             .foregroundStyle(.secondary)
 
+            if !i.replacementIsUndoable {
+                Text("Replacing this item cannot be undone.")
+                    .foregroundStyle(.secondary)
+            }
+
             Toggle("Apply to all", isOn: $applyToAll)
 
             HStack {
@@ -205,10 +210,8 @@ struct ConflictSheet: View {
                 if i.srcIsDir && i.dstIsDir {
                     Button("Merge") { manager.answer(request, choice: .merge, applyToAll: applyToAll) }
                 }
-                if i.replacementIsUndoable {
-                    Button("Replace") { manager.answer(request, choice: .replace, applyToAll: applyToAll) }
-                        .keyboardShortcut(.defaultAction)
-                }
+                Button("Replace") { manager.answer(request, choice: .replace, applyToAll: applyToAll) }
+                    .keyboardShortcut(.defaultAction)
             }
         }
         .padding(20)
