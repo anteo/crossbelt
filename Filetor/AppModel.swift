@@ -4,13 +4,49 @@ import Observation
 
 struct SyncBatchState {
     var remaining: Int
-    var parts: [(work: FileUndoWork, count: Int)] = []
+    var records: [TransferRecord] = []
 }
 
 struct UndoStep {
     let title: String
     let retryOnFailure: Bool
     let work: FileUndoWork
+}
+
+enum UndoFailureChoice { case retry, skip, stop }
+
+struct UndoFailure: Identifiable {
+    let id = UUID()
+    let attemptID: UUID
+    let undoing: Bool
+    let operation: String
+    let item: FileErrorItem?
+    let message: String
+    let canRetry: Bool
+    let completed: Int
+    let skipped: Int
+    let total: Int
+}
+
+private struct UndoAttempt {
+    let id = UUID()
+    let step: UndoStep
+    let undoing: Bool
+    // The next action is always last. Completed actions are kept in execution order.
+    var remaining: [FileUndoWork.Action]
+    var completed: [FileUndoWork.Action] = []
+    var skipped = 0
+
+    init(step: UndoStep, undoing: Bool) {
+        self.step = step
+        self.undoing = undoing
+        remaining = undoing ? step.work.actions : Array(step.work.actions.reversed())
+    }
+
+    func historyStep(for actions: [FileUndoWork.Action]) -> UndoStep? {
+        guard !actions.isEmpty else { return nil }
+        return UndoStep(title: step.title, retryOnFailure: step.retryOnFailure, work: FileUndoWork(actions: actions))
+    }
 }
 
 struct PaneRenameRequest: Equatable {
@@ -180,14 +216,16 @@ final class AppModel {
     private(set) var redoSteps: [UndoStep] = []
     /// Transfers that belong to one Synchronize run; they become a single undo step.
     @ObservationIgnored var syncBatches: [UUID: SyncBatchState] = [:]
-    @ObservationIgnored private var undoRunning = false
+    @ObservationIgnored private var undoAttempt: UndoAttempt?
     @ObservationIgnored private var pendingUndoSteps: [UndoStep] = []
+    private(set) var undoFailure: UndoFailure?
+    private(set) var resolvingUndoFailure = false
     var undoTitle: String? { undoSteps.last.map { "Undo " + $0.title } }
     var redoTitle: String? { redoSteps.last.map { "Redo " + $0.title } }
 
     func pushUndo(_ title: String, retryOnFailure: Bool = false, work: FileUndoWork) {
         let step = UndoStep(title: title, retryOnFailure: retryOnFailure, work: work)
-        if undoRunning { pendingUndoSteps.append(step) }
+        if undoAttempt != nil { pendingUndoSteps.append(step) }
         else { appendUndoSteps([step]) }
     }
 
@@ -201,36 +239,87 @@ final class AppModel {
     private var textFieldHasFocus: Bool { NSApp.keyWindow?.firstResponder is NSTextView }
 
     /// ⌘Z. In a text field it undoes the typing; otherwise it takes back the last file operation.
-    func undo() { performHistoryStep(undoing: true) }
-    func redo() { performHistoryStep(undoing: false) }
+    func undo() { requestHistoryStep(undoing: true) }
+    func redo() { requestHistoryStep(undoing: false) }
 
-    private func performHistoryStep(undoing: Bool) {
+    private func requestHistoryStep(undoing: Bool) {
         if textFieldHasFocus {
             NSApp.sendAction(Selector(undoing ? "undo:" : "redo:"), to: nil, from: nil)
             return
         }
-        guard !undoRunning else { return }
+        performHistoryStep(undoing: undoing)
+    }
+
+    func performHistoryStep(undoing: Bool) {
+        guard undoAttempt == nil else { return }
         guard let step = undoing ? undoSteps.popLast() : redoSteps.popLast() else { NSSound.beep(); return }
-        undoRunning = true
-        let work = step.work
-        Task {
-            let error = await Task.detached(priority: .userInitiated) { work.perform(undoing: undoing) }.value
-            if let error {
-                if step.retryOnFailure {
-                    if undoing { undoSteps.append(step) }
-                    else { redoSteps.append(step) }
-                }
-                alert = error
-            } else if undoing {
-                redoSteps.append(step)
-            } else {
-                undoSteps.append(step)
-            }
-            undoRunning = false
-            appendUndoSteps(pendingUndoSteps)
-            pendingUndoSteps.removeAll()
-            refresh()
+        undoAttempt = UndoAttempt(step: step, undoing: undoing)
+        runUndoAttempt()
+    }
+
+    func resolveUndoFailure(_ id: UUID, choice: UndoFailureChoice) {
+        guard let failure = undoFailure, failure.id == id, !resolvingUndoFailure else { return }
+        switch choice {
+        case .retry:
+            guard failure.canRetry else { return }
+        case .skip:
+            undoAttempt?.remaining.removeLast()
+            undoAttempt?.skipped += 1
+        case .stop:
+            // An action that may have failed partway cannot be put back into the retryable history.
+            if !failure.canRetry { undoAttempt?.remaining.removeLast() }
+            finishUndoAttempt()
+            return
         }
+        resolvingUndoFailure = true
+        runUndoAttempt()
+    }
+
+    private func runUndoAttempt() {
+        guard let attempt = undoAttempt else { return }
+        let actions = attempt.remaining
+        let undoing = attempt.undoing
+        Task {
+            let result = await Task.detached(priority: .userInitiated) { () -> (completed: Int, error: String?, item: FileErrorItem?) in
+                for (index, action) in actions.reversed().enumerated() {
+                    if let error = action.perform(undoing: undoing) {
+                        return (index, error, action.describe(undoing: undoing))
+                    }
+                }
+                return (actions.count, nil, nil)
+            }.value
+            guard var current = undoAttempt, current.id == attempt.id else { return }
+            current.completed.append(contentsOf: current.remaining.suffix(result.completed).reversed())
+            current.remaining.removeLast(result.completed)
+            undoAttempt = current
+            if let error = result.error {
+                undoFailure = UndoFailure(attemptID: current.id, undoing: undoing, operation: current.step.title,
+                                          item: result.item, message: error,
+                                          canRetry: current.step.retryOnFailure, completed: current.completed.count,
+                                          skipped: current.skipped, total: current.step.work.actions.count)
+                resolvingUndoFailure = false
+                refresh()
+            } else {
+                finishUndoAttempt()
+            }
+        }
+    }
+
+    private func finishUndoAttempt() {
+        guard let attempt = undoAttempt else { return }
+        undoAttempt = nil
+        undoFailure = nil
+        resolvingUndoFailure = false
+        if attempt.undoing {
+            if let pending = attempt.historyStep(for: attempt.remaining) { undoSteps.append(pending) }
+            if let done = attempt.historyStep(for: Array(attempt.completed.reversed())) { redoSteps.append(done) }
+        } else {
+            if let pending = attempt.historyStep(for: Array(attempt.remaining.reversed())) { redoSteps.append(pending) }
+            if let done = attempt.historyStep(for: attempt.completed) { undoSteps.append(done) }
+        }
+        appendUndoSteps(pendingUndoSteps)
+        pendingUndoSteps.removeAll()
+        refresh()
     }
 
     init(fileSystems: FileSystems = .shared) {
@@ -660,7 +749,9 @@ final class AppModel {
             }
             catch { return error.localizedDescription }
         }
-        return FileUndoWork(undo: undo, redo: redo)
+        return FileUndoWork(operations: [.init(describe: { undoing in
+            FileErrorItem(url, reading: undoing ? url : trashed, expected: identity)
+        }, undo: undo, redo: redo)])
     }
 
     private static let moveToTrashSound: SystemSoundID? = {
@@ -752,38 +843,32 @@ final class AppModel {
     }
 
     nonisolated private static func trashUndoWork(_ items: [(original: URL, trashed: URL, identity: FileObjectIdentity?)]) -> FileUndoWork {
-        var moved = items
-        var applied = moved.count
-        return FileUndoWork(undo: {
-            while applied > 0 {
-                let index = applied - 1
-                let item = moved[index]
+        FileUndoWork(operations: items.map { entry in
+            var item = entry
+            return FileUndoWork.Operation(describe: { undoing in
+                FileErrorItem(item.original, reading: undoing ? item.trashed : item.original, expected: item.identity)
+            }, undo: {
                 if FileManager.default.fileExists(atPath: item.original.path) {
                     return "\"\(item.original.lastPathComponent)\" already exists."
                 }
                 do {
                     try FileObjectIdentity.require(item.identity, at: item.trashed)
                     try FileManager.default.moveItem(at: item.trashed, to: item.original)
-                    moved[index].identity = FileObjectIdentity(at: item.original)
-                    applied = index
-                } catch { return "\(item.original.lastPathComponent): \(error.localizedDescription)" }
-            }
-            return nil
-        }, redo: {
-            while applied < moved.count {
-                let i = applied
+                    item.identity = FileObjectIdentity(at: item.original)
+                    return nil
+                } catch { return error.localizedDescription }
+            }, redo: {
                 do {
-                    try FileObjectIdentity.require(moved[i].identity, at: moved[i].original)
+                    try FileObjectIdentity.require(item.identity, at: item.original)
                     var result: NSURL?
-                    try FileManager.default.trashItem(at: moved[i].original, resultingItemURL: &result)
+                    try FileManager.default.trashItem(at: item.original, resultingItemURL: &result)
                     if let result {
-                        moved[i].trashed = result as URL
-                        moved[i].identity = FileObjectIdentity(at: result as URL)
+                        item.trashed = result as URL
+                        item.identity = FileObjectIdentity(at: result as URL)
                     }
-                    applied += 1
-                } catch { return "\(moved[i].original.lastPathComponent): \(error.localizedDescription)" }
-            }
-            return nil
+                    return nil
+                } catch { return error.localizedDescription }
+            })
         })
     }
 

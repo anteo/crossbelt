@@ -129,11 +129,18 @@ struct ContentView: View {
             .opacity(0)
             .allowsHitTesting(false)
         }
-        .sheet(item: Binding(
-            get: { app.transfers.pending },
+        .sheet(item: Binding<FileOperationPrompt?>(
+            get: {
+                if let failure = app.undoFailure { return .history(failure.attemptID) }
+                if let request = app.transfers.pending { return .transfer(request) }
+                return nil
+            },
             set: { _ in }
-        )) { request in
-            ConflictSheet(request: request, manager: app.transfers)
+        )) { prompt in
+            switch prompt {
+            case .transfer(let request): ConflictSheet(request: request, manager: app.transfers)
+            case .history: UndoFailureSheet(app: app)
+            }
         }
         .modifier(AppAlerts(app: app))
         .task { await app.restoreSession() }
@@ -362,6 +369,82 @@ struct NativeToolbarRemover: NSViewRepresentable {
     func updateNSView(_ view: NSView, context: Context) {
         DispatchQueue.main.async {
             view.window?.toolbar = nil
+        }
+    }
+}
+
+private enum FileOperationPrompt: Identifiable {
+    case transfer(ConflictRequest)
+    case history(UUID)
+
+    var id: UUID {
+        switch self {
+        case .transfer(let request): request.id
+        case .history(let id): id
+        }
+    }
+}
+
+private struct UndoFailureSheet: View {
+    let app: AppModel
+
+    var body: some View {
+        if let failure = app.undoFailure {
+            VStack(alignment: .leading, spacing: 12) {
+                Text(failure.undoing ? "Couldn't Undo" : "Couldn't Redo")
+                    .font(.headline)
+                if let item = failure.item {
+                    HStack(alignment: .top, spacing: 10) {
+                        Image(systemName: item.isDirectory ? "folder" : "doc")
+                            .font(.title2)
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(item.url.lastPathComponent).fontWeight(.medium).foregroundStyle(.primary)
+                            Text(item.url.isFileURL ? item.url.path : item.url.absoluteString)
+                                .lineLimit(2)
+                                .truncationMode(.middle)
+                                .textSelection(.enabled)
+                            if item.size != nil || item.modified != nil {
+                                HStack(spacing: 12) {
+                                    if let size = item.size {
+                                        Text(ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file))
+                                    }
+                                    if let modified = item.modified {
+                                        Text(modified.formatted(date: .abbreviated, time: .shortened))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    .foregroundStyle(.secondary)
+                } else {
+                    Text(failure.operation).fontWeight(.medium)
+                }
+                Text(failure.message)
+                    .textSelection(.enabled)
+                if failure.total > 1 {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("\(failure.completed) of \(failure.total) items completed.")
+                        if failure.skipped > 0 { Text("Skipped items: \(failure.skipped)") }
+                    }
+                    .foregroundStyle(.secondary)
+                }
+                HStack {
+                    Button("Stop", role: .cancel) { app.resolveUndoFailure(failure.id, choice: .stop) }
+                        .keyboardShortcut(.cancelAction)
+                    Spacer()
+                    if app.resolvingUndoFailure { ProgressView().controlSize(.small) }
+                    Button("Skip") { app.resolveUndoFailure(failure.id, choice: .skip) }
+                    if failure.canRetry {
+                        Button("Retry") { app.resolveUndoFailure(failure.id, choice: .retry) }
+                            .keyboardShortcut(.defaultAction)
+                    }
+                }
+                .disabled(app.resolvingUndoFailure)
+            }
+            .padding(20)
+            .frame(width: 440)
+            .interactiveDismissDisabled()
         }
     }
 }

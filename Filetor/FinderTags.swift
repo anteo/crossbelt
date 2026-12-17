@@ -289,7 +289,7 @@ extension AppModel {
             guard let self else { return }
             TagStore.shared.remember(result.after.values.flatMap { $0 })
             if result.before != result.after {
-                self.pushUndo("Tags", work: Self.tagUndoWork(before: result.before, after: result.after))
+                self.pushUndo("Tags", retryOnFailure: true, work: Self.tagUndoWork(before: result.before, after: result.after))
             }
             // Update the lists in place instead of re-reading the folders (slow on cloud drives).
             for g in self.groups { for tab in g.tabs { tab.applyTagChanges(result.after) } }
@@ -298,13 +298,12 @@ extension AppModel {
     }
 
     nonisolated private static func tagUndoWork(before: [URL: [String]], after: [URL: [String]]) -> FileUndoWork {
-        func restore(_ tags: [URL: [String]]) -> String? {
-            var firstError: String?
-            for (url, values) in tags {
-                if let error = FinderTags.write(values, to: url), firstError == nil { firstError = error }
-            }
-            return firstError
+        let operations = before.keys.sorted { $0.path < $1.path }.compactMap { url -> FileUndoWork.Operation? in
+            guard let original = before[url], let changed = after[url], original != changed else { return nil }
+            return FileUndoWork.Operation(describe: { _ in FileErrorItem(url) },
+                                          undo: { FinderTags.write(original, to: url) },
+                                          redo: { FinderTags.write(changed, to: url) })
         }
-        return FileUndoWork(undo: { restore(before) }, redo: { restore(after) })
+        return FileUndoWork(operations: operations)
     }
 }

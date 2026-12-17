@@ -512,39 +512,41 @@ extension AppModel {
     /// One finished transfer of a Synchronize run. When the last one is in, the whole run is pushed as one step.
     private func recordBatchPart(_ id: UUID, records: [TransferRecord]) {
         guard var b = syncBatches[id] else { return }
-        if !records.isEmpty {
-            b.parts.append((work: Self.transferUndoWork(records), count: records.count))
-        }
+        b.records.append(contentsOf: records)
         b.remaining -= 1
         if b.remaining > 0 { syncBatches[id] = b; return }
         syncBatches[id] = nil
-        guard !b.parts.isEmpty else { return }
-        let total = b.parts.reduce(0) { $0 + $1.count }
+        let total = b.records.count
+        guard total > 0 else { return }
         let title = total == 1 ? "Synchronize 1 item" : "Synchronize \(total) items"
-        pushUndo(title, retryOnFailure: true, work: Self.syncUndoWork(b.parts.map(\.work)))
-    }
-
-    nonisolated private static func syncUndoWork(_ parts: [FileUndoWork]) -> FileUndoWork {
-        FileUndoWork(undo: {
-            for part in parts.reversed() { if let error = part.perform(undoing: true) { return error } }
-            return nil
-        }, redo: {
-            for part in parts { if let error = part.perform(undoing: false) { return error } }
-            return nil
-        })
+        pushUndo(title, retryOnFailure: true, work: Self.transferUndoWork(b.records))
     }
 
     nonisolated private static func transferUndoWork(_ records: [TransferRecord]) -> FileUndoWork {
         let fm = FileManager.default
         var recs = records
-        var applied = recs.count
-        var replayedDestinations: [URL: FileObjectIdentity] = [:]
-        return FileUndoWork(undo: {
-            while applied > 0 {
-                let i = applied - 1
+        var applied = Set(records.indices)
+        var previousAtDestination: [URL: Int] = [:]
+        let operations = records.indices.map { i in
+            let record = records[i]
+            let previous = previousAtDestination.updateValue(i, forKey: record.dst)
+            // A re-created predecessor has a new identity. Accept it only if this replacement
+            // originally displaced that predecessor, and it has actually been applied again.
+            let predecessor: Int? = previous.flatMap { index in
+                guard let backupIdentity = record.backup?.identity, records[index].destinationIdentity == backupIdentity else { return nil }
+                return index
+            }
+            return FileUndoWork.Operation(describe: { undoing in
+                let receipt = recs[i]
+                guard undoing else { return FileErrorItem(receipt.src, expected: receipt.sourceIdentity) }
+                return FileErrorItem(receipt.dst, expected: receipt.destinationIdentity)
+            }, undo: {
                 let r = recs[i]
+                guard let identity = r.destinationIdentity, FileObjectIdentity(at: r.dst) == identity else {
+                    return r.moved ? "The moved item at \(r.dst.path) could not be verified."
+                        : "The copy at \(r.dst.path) could not be verified."
+                }
                 do {
-                    try FileObjectIdentity.require(r.destinationIdentity, at: r.dst)
                     if let backup = r.backup {
                         try FileObjectIdentity.require(backup.identity, at: backup.url)
                         try TransferEngine.undoReplacement(r, backup: backup)
@@ -555,22 +557,22 @@ extension AppModel {
                         try fm.createDirectory(at: r.src.deletingLastPathComponent(), withIntermediateDirectories: true)
                         try fm.moveItem(at: r.dst, to: r.src)
                     } else {
-                        try fm.trashItem(at: r.dst, resultingItemURL: nil)
+                        do { try fm.trashItem(at: r.dst, resultingItemURL: nil) }
+                        catch let error as CocoaError where error.code == .featureUnsupported {
+                            return "This volume has no Trash. The copy at \(r.dst.path) was left in place."
+                        }
                     }
                     if r.moved { recs[i].sourceIdentity = FileObjectIdentity(at: r.src) }
-                    applied = i
-                } catch { return "\(r.dst.lastPathComponent): \(error.localizedDescription)" }
-            }
-            return nil
-        }, redo: {
-            if applied == 0 { replayedDestinations.removeAll() }
-            while applied < recs.count {
-                let i = applied
+                    applied.remove(i)
+                    return nil
+                } catch { return error.localizedDescription }
+            }, redo: {
                 let r = recs[i]
                 do {
                     try FileObjectIdentity.require(r.sourceIdentity, at: r.src)
                     if let backup = r.backup {
-                        try FileObjectIdentity.require(replayedDestinations[r.dst] ?? backup.identity, at: r.dst)
+                        let latestIdentity = predecessor.flatMap { applied.contains($0) ? recs[$0].destinationIdentity : nil }
+                        try FileObjectIdentity.require(latestIdentity ?? backup.identity, at: r.dst)
                         recs[i].backup = try TransferEngine.replace(r.src, at: r.dst, move: r.moved) {
                             try TransferEngine.copyTree($0, to: $1, moving: r.moved)
                         }
@@ -580,12 +582,12 @@ extension AppModel {
                         try TransferEngine.copyTree(r.src, to: r.dst)
                     }
                     recs[i].destinationIdentity = FileObjectIdentity(at: r.dst)
-                    replayedDestinations[r.dst] = recs[i].destinationIdentity
-                    applied += 1
-                } catch { return "\(r.dst.lastPathComponent): \(error.localizedDescription)" }
-            }
-            return nil
-        })
+                    applied.insert(i)
+                    return nil
+                } catch { return error.localizedDescription }
+            })
+        }
+        return FileUndoWork(operations: operations)
     }
 }
 
@@ -627,32 +629,44 @@ extension AppModel {
 
     nonisolated private static func optimizeUndoWork(_ done: [OptimizedItem]) -> FileUndoWork {
         let fm = FileManager.default
-        var items = done
-        var inTrash = [URL?](repeating: nil, count: done.count)
-        return FileUndoWork(undo: {
-            var errors: [String] = []
-            for i in items.indices {
-                do {
-                    var r: NSURL?
-                    try fm.trashItem(at: items[i].result, resultingItemURL: &r)
-                    inTrash[i] = r as URL?
-                    if let t = items[i].trashedOriginal { try fm.moveItem(at: t, to: items[i].original) }
-                } catch { errors.append("\(items[i].result.lastPathComponent): \(error.localizedDescription)") }
+        func exchange(_ active: URL, with parked: URL?, restoringTo target: URL) throws -> URL {
+            guard let saved = try trashWithResult(active) else {
+                throw PartialTransferError(message: "The Trash did not return a location for \(active.lastPathComponent).")
             }
-            return errors.isEmpty ? nil : errors.joined(separator: "\n")
-        }, redo: {
-            var errors: [String] = []
-            for i in items.indices {
+            if let parked {
                 do {
-                    if items[i].trashedOriginal != nil {
-                        var r: NSURL?
-                        try fm.trashItem(at: items[i].original, resultingItemURL: &r)
-                        items[i].trashedOriginal = r as URL?
+                    try fm.moveItem(at: parked, to: target)
+                } catch let restoreError {
+                    do { try fm.moveItem(at: saved, to: active) }
+                    catch {
+                        throw PartialTransferError(message: "\(restoreError.localizedDescription)\n\(active.lastPathComponent) is still at \(saved.path).")
                     }
-                    if let t = inTrash[i] { try fm.moveItem(at: t, to: items[i].result) }
-                } catch { errors.append("\(items[i].result.lastPathComponent): \(error.localizedDescription)") }
+                    throw restoreError
+                }
             }
-            return errors.isEmpty ? nil : errors.joined(separator: "\n")
+            return saved
+        }
+        return FileUndoWork(operations: done.map { item in
+            var originalInTrash = item.trashedOriginal
+            var resultInTrash: URL?
+            return FileUndoWork.Operation(describe: { undoing in
+                FileErrorItem(item.result, reading: undoing ? item.result : resultInTrash)
+            }, undo: {
+                do {
+                    resultInTrash = try exchange(item.result, with: originalInTrash, restoringTo: item.original)
+                    return nil
+                } catch { return error.localizedDescription }
+            }, redo: {
+                guard let resultInTrash else { return "The optimized file could not be located in the Trash." }
+                do {
+                    if originalInTrash != nil {
+                        originalInTrash = try exchange(item.original, with: resultInTrash, restoringTo: item.result)
+                    } else {
+                        try fm.moveItem(at: resultInTrash, to: item.result)
+                    }
+                    return nil
+                } catch { return error.localizedDescription }
+            })
         })
     }
 }

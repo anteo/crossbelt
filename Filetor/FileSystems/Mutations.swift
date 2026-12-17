@@ -2,21 +2,78 @@ import Foundation
 import Darwin
 import CryptoKit
 
-/// Both directions can update the same file identities and progress. Run them under one lock.
-nonisolated final class FileUndoWork: @unchecked Sendable {
-    private let lock = NSLock()
-    private let undo: () -> String?
-    private let redo: () -> String?
+nonisolated struct FileErrorItem: Sendable {
+    let url: URL
+    let isDirectory: Bool
+    let size: Int?
+    let modified: Date?
+
+    init(_ url: URL, reading location: URL? = nil, expected: FileObjectIdentity? = nil) {
+        self.url = url
+        let location = location ?? url
+        let attributes: URLResourceValues?
+        if location.isFileURL, expected == nil || FileObjectIdentity(at: location) == expected {
+            let freshURL = URL(fileURLWithPath: location.path)
+            attributes = try? freshURL.resourceValues(forKeys: [.isDirectoryKey, .fileSizeKey, .contentModificationDateKey])
+        } else {
+            attributes = nil
+        }
+        isDirectory = attributes?.isDirectory ?? url.hasDirectoryPath
+        size = isDirectory ? nil : attributes?.fileSize
+        modified = attributes?.contentModificationDate
+    }
+}
+
+nonisolated struct FileUndoWork: Sendable {
+    nonisolated struct Operation {
+        var describe: ((Bool) -> FileErrorItem)? = nil
+        let undo: () -> String?
+        let redo: () -> String?
+    }
+
+    nonisolated final class Action: @unchecked Sendable {
+        private let operation: Operation
+        private let lock: NSLock
+
+        fileprivate init(_ operation: Operation, lock: NSLock) {
+            self.operation = operation
+            self.lock = lock
+        }
+
+        func perform(undoing: Bool) -> String? {
+            lock.lock()
+            defer { lock.unlock() }
+            return undoing ? operation.undo() : operation.redo()
+        }
+
+        func describe(undoing: Bool) -> FileErrorItem? {
+            lock.lock()
+            defer { lock.unlock() }
+            return operation.describe?(undoing)
+        }
+    }
+
+    let actions: [Action]
 
     init(undo: @escaping () -> String?, redo: @escaping () -> String?) {
-        self.undo = undo
-        self.redo = redo
+        self.init(operations: [Operation(undo: undo, redo: redo)])
+    }
+
+    init(operations: [Operation]) {
+        // Actions from the same transfer can share receipts, including after a partial stop.
+        let lock = NSLock()
+        self.actions = operations.map { Action($0, lock: lock) }
+    }
+
+    init(actions: [Action]) {
+        self.actions = actions
     }
 
     func perform(undoing: Bool) -> String? {
-        lock.lock()
-        defer { lock.unlock() }
-        return undoing ? undo() : redo()
+        for action in undoing ? Array(actions.reversed()) : actions {
+            if let error = action.perform(undoing: undoing) { return error }
+        }
+        return nil
     }
 }
 
@@ -185,7 +242,13 @@ nonisolated struct BatchRenamePlan: Sendable {
     private let groups: [[Move]]
 
     func undoWork() -> FileUndoWork {
-        FileUndoWork(undo: { perform(undo: true) }, redo: { perform() })
+        guard groups.count == 1, let siblings = groups.first, siblings.count == 1, let move = siblings.first else {
+            return FileUndoWork(undo: { perform(undo: true) }, redo: { perform() })
+        }
+        let details: (Bool) -> FileErrorItem = { undoing in
+            FileErrorItem(undoing ? move.to : move.from, expected: move.identity)
+        }
+        return FileUndoWork(operations: [.init(describe: details, undo: { perform(undo: true) }, redo: { perform() })])
     }
 
     static func nameProblem(in pairs: [(URL, String)]) -> String? {
