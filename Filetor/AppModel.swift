@@ -2,17 +2,33 @@ import AudioToolbox
 import SwiftUI
 import Observation
 
-/// One thing ⌘Z can take back and ⇧⌘Z can do again. The closures return an error message, or nil when it worked.
 struct SyncBatchState {
     var remaining: Int
-    var parts: [(undo: () -> String?, redo: () -> String?, count: Int)] = []
+    var parts: [(work: FileUndoWork, count: Int)] = []
 }
 
 struct UndoStep {
     let title: String
     let retryOnFailure: Bool
-    let undo: () -> String?
-    let redo: () -> String?
+    let work: FileUndoWork
+}
+
+/// Both directions can update the same file identities and progress. Run them under one lock.
+nonisolated final class FileUndoWork: @unchecked Sendable {
+    private let lock = NSLock()
+    private let undo: () -> String?
+    private let redo: () -> String?
+
+    init(undo: @escaping () -> String?, redo: @escaping () -> String?) {
+        self.undo = undo
+        self.redo = redo
+    }
+
+    func perform(undoing: Bool) -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return undoing ? undo() : redo()
+    }
 }
 
 struct PaneRenameRequest: Equatable {
@@ -170,44 +186,57 @@ final class AppModel {
     private(set) var redoSteps: [UndoStep] = []
     /// Transfers that belong to one Synchronize run; they become a single undo step.
     @ObservationIgnored var syncBatches: [UUID: SyncBatchState] = [:]
+    @ObservationIgnored private var undoRunning = false
+    @ObservationIgnored private var pendingUndoSteps: [UndoStep] = []
     var undoTitle: String? { undoSteps.last.map { "Undo " + $0.title } }
     var redoTitle: String? { redoSteps.last.map { "Redo " + $0.title } }
 
-    func pushUndo(_ title: String, retryOnFailure: Bool = false,
-                  undo: @escaping () -> String?, redo: @escaping () -> String?) {
-        undoSteps.append(UndoStep(title: title, retryOnFailure: retryOnFailure, undo: undo, redo: redo))
-        if undoSteps.count > 50 { undoSteps.removeFirst() }
+    func pushUndo(_ title: String, retryOnFailure: Bool = false, work: FileUndoWork) {
+        let step = UndoStep(title: title, retryOnFailure: retryOnFailure, work: work)
+        if undoRunning { pendingUndoSteps.append(step) }
+        else { appendUndoSteps([step]) }
+    }
+
+    private func appendUndoSteps(_ steps: [UndoStep]) {
+        guard !steps.isEmpty else { return }
+        undoSteps.append(contentsOf: steps)
+        if undoSteps.count > 50 { undoSteps.removeFirst(undoSteps.count - 50) }
         redoSteps.removeAll()
     }
 
     private var textFieldHasFocus: Bool { NSApp.keyWindow?.firstResponder is NSTextView }
 
     /// ⌘Z. In a text field it undoes the typing; otherwise it takes back the last file operation.
-    func undo() {
-        if textFieldHasFocus {
-            NSApp.sendAction(Selector(("undo:")), to: nil, from: nil)
-            return
-        }
-        guard let step = undoSteps.popLast() else { NSSound.beep(); return }
-        if let error = step.undo() {
-            if step.retryOnFailure { undoSteps.append(step) }
-            alert = error
-        } else { redoSteps.append(step) }
-        refresh()
-    }
+    func undo() { performHistoryStep(undoing: true) }
+    func redo() { performHistoryStep(undoing: false) }
 
-    /// ⇧⌘Z.
-    func redo() {
+    private func performHistoryStep(undoing: Bool) {
         if textFieldHasFocus {
-            NSApp.sendAction(Selector(("redo:")), to: nil, from: nil)
+            NSApp.sendAction(Selector(undoing ? "undo:" : "redo:"), to: nil, from: nil)
             return
         }
-        guard let step = redoSteps.popLast() else { NSSound.beep(); return }
-        if let error = step.redo() {
-            if step.retryOnFailure { redoSteps.append(step) }
-            alert = error
-        } else { undoSteps.append(step) }
-        refresh()
+        guard !undoRunning else { return }
+        guard let step = undoing ? undoSteps.popLast() : redoSteps.popLast() else { NSSound.beep(); return }
+        undoRunning = true
+        let work = step.work
+        Task {
+            let error = await Task.detached(priority: .userInitiated) { work.perform(undoing: undoing) }.value
+            if let error {
+                if step.retryOnFailure {
+                    if undoing { undoSteps.append(step) }
+                    else { redoSteps.append(step) }
+                }
+                alert = error
+            } else if undoing {
+                redoSteps.append(step)
+            } else {
+                undoSteps.append(step)
+            }
+            undoRunning = false
+            appendUndoSteps(pendingUndoSteps)
+            pendingUndoSteps.removeAll()
+            refresh()
+        }
     }
 
     init() {
@@ -419,7 +448,7 @@ final class AppModel {
             switch result {
             case .success(let item):
                 let steps = Self.createdSteps(item)
-                self.pushUndo("New File", retryOnFailure: true, undo: steps.undo, redo: steps.redo)
+                self.pushUndo("New File", retryOnFailure: true, work: steps)
                 self.refresh(in: [directory.standardizedFileURL.path])
                 guard let pane, pane.navigationGeneration == generation, pane.fileDirectory == directory else { return }
                 pane.addCreated(item.url)
@@ -593,7 +622,7 @@ final class AppModel {
                 self.alert = error.localizedDescription
             case .success(let item):
                 let steps = Self.createdSteps(item)
-                self.pushUndo("New Folder", retryOnFailure: true, undo: steps.undo, redo: steps.redo)
+                self.pushUndo("New Folder", retryOnFailure: true, work: steps)
                 self.refresh(in: [dir.standardizedFileURL.path])
                 guard let pane, pane.navigationGeneration == generation, pane.fileDirectory == dir else { return }
                 pane.addCreated(item.url)
@@ -603,11 +632,11 @@ final class AppModel {
     }
 
     /// Undo of a created item sends it to the Trash; redo takes it back out.
-    static func createdSteps(_ url: URL) -> (undo: () -> String?, redo: () -> String?) {
+    nonisolated static func createdSteps(_ url: URL) -> FileUndoWork {
         createdSteps(FileMutationItem(url))
     }
 
-    private static func createdSteps(_ item: FileMutationItem) -> (undo: () -> String?, redo: () -> String?) {
+    nonisolated private static func createdSteps(_ item: FileMutationItem) -> FileUndoWork {
         let url = item.url
         var identity = item.identity
         var trashed: URL?
@@ -631,7 +660,7 @@ final class AppModel {
             }
             catch { return error.localizedDescription }
         }
-        return (undo, redo)
+        return FileUndoWork(undo: undo, redo: redo)
     }
 
     private static let moveToTrashSound: SystemSoundID? = {
@@ -691,52 +720,56 @@ final class AppModel {
         return (failed, noTrash, moved)
     }
 
-    private func finishTrash(failed: [String], noTrash: [FileMutationItem], moved movedItems: [(original: URL, trashed: URL, identity: FileObjectIdentity?)]) {
-        var moved = movedItems
+    private func finishTrash(failed: [String], noTrash: [FileMutationItem], moved: [(original: URL, trashed: URL, identity: FileObjectIdentity?)]) {
         if !noTrash.isEmpty {
             deletionPreparation?.cancel()
             pendingDelete = noTrash.sorted { $0.url.path < $1.url.path }
         }
         if !moved.isEmpty {
-            var applied = moved.count
-            pushUndo(moved.count == 1 ? "Move to Trash" : "Move to Trash (\(moved.count) items)", retryOnFailure: true, undo: {
-                while applied > 0 {
-                    let index = applied - 1
-                    let m = moved[index]
-                    if FileManager.default.fileExists(atPath: m.original.path) {
-                        return "\"\(m.original.lastPathComponent)\" already exists."
-                    }
-                    do {
-                        try FileObjectIdentity.require(m.identity, at: m.trashed)
-                        try FileManager.default.moveItem(at: m.trashed, to: m.original)
-                        moved[index].identity = FileObjectIdentity(at: m.original)
-                        applied = index
-                    }
-                    catch { return "\(m.original.lastPathComponent): \(error.localizedDescription)" }
-                }
-                return nil
-            }, redo: {
-                while applied < moved.count {
-                    let i = applied
-                    do {
-                        try FileObjectIdentity.require(moved[i].identity, at: moved[i].original)
-                        var result: NSURL?
-                        try FileManager.default.trashItem(at: moved[i].original, resultingItemURL: &result)
-                        if let result {
-                            moved[i].trashed = result as URL
-                            moved[i].identity = FileObjectIdentity(at: result as URL)
-                        }
-                        applied += 1
-                    } catch { return "\(moved[i].original.lastPathComponent): \(error.localizedDescription)" }
-                }
-                return nil
-            })
+            let title = moved.count == 1 ? "Move to Trash" : "Move to Trash (\(moved.count) items)"
+            pushUndo(title, retryOnFailure: true, work: Self.trashUndoWork(moved))
             if failed.isEmpty, noTrash.isEmpty, let sound = Self.moveToTrashSound {
                 AudioServicesPlaySystemSound(sound)
             }
         }
         refreshParents(of: moved.map(\.original))
         if !failed.isEmpty { alert = failed.joined(separator: "\n") }
+    }
+
+    nonisolated private static func trashUndoWork(_ items: [(original: URL, trashed: URL, identity: FileObjectIdentity?)]) -> FileUndoWork {
+        var moved = items
+        var applied = moved.count
+        return FileUndoWork(undo: {
+            while applied > 0 {
+                let index = applied - 1
+                let item = moved[index]
+                if FileManager.default.fileExists(atPath: item.original.path) {
+                    return "\"\(item.original.lastPathComponent)\" already exists."
+                }
+                do {
+                    try FileObjectIdentity.require(item.identity, at: item.trashed)
+                    try FileManager.default.moveItem(at: item.trashed, to: item.original)
+                    moved[index].identity = FileObjectIdentity(at: item.original)
+                    applied = index
+                } catch { return "\(item.original.lastPathComponent): \(error.localizedDescription)" }
+            }
+            return nil
+        }, redo: {
+            while applied < moved.count {
+                let i = applied
+                do {
+                    try FileObjectIdentity.require(moved[i].identity, at: moved[i].original)
+                    var result: NSURL?
+                    try FileManager.default.trashItem(at: moved[i].original, resultingItemURL: &result)
+                    if let result {
+                        moved[i].trashed = result as URL
+                        moved[i].identity = FileObjectIdentity(at: result as URL)
+                    }
+                    applied += 1
+                } catch { return "\(moved[i].original.lastPathComponent): \(error.localizedDescription)" }
+            }
+            return nil
+        })
     }
 
     /// Asks first, then deletes without the Trash. This cannot be undone.
@@ -836,7 +869,7 @@ final class AppModel {
             }.value
             renameRunning = false
             if let plan = result.plan {
-                pushUndo("Rename", retryOnFailure: true, undo: { plan.perform(undo: true) }, redo: { plan.perform() })
+                pushUndo("Rename", retryOnFailure: true, work: plan.undoWork())
             }
             if let error = result.error { alert = "Rename failed: \(error)" }
             if pairs.count == 1 { refreshParents(of: pairs.map(\.0)) }

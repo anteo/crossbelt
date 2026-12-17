@@ -59,6 +59,10 @@ nonisolated struct BatchRenamePlan: Sendable {
 
     private let steps: [Move]
 
+    func undoWork() -> FileUndoWork {
+        FileUndoWork(undo: { perform(undo: true) }, redo: { perform() })
+    }
+
     static func nameProblem(in pairs: [(URL, String)]) -> String? {
         var destinations = Set<String>()
         for (url, name) in pairs {

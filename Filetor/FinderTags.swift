@@ -268,10 +268,6 @@ extension AppModel {
         applyTags(.add(aliases: TagStore.shared.aliases(of: name), name: name), to: urls)
     }
 
-    func reloadPanesKeepingSelection() {
-        refresh()
-    }
-
     /// Tags as shown in the lists now (no disk read, which is slow and unreliable on cloud drives).
     private func knownTags(_ urls: Set<URL>) -> [URL: [String]] {
         var out: [URL: [String]] = [:]
@@ -293,22 +289,22 @@ extension AppModel {
             guard let self else { return }
             TagStore.shared.remember(result.after.values.flatMap { $0 })
             if result.before != result.after {
-                let restore: ([URL: [String]]) -> String? = { map in
-                    var errors: [String] = []
-                    for (u, t) in map { if let e = FinderTags.write(t, to: u) { errors.append(e) } }
-                    return errors.first
-                }
-                let before = result.before
-                let after = result.after
-                self.pushUndo("Tags", undo: { restore(before) }, redo: { [weak self] in
-                    let error = restore(after)
-                    self?.reloadPanesKeepingSelection()
-                    return error
-                })
+                self.pushUndo("Tags", work: Self.tagUndoWork(before: result.before, after: result.after))
             }
             // Update the lists in place instead of re-reading the folders (slow on cloud drives).
             for g in self.groups { for tab in g.tabs { tab.applyTagChanges(result.after) } }
             if !result.failed.isEmpty { self.alert = result.failed.prefix(3).joined(separator: "\n") }
         }
+    }
+
+    nonisolated private static func tagUndoWork(before: [URL: [String]], after: [URL: [String]]) -> FileUndoWork {
+        func restore(_ tags: [URL: [String]]) -> String? {
+            var firstError: String?
+            for (url, values) in tags {
+                if let error = FinderTags.write(values, to: url), firstError == nil { firstError = error }
+            }
+            return firstError
+        }
+        return FileUndoWork(undo: { restore(before) }, redo: { restore(after) })
     }
 }

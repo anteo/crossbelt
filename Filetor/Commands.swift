@@ -505,38 +505,40 @@ extension AppModel {
         guard !records.isEmpty else { return }
         let verb = move ? "Move" : "Copy"
         let title = records.count == 1 ? "\(verb) \"\(records[0].dst.lastPathComponent)\"" : "\(verb) \(records.count) items"
-        let c = Self.transferClosures(records)
-        pushUndo(title, retryOnFailure: true, undo: c.undo, redo: c.redo)
+        pushUndo(title, retryOnFailure: true, work: Self.transferUndoWork(records))
     }
 
     /// One finished transfer of a Synchronize run. When the last one is in, the whole run is pushed as one step.
     private func recordBatchPart(_ id: UUID, records: [TransferRecord]) {
         guard var b = syncBatches[id] else { return }
         if !records.isEmpty {
-            let c = Self.transferClosures(records)
-            b.parts.append((undo: c.undo, redo: c.redo, count: records.count))
+            b.parts.append((work: Self.transferUndoWork(records), count: records.count))
         }
         b.remaining -= 1
         if b.remaining > 0 { syncBatches[id] = b; return }
         syncBatches[id] = nil
         guard !b.parts.isEmpty else { return }
-        let parts = b.parts
-        let total = parts.reduce(0) { $0 + $1.count }
-        pushUndo(total == 1 ? "Synchronize 1 item" : "Synchronize \(total) items", retryOnFailure: true, undo: {
-            for part in parts.reversed() { if let error = part.undo() { return error } }
+        let total = b.parts.reduce(0) { $0 + $1.count }
+        let title = total == 1 ? "Synchronize 1 item" : "Synchronize \(total) items"
+        pushUndo(title, retryOnFailure: true, work: Self.syncUndoWork(b.parts.map(\.work)))
+    }
+
+    nonisolated private static func syncUndoWork(_ parts: [FileUndoWork]) -> FileUndoWork {
+        FileUndoWork(undo: {
+            for part in parts.reversed() { if let error = part.perform(undoing: true) { return error } }
             return nil
         }, redo: {
-            for part in parts { if let error = part.redo() { return error } }
+            for part in parts { if let error = part.perform(undoing: false) { return error } }
             return nil
         })
     }
 
-    private static func transferClosures(_ records: [TransferRecord]) -> (undo: () -> String?, redo: () -> String?) {
+    nonisolated private static func transferUndoWork(_ records: [TransferRecord]) -> FileUndoWork {
         let fm = FileManager.default
         var recs = records
         var applied = recs.count
         var replayedDestinations: [URL: FileObjectIdentity] = [:]
-        return ({
+        return FileUndoWork(undo: {
             while applied > 0 {
                 let i = applied - 1
                 let r = recs[i]
@@ -559,7 +561,7 @@ extension AppModel {
                 } catch { return "\(r.dst.lastPathComponent): \(error.localizedDescription)" }
             }
             return nil
-        }, {
+        }, redo: {
             if applied == 0 { replayedDestinations.removeAll() }
             while applied < recs.count {
                 let i = applied
@@ -618,11 +620,15 @@ extension AppModel {
     }
 
     private func recordOptimizeUndo(_ done: [OptimizedItem]) {
+        let title = done.count == 1 ? "Optimize \"\(done[0].original.lastPathComponent)\"" : "Optimize \(done.count) images"
+        pushUndo(title, work: Self.optimizeUndoWork(done))
+    }
+
+    nonisolated private static func optimizeUndoWork(_ done: [OptimizedItem]) -> FileUndoWork {
         let fm = FileManager.default
         var items = done
         var inTrash = [URL?](repeating: nil, count: done.count)
-        let title = done.count == 1 ? "Optimize \"\(done[0].original.lastPathComponent)\"" : "Optimize \(done.count) images"
-        pushUndo(title, undo: {
+        return FileUndoWork(undo: {
             var errors: [String] = []
             for i in items.indices {
                 do {
@@ -868,7 +874,7 @@ extension AppModel {
             try fm.createDirectory(at: root, withIntermediateDirectories: false)
             for f in folders { try fm.createDirectory(at: root.appending(path: f), withIntermediateDirectories: true) }
             let steps = Self.createdSteps(root)
-            pushUndo("New Project Folder", undo: steps.undo, redo: steps.redo)
+            pushUndo("New Project Folder", retryOnFailure: true, work: steps)
             pane.addCreated(root)
         } catch {
             alert = error.localizedDescription
