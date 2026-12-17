@@ -9,6 +9,7 @@ struct PaneItemInteraction: NSViewRepresentable {
     var fileDrop: FilePaneDrop? = nil
     var isCurrent: () -> Bool = { true }
     var makeMenu: (() -> NSMenu)? = nil
+    var marquee: ((PaneMarqueeDrag?) -> Void)? = nil
 
     func makeNSView(context: Context) -> ItemView { ItemView() }
 
@@ -18,34 +19,53 @@ struct PaneItemInteraction: NSViewRepresentable {
         view.dragURLs = dragURLs
         view.isCurrent = isCurrent
         view.makeMenu = makeMenu
+        view.marquee = marquee
         if view.fileDrop == nil && fileDrop != nil { view.registerForDraggedTypes(PaneFilePasteboard.types) }
         if view.fileDrop != nil && fileDrop == nil { view.unregisterDraggedTypes() }
         view.fileDrop = fileDrop
     }
 
     final class ItemView: NSView, NSDraggingSource {
+        private struct MarqueePress {
+            let origin: CGPoint
+            let isCurrent: () -> Bool
+            var drawing = false
+        }
+
         var select: ((NSEvent.ModifierFlags) -> Void)?
         var open: (() -> Void)?
         var dragURLs: (() -> [URL])?
         var fileDrop: FilePaneDrop?
         var isCurrent: () -> Bool = { true }
         var makeMenu: (() -> NSMenu)?
+        var marquee: ((PaneMarqueeDrag?) -> Void)?
         private var press: NSEvent?
+        private var marqueePress: MarqueePress?
         private let dragThreshold: CGFloat = 4
 
         override func mouseDown(with event: NSEvent) {
             press = nil
+            if marqueePress?.drawing == true { marquee?(nil) }
+            marqueePress = nil
             guard isCurrent() else { return }
             if event.modifierFlags.contains(.control), let menu = makeMenu?() {
                 NSMenu.popUpContextMenu(menu, with: event, for: self)
             } else {
                 press = event
+                if marquee != nil { marqueePress = MarqueePress(origin: contentPoint(for: event), isCurrent: isCurrent) }
             }
         }
 
         override func mouseUp(with event: NSEvent) {
             guard let start = press else { return }
             press = nil
+            let selection = marqueePress
+            marqueePress = nil
+            if let selection, selection.drawing {
+                marquee?(selection.isCurrent() ? PaneMarqueeDrag(start: selection.origin, end: contentPoint(for: event),
+                                                                 modifiers: start.modifierFlags, finished: true) : nil)
+                return
+            }
             let point = convert(event.locationInWindow, from: nil)
             guard isCurrent(), bounds.contains(point), distance(from: start, to: event) < dragThreshold else { return }
             let modifiers = start.modifierFlags.intersection([.command, .shift, .option, .control])
@@ -55,7 +75,19 @@ struct PaneItemInteraction: NSViewRepresentable {
         }
 
         override func mouseDragged(with event: NSEvent) {
-            guard let start = press, distance(from: start, to: event) >= dragThreshold else { return }
+            guard let start = press, marqueePress?.drawing == true || distance(from: start, to: event) >= dragThreshold else { return }
+            if let selection = marqueePress, let marquee {
+                guard selection.isCurrent() else {
+                    press = nil
+                    marqueePress = nil
+                    marquee(nil)
+                    return
+                }
+                marqueePress?.drawing = true
+                marquee(PaneMarqueeDrag(start: selection.origin, end: contentPoint(for: event),
+                                         modifiers: start.modifierFlags, finished: false))
+                return
+            }
             press = nil
             guard isCurrent(), let urls = dragURLs?(), !urls.isEmpty else { return }
 
@@ -93,6 +125,12 @@ struct PaneItemInteraction: NSViewRepresentable {
         private func distance(from start: NSEvent, to end: NSEvent) -> CGFloat {
             hypot(end.locationInWindow.x - start.locationInWindow.x,
                   end.locationInWindow.y - start.locationInWindow.y)
+        }
+
+        private func contentPoint(for event: NSEvent) -> CGPoint {
+            let point = convert(event.locationInWindow, from: nil)
+            return CGPoint(x: point.x - bounds.minX,
+                           y: isFlipped ? point.y - bounds.minY : bounds.maxY - point.y)
         }
     }
 }

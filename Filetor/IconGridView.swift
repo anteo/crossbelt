@@ -19,9 +19,15 @@ struct IconGridView: View, FilePaneCommandTarget {
     var body: some View {
         let entries = pane.visibleFiles()
         let generation = pane.navigationGeneration
+        let isCurrent = { pane.isCurrentFileView(generation, mode: 1) }
+        let marquee = PaneMarqueeSelection(isCurrent: isCurrent, selected: { pane.selection }, focus: focus) { urls in
+            pane.iconSelectionCursor.reset()
+            pane.selection = urls
+        }
         PaneIconGrid(app: app, pane: pane, iconSize: gridIconSize, scale: scale,
-                     scrollTarget: pane.iconSelectionCursor.position ?? pane.folderToReveal, fileCommandTarget: self) {
-            guard pane.isCurrentFileView(generation, mode: 1) else { return }
+                     scrollTarget: pane.iconSelectionCursor.position ?? pane.folderToReveal, fileCommandTarget: self,
+                     marqueeSelection: marquee) {
+            guard isCurrent() else { return }
             focus()
             pane.selection = []
             pane.iconSelectionCursor.reset()
@@ -29,7 +35,7 @@ struct IconGridView: View, FilePaneCommandTarget {
             pane.isCurrentFileView(generation, mode: 1) && handleKey(event, entries: entries, columns: columns)
         } content: {
             ForEach(entries) { item in
-                tile(item, entries: entries, generation: generation).id(item.id)
+                tile(item, entries: entries, generation: generation).paneMarqueeItem(item.url).id(item.id)
             }
         }
     }
@@ -38,7 +44,7 @@ struct IconGridView: View, FilePaneCommandTarget {
         let selected = pane.selection.contains(item.url)
         let isCurrent = { pane.isCurrentFileView(generation, mode: 1) }
         return PaneIconTile(name: item.displayName(showExtension: showExtensions), scale: scale,
-                            selected: selected, selectionIsActive: app.active === pane) {
+                            selected: selected, selectionIsActive: app.active === pane, fileURL: item.url) {
             PaneFileIcon(item: item, side: gridIconSize * scale, preview: iconPreviews, large: true)
         }
         .contentShape(Rectangle())
@@ -99,9 +105,12 @@ struct PaneIconTile<Icon: View>: View {
     let scale: CGFloat
     let selected: Bool
     let selectionIsActive: Bool
+    var fileURL: URL? = nil
     @ViewBuilder let icon: () -> Icon
+    @Environment(\.paneMarqueePreview) private var marqueePreview
 
     var body: some View {
+        let selected = fileURL.flatMap { marqueePreview?.contains($0) } ?? self.selected
         let selectionColor = selectionIsActive ? Color.filetor : Color(nsColor: .unemphasizedSelectedContentBackgroundColor)
         VStack(spacing: 4) {
             icon()
@@ -131,6 +140,7 @@ struct PaneIconGrid<ID: Hashable, Content: View>: View {
     let scale: CGFloat
     let scrollTarget: ID?
     var fileCommandTarget: (any FilePaneCommandTarget)? = nil
+    var marqueeSelection: PaneMarqueeSelection? = nil
     let onEmptyClick: () -> Void
     let handleKey: (NSEvent, Int) -> Bool
     @ViewBuilder let content: () -> Content
@@ -138,6 +148,9 @@ struct PaneIconGrid<ID: Hashable, Content: View>: View {
     var body: some View {
         let minimumWidth = PaneIconGridLayout.minimumWidth(iconSize: iconSize, scale: scale)
         let generation = pane.navigationGeneration
+        let drop = fileCommandTarget.flatMap { target in
+            FilePaneDrop(app: app, pane: target.pane) { pane.isCurrentFileView(generation, mode: 1) }
+        }
         GeometryReader { viewport in
             let columns = PaneIconGridLayout.columnCount(width: viewport.size.width, iconSize: iconSize, scale: scale)
             ScrollViewReader { proxy in
@@ -146,12 +159,8 @@ struct PaneIconGrid<ID: Hashable, Content: View>: View {
                               spacing: 10, content: content)
                         .padding(PaneIconGridLayout.padding)
                         .frame(minHeight: viewport.size.height, alignment: .top)
-                        .background {
-                            PaneContentBackground(fileDrop: fileCommandTarget.flatMap { target in
-                                FilePaneDrop(app: app, pane: target.pane) { pane.isCurrentFileView(generation, mode: 1) }
-                            },
-                                                  pane: pane, onClick: onEmptyClick)
-                        }
+                        .modifier(PaneMarqueeBackground(fileDrop: drop, pane: pane, onClick: onEmptyClick,
+                                                        selection: marqueeSelection))
                 }
                 .onChange(of: scrollTarget, initial: true) { _, target in
                     if let target { proxy.scrollTo(target) }

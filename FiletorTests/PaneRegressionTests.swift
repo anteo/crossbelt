@@ -13,6 +13,82 @@ func waitForPane(_ condition: () -> Bool) async throws -> Bool {
     return true
 }
 
+@Test @MainActor func marqueeSelectsItemsIntersectingAnUpwardDrag() {
+    let first = URL(fileURLWithPath: "/first")
+    let second = URL(fileURLWithPath: "/second")
+    let third = URL(fileURLWithPath: "/third")
+    let frames = [
+        first: CGRect(x: 0, y: 0, width: 100, height: 24),
+        second: CGRect(x: 0, y: 24, width: 100, height: 24),
+        third: CGRect(x: 0, y: 48, width: 100, height: 24)
+    ]
+    let start = CGPoint(x: 50, y: 100)
+    let expanded = PaneMarqueeDrag(start: start, end: CGPoint(x: 50, y: 30), modifiers: [], finished: false)
+    let contracted = PaneMarqueeDrag(start: start, end: CGPoint(x: 50, y: 60), modifiers: [], finished: false)
+    let released = PaneMarqueeDrag(start: start, end: contracted.end, modifiers: [], finished: true)
+
+    #expect(expanded.selection(in: frames, startingWith: [first]) == [second, third])
+    #expect(contracted.selection(in: frames, startingWith: [first]) == [third])
+    #expect(released.selection(in: frames, startingWith: [first]) == [third])
+}
+
+@Test @MainActor func marqueeUsesTheExistingSelectionForCommandAndShift() {
+    let first = URL(fileURLWithPath: "/first")
+    let second = URL(fileURLWithPath: "/second")
+    let third = URL(fileURLWithPath: "/third")
+    let frames = [
+        first: CGRect(x: 0, y: 0, width: 48, height: 48),
+        second: CGRect(x: 56, y: 0, width: 48, height: 48),
+        third: CGRect(x: 112, y: 0, width: 48, height: 48)
+    ]
+    let start = CGPoint(x: 50, y: 60)
+    let end = CGPoint(x: 130, y: 20)
+    let toggle = PaneMarqueeDrag(start: start, end: end, modifiers: .command, finished: true)
+    let extend = PaneMarqueeDrag(start: start, end: end, modifiers: .shift, finished: true)
+
+    #expect(toggle.selection(in: frames, startingWith: [first, second]) == [first, third])
+    #expect(extend.selection(in: frames, startingWith: [first, second]) == [first, second, third])
+}
+
+@Test @MainActor func aBackgroundDragEndsTheMarqueeInsteadOfClickingOrDraggingAFile() throws {
+    let frame = NSRect(x: 0, y: 0, width: 200, height: 200)
+    let view = PaneItemInteraction.ItemView(frame: frame)
+    let window = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = view
+    defer { window.close() }
+
+    func event(_ type: NSEvent.EventType, at point: CGPoint) throws -> NSEvent {
+        try #require(NSEvent.mouseEvent(with: type, location: view.convert(point, to: nil), modifierFlags: [],
+                                        timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                                        eventNumber: 0, clickCount: 1, pressure: 1))
+    }
+
+    var updates: [PaneMarqueeDrag] = []
+    var clicks = 0
+    var fileDrags = 0
+    view.marquee = { if let update = $0 { updates.append(update) } }
+    view.select = { _ in clicks += 1 }
+    view.dragURLs = { fileDrags += 1; return [] }
+
+    let start = CGPoint(x: 20, y: 30)
+    let end = CGPoint(x: 100, y: 110)
+    view.mouseDown(with: try event(.leftMouseDown, at: start))
+    view.mouseUp(with: try event(.leftMouseUp, at: start))
+    #expect(clicks == 1)
+    #expect(updates.isEmpty)
+
+    view.mouseDown(with: try event(.leftMouseDown, at: start))
+    view.mouseDragged(with: try event(.leftMouseDragged, at: end))
+    view.mouseUp(with: try event(.leftMouseUp, at: end))
+    #expect(updates.map(\.finished) == [false, true])
+    let last = try #require(updates.last)
+    #expect(last.rect.width == 80)
+    #expect(last.rect.height == 80)
+    #expect(clicks == 1)
+    #expect(fileDrags == 0)
+}
+
 @MainActor
 private final class PaneBackgroundRows: NSObject, NSTableViewDataSource, NSTableViewDelegate {
     var count = 2

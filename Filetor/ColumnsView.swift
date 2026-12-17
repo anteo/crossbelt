@@ -56,13 +56,21 @@ struct ColumnsView: View, FilePaneCommandTarget {
         let isCurrent = index == activeColumn
         let position = isCurrent ? columns.selectionCursor.position : columns.picked[index]
         let scrollTarget = position ?? (index == 0 ? pane.folderToReveal : nil)
+        let marquee = PaneMarqueeSelection(isCurrent: isCurrentView, selected: {
+            if index == activeColumn { return Set(pane.selectedFiles(in: items).map(\.url)) }
+            return columns.picked[index].map { Set([$0]) } ?? []
+        }, focus: focus) { urls in
+            applyMarquee(urls, in: index)
+        }
         return PaneColumnList(scrollTarget: scrollTarget, onEmptyClick: { clearSelection(in: index) },
-                              fileDrop: FilePaneDrop(app: app, pane: pane, column: writeDirectory, isCurrent: isCurrentView), pane: pane) {
+                              fileDrop: FilePaneDrop(app: app, pane: pane, column: writeDirectory, isCurrent: isCurrentView),
+                              pane: pane, marqueeSelection: marquee, trailingSpace: 8 * scale) {
             ForEach(items) { item in
                 let activelySelected = isCurrent && pane.selection.contains(item.url)
                 let onPath = showsFolders && (!isCurrent || pane.selection.isEmpty) && columns.picked[index] == item.url
                 PaneColumnRow(name: item.name, scale: scale, selected: activelySelected || onPath,
-                              showsDisclosure: showsFolders && item.isDirectory && pane.fileSystems.canOpen(item), selectionIsActive: activelySelected && app.active === pane) {
+                              showsDisclosure: showsFolders && item.isDirectory && pane.fileSystems.canOpen(item),
+                              selectionIsActive: activelySelected && app.active === pane, fileURL: item.url) {
                     PaneFileIcon(item: item, side: 17 * scale)
                 }
                 .id(item.id)
@@ -86,6 +94,7 @@ struct ColumnsView: View, FilePaneCommandTarget {
                 .accessibilityAddTraits(activelySelected ? .isSelected : [])
                 .accessibilityAction { if isCurrentView() { select(item, in: index, ordered: items) } }
                 .accessibilityAction(named: Text("Open")) { if isCurrentView() { pane.open([item.url]) } }
+                .paneMarqueeItem(item.url)
             }
         }
         .overlay {
@@ -106,6 +115,17 @@ struct ColumnsView: View, FilePaneCommandTarget {
             columns.activeColumn = column
         }
         columns.picked = columns.picked.filter { index, url in columns.chain.indices.contains(index) && columns.chain[index] == url }
+    }
+
+    private func applyMarquee(_ urls: Set<URL>, in column: Int) {
+        guard !urls.isEmpty else { clearSelection(in: column); return }
+        pane.selection = urls
+        columns.selectionCursor.reset()
+        guard showsFolders else { return }
+        let single = urls.count == 1 ? urls.first : nil
+        if urls.count > 1 || single != columns.picked[column] { columns.trimBranch(after: column) }
+        columns.picked[column] = single
+        columns.activeColumn = column
     }
 
     private func select(_ item: FileItem, in column: Int, modifiers: NSEvent.ModifierFlags = [], ordered items: [FileItem]) {
@@ -350,6 +370,8 @@ struct PaneColumnList<ID: Hashable, Content: View>: View {
     let onEmptyClick: () -> Void
     var fileDrop: FilePaneDrop? = nil
     var pane: PaneModel? = nil
+    var marqueeSelection: PaneMarqueeSelection? = nil
+    var trailingSpace: CGFloat = 0
     @ViewBuilder let content: () -> Content
 
     var body: some View {
@@ -357,10 +379,10 @@ struct PaneColumnList<ID: Hashable, Content: View>: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(spacing: 0, content: content)
+                        .padding(.trailing, trailingSpace)
                         .frame(maxWidth: .infinity, minHeight: viewport.size.height, alignment: .top)
-                        .background {
-                            PaneContentBackground(fileDrop: fileDrop, pane: pane, onClick: onEmptyClick)
-                        }
+                        .modifier(PaneMarqueeBackground(fileDrop: fileDrop, pane: pane, onClick: onEmptyClick,
+                                                        selection: marqueeSelection))
                 }
                 .onChange(of: scrollTarget, initial: true) { _, id in
                     if let id { proxy.scrollTo(id) }
@@ -376,10 +398,14 @@ struct PaneColumnRow<Icon: View>: View {
     let selected: Bool
     let showsDisclosure: Bool
     var selectionIsActive = true
+    var fileURL: URL? = nil
     @ViewBuilder let icon: () -> Icon
+    @Environment(\.paneMarqueePreview) private var marqueePreview
 
     var body: some View {
-        let highlighted = selected && selectionIsActive
+        let previewSelection = fileURL.flatMap { marqueePreview?.contains($0) }
+        let selected = previewSelection ?? self.selected
+        let highlighted = previewSelection ?? (self.selected && selectionIsActive)
         let muted = Color(nsColor: .unemphasizedSelectedContentBackgroundColor)
         HStack(spacing: 6 * scale) {
             icon()

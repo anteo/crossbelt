@@ -255,15 +255,22 @@ struct PaneContentBackground: View {
     let fileDrop: FilePaneDrop?
     let pane: PaneModel?
     let onClick: () -> Void
+    var marquee: ((PaneMarqueeDrag?) -> Void)? = nil
+    var isCurrent: (() -> Bool)? = nil
 
     var body: some View {
         Color(nsColor: .textBackgroundColor)
             .overlay {
-                if let fileDrop, let pane {
-                    PaneItemInteraction(select: { _ in onClick() }, open: onClick, fileDrop: fileDrop, isCurrent: fileDrop.isCurrent, makeMenu: {
-                        onClick()
-                        return FileContextMenu.make(app: fileDrop.app, pane: pane, items: [])
-                    })
+                if fileDrop != nil || marquee != nil {
+                    let makeMenu: (() -> NSMenu)? = if let fileDrop, let pane {
+                        {
+                            onClick()
+                            return FileContextMenu.make(app: fileDrop.app, pane: pane, items: [])
+                        }
+                    } else { nil }
+                    PaneItemInteraction(select: { _ in onClick() }, open: onClick, fileDrop: fileDrop,
+                                        isCurrent: isCurrent ?? fileDrop?.isCurrent ?? { true },
+                                        makeMenu: makeMenu, marquee: marquee)
                 } else {
                     Color.clear.contentShape(Rectangle()).onTapGesture(perform: onClick)
                 }
