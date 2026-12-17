@@ -37,19 +37,10 @@ struct IconGridView: View, FilePaneCommandTarget {
 
     private func tile(_ item: FileItem, entries: [FileItem]) -> some View {
         let selected = pane.selection.contains(item.url)
-        return VStack(spacing: 4) {
+        return PaneIconTile(name: item.displayName(showExtension: showExtensions), scale: scale,
+                            selected: selected, selectionIsActive: app.active === pane) {
             PaneFileIcon(item: item, side: gridIconSize * scale, preview: iconPreviews, large: true)
-            Text(item.displayName(showExtension: showExtensions))
-                .font(.system(size: 12 * scale))
-                .multilineTextAlignment(.center)
-                .lineLimit(2)
-                .foregroundStyle(selected ? Color.white : Color.primary)
-                .padding(.horizontal, 4)
-                .background(selected ? Color.filetor : Color.clear, in: RoundedRectangle(cornerRadius: 4))
         }
-        .padding(6)
-        .frame(maxWidth: .infinity)
-        .background(selected ? Color.primary.opacity(0.08) : Color.clear, in: RoundedRectangle(cornerRadius: 8))
         .contentShape(Rectangle())
         .overlay {
             PaneItemInteraction(
@@ -98,6 +89,37 @@ struct IconGridView: View, FilePaneCommandTarget {
             pane.selection = selected
         }
         return true
+    }
+}
+
+struct PaneIconTile<Icon: View>: View {
+    let name: String
+    var subtitle: String? = nil
+    let scale: CGFloat
+    let selected: Bool
+    let selectionIsActive: Bool
+    @ViewBuilder let icon: () -> Icon
+
+    var body: some View {
+        let selectionColor = selectionIsActive ? Color.filetor : Color(nsColor: .unemphasizedSelectedContentBackgroundColor)
+        VStack(spacing: 4) {
+            icon()
+            Text(name)
+                .font(.system(size: 12 * scale))
+                .multilineTextAlignment(.center)
+                .lineLimit(2)
+                .foregroundStyle(selected && selectionIsActive ? Color.white : Color.primary)
+                .padding(.horizontal, 4)
+                .background(selected ? selectionColor : .clear, in: RoundedRectangle(cornerRadius: 4))
+            if let subtitle {
+                Text(subtitle)
+                    .font(.system(size: 11 * scale))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(6)
+        .frame(maxWidth: .infinity)
+        .background(selected ? Color.primary.opacity(0.08) : .clear, in: RoundedRectangle(cornerRadius: 8))
     }
 }
 

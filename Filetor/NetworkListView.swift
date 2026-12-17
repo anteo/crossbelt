@@ -181,24 +181,15 @@ struct NetworkListView: View {
     }
 
     private func serverIcon(_ server: NetworkServer) -> some View {
-        let isSelected = selectedID == server.id
-        return serverActions(for: server) {
-            VStack(spacing: 4) {
+        serverActions(for: server) {
+            PaneIconTile(name: server.name, subtitle: server.protocolName, scale: scale,
+                         selected: selectedID == server.id, selectionIsActive: app.active === pane) {
                 Image(systemName: "desktopcomputer")
                     .font(.system(size: iconSize * scale * 0.72))
                     .foregroundStyle(Color.filetor)
                     .frame(width: iconSize * scale, height: iconSize * scale)
                     .accessibilityHidden(true)
-                Text(server.name)
-                    .font(.system(size: 12 * scale))
-                    .lineLimit(1)
-                Text(server.protocolName)
-                    .font(.system(size: 11 * scale))
-                    .foregroundStyle(.secondary)
             }
-            .padding(6)
-            .frame(maxWidth: .infinity)
-            .background(isSelected ? Color.filetor.opacity(0.20) : .clear, in: RoundedRectangle(cornerRadius: 8))
         }
     }
 
