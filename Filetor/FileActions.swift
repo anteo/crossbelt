@@ -6,6 +6,103 @@ import UniformTypeIdentifiers
 import libwebp
 #endif
 
+nonisolated struct BatchRenamePlan: Sendable {
+    private struct Move: Sendable {
+        let from: URL
+        let to: URL
+
+        var reversed: Move { Move(from: to, to: from) }
+    }
+
+    private struct InvalidPlan: LocalizedError {
+        let message: String
+        var errorDescription: String? { message }
+    }
+
+    private let steps: [Move]
+
+    static func nameProblem(in pairs: [(URL, String)]) -> String? {
+        var destinations = Set<String>()
+        for (url, name) in pairs {
+            if name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "A name cannot be empty." }
+            if name == "." || name == ".." || name.contains("/") || name.contains("\0") { return "\"\(name)\" is not a valid name." }
+            let directory = url.deletingLastPathComponent().standardizedFileURL.path
+            if !destinations.insert(directory + "/" + name).inserted {
+                return "Two items in the same folder would get the name \"\(name)\"."
+            }
+        }
+        return nil
+    }
+
+    init(_ pairs: [(URL, String)]) throws {
+        if let message = Self.nameProblem(in: pairs) { throw InvalidPlan(message: message) }
+        let changes = pairs.compactMap { url, name -> Move? in
+            guard name != url.lastPathComponent else { return nil }
+            let directory = url.deletingLastPathComponent().resolvingSymlinksInPath()
+            return Move(from: directory.appending(path: url.lastPathComponent, directoryHint: .notDirectory),
+                        to: directory.appending(path: name, directoryHint: .notDirectory))
+        }
+        let groups = Dictionary(grouping: changes) { $0.from.deletingLastPathComponent() }
+        var steps: [Move] = []
+
+        // Finish descendants before moving their parent. Undo reverses these exact moves.
+        for directory in groups.keys.sorted(by: {
+            ($0.pathComponents.count, $0.path) > ($1.pathComponents.count, $1.path)
+        }) {
+            guard let siblings = groups[directory] else { continue }
+            try Self.validate(siblings, in: directory)
+            var finalMoves: [Move] = []
+            for move in siblings {
+                let temporary = directory.appending(path: ".filetor-\(UUID().uuidString)", directoryHint: .notDirectory)
+                steps.append(Move(from: move.from, to: temporary))
+                finalMoves.append(Move(from: temporary, to: move.to))
+            }
+            steps.append(contentsOf: finalMoves)
+        }
+        self.steps = steps
+    }
+
+    private static func validate(_ siblings: [Move], in directory: URL) throws {
+        let sources = Set(siblings.map { $0.from.lastPathComponent })
+        let destinations = Set(siblings.map { $0.to.lastPathComponent })
+        guard sources.count == siblings.count, destinations.count == siblings.count else {
+            throw InvalidPlan(message: "The rename contains duplicate paths in \(directory.path).")
+        }
+        for move in siblings {
+            guard FileTools.exists(move.from) else { throw InvalidPlan(message: "\(move.from.path) is unavailable.") }
+            guard FileTools.exists(move.to), !sources.contains(move.to.lastPathComponent) else { continue }
+            // A differently cased destination can refer to an existing source on a case-insensitive volume.
+            let names = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+            let matching = names.filter { $0.caseInsensitiveCompare(move.to.lastPathComponent) == .orderedSame }
+            if matching.count != 1 || !matching.allSatisfy(sources.contains) {
+                throw InvalidPlan(message: "\(move.to.path) already exists.")
+            }
+        }
+    }
+
+    func perform(undo: Bool = false) -> String? {
+        let manager = FileManager.default
+        let moves = undo ? steps.reversed().map(\.reversed) : steps
+        var completed: [Move] = []
+        for move in moves {
+            do {
+                try manager.moveItem(at: move.from, to: move.to)
+                completed.append(move)
+            } catch {
+                var failures = ["\(move.from.path) → \(move.to.path): \(error.localizedDescription)"]
+                for completedMove in completed.reversed() {
+                    do { try manager.moveItem(at: completedMove.to, to: completedMove.from) }
+                    catch {
+                        failures.append("Could not restore \(completedMove.from.path) from \(completedMove.to.path): \(error.localizedDescription)")
+                    }
+                }
+                return failures.joined(separator: "\n")
+            }
+        }
+        return nil
+    }
+}
+
 /// Helpers that run outside the main actor (archives, folder sizes).
 nonisolated enum FileTools {
     static func run(_ exe: String, _ args: [String], cwd: URL? = nil) -> String? {

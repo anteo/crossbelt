@@ -704,37 +704,29 @@ final class AppModel {
         renameTarget = url
     }
 
-    /// Renames in two steps through temporary names, so swaps and shifted numbering never collide.
-    private static func moveViaTemps(_ moves: [(from: URL, to: URL)]) throws {
-        let fm = FileManager.default
-        var temps: [(tmp: URL, final: URL)] = []
-        for m in moves {
-            let tmp = m.from.deletingLastPathComponent().appending(path: ".filetor-\(UUID().uuidString)")
-            try fm.moveItem(at: m.from, to: tmp)
-            temps.append((tmp: tmp, final: m.to))
-        }
-        for t in temps { try fm.moveItem(at: t.tmp, to: t.final) }
-    }
+    @ObservationIgnored private var batchRenameRunning = false
 
     func applyBatchRename(_ pairs: [(URL, String)]) {
-        let moves = pairs
-            .filter { $0.1 != $0.0.lastPathComponent }
-            .map { (from: $0.0, to: $0.0.deletingLastPathComponent().appending(path: $0.1)) }
-        do {
-            try Self.moveViaTemps(moves)
-            if !moves.isEmpty {
-                pushUndo("Rename", undo: {
-                    do { try Self.moveViaTemps(moves.map { (from: $0.to, to: $0.from) }); return nil }
-                    catch { return error.localizedDescription }
-                }, redo: {
-                    do { try Self.moveViaTemps(moves); return nil }
-                    catch { return error.localizedDescription }
-                })
+        guard pairs.contains(where: { $0.0.lastPathComponent != $0.1 }) else { return }
+        guard !batchRenameRunning else { alert = "A batch rename is already in progress."; return }
+        batchRenameRunning = true
+        Task {
+            let result = await Task.detached(priority: .userInitiated) { () -> (plan: BatchRenamePlan?, error: String?) in
+                do {
+                    let plan = try BatchRenamePlan(pairs)
+                    if let error = plan.perform() { return (nil, error) }
+                    return (plan, nil)
+                } catch {
+                    return (nil, error.localizedDescription)
+                }
+            }.value
+            batchRenameRunning = false
+            if let plan = result.plan {
+                pushUndo("Rename", undo: { plan.perform(undo: true) }, redo: { plan.perform() })
             }
-        } catch {
-            alert = "Rename failed: \(error.localizedDescription)"
+            if let error = result.error { alert = "Rename failed: \(error)" }
+            refresh()
         }
-        refresh()
     }
 
     func commitRename() {

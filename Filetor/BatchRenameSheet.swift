@@ -40,18 +40,7 @@ struct BatchRenameSheet: View {
     }
 
     private var problem: String? {
-        let names = newNames
-        if names.contains(where: { $0.trimmingCharacters(in: .whitespaces).isEmpty }) { return "A name cannot be empty." }
-        if names.contains(where: { $0.contains("/") }) { return "A name cannot contain \"/\"." }
-        if Set(names).count != names.count { return "Two files would get the same name." }
-        let own = Set(urls.map { $0.standardizedFileURL.path })
-        for (url, name) in zip(urls, names) where name != url.lastPathComponent {
-            let dest = url.deletingLastPathComponent().appending(path: name).standardizedFileURL.path
-            if FileManager.default.fileExists(atPath: dest) && !own.contains(dest) {
-                return "\"\(name)\" already exists in this folder."
-            }
-        }
-        return nil
+        BatchRenamePlan.nameProblem(in: Array(zip(urls, newNames)))
     }
 
     private var changed: Bool { zip(urls, newNames).contains { $0.lastPathComponent != $1 } }
