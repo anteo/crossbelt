@@ -11,7 +11,7 @@ enum FileContextMenu {
     static func populate(_ menu: NSMenu, app: AppModel, pane: PaneModel, items: [FileItem]) {
         if items.isEmpty {
             menu.addItem(PaneMenuAction.item("New Folder") { app.newFolder() })
-            menu.addItem(PaneMenuAction.item("New Project Folder…") { app.projectDialog = true })
+            menu.addItem(PaneMenuAction.item("New Project Folder…") { app.openProjectFolder() })
             return
         }
         let urls = Set(items.map(\.url))
@@ -34,8 +34,10 @@ enum FileContextMenu {
         }
         menu.addItem(.separator())
         menu.addItem(PaneMenuAction.item("Rename…") { app.beginRename(urls) })
-        menu.addItem(PaneMenuAction.item("Copy to Other Pane") { app.transfer(urls, move: false) })
-        menu.addItem(PaneMenuAction.item("Move to Other Pane") { app.transfer(urls, move: true) })
+        if PaneCommandRequirement.twoFileDirectories.allows(app) {
+            menu.addItem(PaneMenuAction.item("Copy to Other Pane") { app.transfer(urls, move: false) })
+            menu.addItem(PaneMenuAction.item("Move to Other Pane") { app.transfer(urls, move: true) })
+        }
         if app.isDropStackVisible() {
             menu.addItem(PaneMenuAction.item("Add to Drop Stack") { app.addToDropStack(urls.sorted { $0.path < $1.path }) })
         }

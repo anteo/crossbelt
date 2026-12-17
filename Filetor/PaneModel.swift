@@ -127,7 +127,10 @@ final class PaneModel: Identifiable {
         didSet { if viewMode != oldValue { columnDirectory = nil } }
     }
     var columnDirectory: URL?
-    var workingDirectory: URL { viewMode == 2 ? columnDirectory ?? currentURL : currentURL }
+    var fileDirectory: URL? {
+        guard isFolderLocation else { return nil }
+        return viewMode == 2 ? columnDirectory ?? currentURL : currentURL
+    }
     var fileAreaFocusRequest = 0
     var showHidden = UserDefaults.standard.bool(forKey: "showHidden")
 
@@ -299,6 +302,7 @@ final class PaneModel: Identifiable {
     }
 
     func toggleHidden() {
+        guard isFolderLocation else { return }
         showHidden.toggle()
         load()
     }
@@ -344,7 +348,7 @@ final class PaneModel: Identifiable {
                 errorMessage = error
             } else {
                 items = listing.items
-                if let childPath, let child = listing.items.first(where: { $0.url.path == childPath }) {
+                if self.isFolderLocation, let childPath, let child = listing.items.first(where: { $0.url.path == childPath }) {
                     selection = [child.url]
                     enclosingFolderSelection = child.url
                 }
@@ -376,7 +380,7 @@ final class PaneModel: Identifiable {
     /// Shows an item the app has just created in this folder and selects it, without reading the folder again.
     func addCreated(_ url: URL) {
         let parent = url.deletingLastPathComponent().standardizedFileURL.path
-        guard parent == workingDirectory.standardizedFileURL.path else { return }
+        guard parent == fileDirectory?.standardizedFileURL.path else { return }
         if parent == currentURL.standardizedFileURL.path, !items.contains(where: { $0.url == url }) {
             items.append(FileItem(url: url))
         }
@@ -516,6 +520,7 @@ final class PaneModel: Identifiable {
     }
 
     private func reload(keepSelection: Bool) {
+        guard isFolderLocation else { return }
         let previousSelection = selection
         var knownSizes: [URL: Int64] = [:]
         if keepSelection {

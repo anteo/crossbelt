@@ -2,6 +2,20 @@ import AppKit
 import QuickLookUI
 import SwiftUI
 
+enum PaneCommandRequirement {
+    case none, fileDirectory, fileSelection, twoFileDirectories, transferSelection
+
+    func allows(_ app: AppModel) -> Bool {
+        switch self {
+        case .none: true
+        case .fileDirectory: app.active.fileDirectory != nil
+        case .fileSelection: !app.activeFileSelection.isEmpty
+        case .twoFileDirectories: app.filePaneDirectories != nil
+        case .transferSelection: app.filePaneDirectories != nil && !app.activeFileSelection.isEmpty
+        }
+    }
+}
+
 /// The context a file presentation must supply. The commands themselves are shared.
 @MainActor protocol FilePaneCommandTarget {
     var app: AppModel { get }
@@ -29,7 +43,8 @@ final class FilePaneCommands: NSObject, QLPreviewPanelDataSource, QLPreviewPanel
 
     @discardableResult
     func perform(_ action: Action) -> Bool {
-        guard let target = target?(), target.app.canFocusContent(of: target.pane) else { return false }
+        guard let target = target?(), target.pane.isFolderLocation,
+              target.app.canFocusContent(of: target.pane) else { return false }
         switch action {
         case .selectAll:
             target.setFileSelection(Set(target.visibleFiles.map(\.url)))

@@ -443,7 +443,7 @@ struct SidebarView: View {
                 .padding(.horizontal, 8)
                 .padding(.vertical, 5 * s)
                 .contentShape(Rectangle())
-                .onTapGesture { app.savedSearchDialog = SavedSearch(folder: app.active.currentURL.path) }
+                .onTapGesture { app.openNewSavedSearch() }
                 ForEach(store.items) { search in
                     let on = app.active.savedSearchID == search.id
                     HStack(spacing: 8 * s) {
@@ -532,7 +532,7 @@ struct SidebarView: View {
             selectionColor: AccentStore.shared.customColor,
             maximumHeight: maximumListHeight, focusRequest: app.dropStackFocusRequest,
             selectAllRequest: dropStackSelectAllRequest, onTab: app.focusActiveFileArea,
-            onTransfer: { urls, move in app.dropTransfer(urls, into: app.active.currentURL, move: move) },
+            onTransfer: app.transferIntoActivePane,
             onFocusChange: { dropStackFocused = $0 },
             onRemove: { removed in app.dropStack.removeAll { removed.contains($0) } }
         )

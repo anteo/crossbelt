@@ -67,6 +67,7 @@ final class AppModel {
     var filterBarFocus = 0
 
     func activateSearch() {
+        guard active.fileDirectory != nil else { return }
         showPalette = false
         showGoTo = false
         showSearchPopup = true
@@ -261,6 +262,13 @@ final class AppModel {
 
     var activeGroup: PaneGroup { groups[activeIndex] }
     var active: PaneModel { activeGroup.current }
+    var activeFileSelection: Set<URL> { active.isFolderLocation ? active.selection : [] }
+
+    var filePaneDirectories: (left: URL, right: URL)? {
+        guard dual, let left = groups[0].current.fileDirectory,
+              let right = groups[1].current.fileDirectory else { return nil }
+        return (left, right)
+    }
 
     func focusOtherPane(from pane: PaneModel) -> Bool {
         guard dual, let index = groups.firstIndex(where: { $0.current === pane }) else { return false }
@@ -313,9 +321,10 @@ final class AppModel {
     }
 
     func copyPath() {
-        let sel = active.selection
+        guard let directory = active.fileDirectory else { return }
+        let sel = activeFileSelection
         let paths = sel.isEmpty
-            ? [active.workingDirectory.path]
+            ? [directory.path]
             : sel.map(\.path).sorted()
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(paths.joined(separator: "\n"), forType: .string)
@@ -323,11 +332,22 @@ final class AppModel {
 
     // MARK: More actions
 
-    func openSelection() { active.open(active.selection) }
+    func openSelection() { active.open(activeFileSelection) }
+
+    func openProjectFolder() {
+        guard active.fileDirectory != nil else { return }
+        projectDialog = true
+    }
+
+    func openNewSavedSearch() {
+        guard let directory = active.fileDirectory else { return }
+        savedSearchDialog = SavedSearch(folder: directory.path)
+    }
 
     func newFile() {
         let pane = active
-        let url = FileTools.unique(pane.workingDirectory.appending(path: "untitled"))
+        guard let directory = pane.fileDirectory else { return }
+        let url = FileTools.unique(directory.appending(path: "untitled"))
         if FileManager.default.createFile(atPath: url.path, contents: nil) {
             let steps = Self.createdSteps(url)
             pushUndo("New File", undo: steps.undo, redo: steps.redo)
@@ -339,7 +359,7 @@ final class AppModel {
     }
 
     func duplicate(_ urls: Set<URL>) {
-        let dir = active.workingDirectory
+        guard let dir = active.fileDirectory else { return }
         let items = urls.sorted { $0.lastPathComponent < $1.lastPathComponent }.map { (src: $0, dstDir: dir) }
         transfers.start(items: items, move: false)
     }
@@ -362,7 +382,8 @@ final class AppModel {
     }
 
     func openTerminal() {
-        NSWorkspace.shared.open([active.workingDirectory],
+        guard let directory = active.fileDirectory else { return }
+        NSWorkspace.shared.open([directory],
                                 withApplicationAt: URL(fileURLWithPath: "/System/Applications/Utilities/Terminal.app"),
                                 configuration: NSWorkspace.OpenConfiguration())
     }
@@ -373,7 +394,7 @@ final class AppModel {
     }
 
     func compress(_ urls: Set<URL>) {
-        let dir = active.workingDirectory
+        guard let dir = active.fileDirectory else { return }
         let list = urls.sorted { $0.lastPathComponent < $1.lastPathComponent }
         Task {
             let err = await Task.detached { FileTools.compress(list, in: dir) }.value
@@ -383,7 +404,7 @@ final class AppModel {
     }
 
     func decompress(_ urls: Set<URL>) {
-        let dir = active.workingDirectory
+        guard let dir = active.fileDirectory else { return }
         let list = urls.sorted { $0.lastPathComponent < $1.lastPathComponent }
         Task {
             let err = await Task.detached { FileTools.decompress(list, in: dir) }.value
@@ -466,7 +487,7 @@ final class AppModel {
 
     func newFolder() {
         let pane = active
-        let dir = pane.workingDirectory
+        guard let dir = pane.fileDirectory else { return }
         // The disk work runs off the main thread: an external disk that is waking up can take seconds,
         // and the window must stay usable meanwhile.
         Task { [weak self, weak pane] in
@@ -495,7 +516,8 @@ final class AppModel {
                 self.pushUndo("New Folder", undo: steps.undo, redo: steps.redo)
                 // The rename is set first, so the list shows the new row without the slide-in animation
                 // (an animation that is still running removes the row, and the edit field with it).
-                self.beginRename([url])
+                guard pane.fileDirectory == dir else { return }
+                if self.active === pane { self.beginRename([url]) }
                 pane.addCreated(url)
             }
         }
@@ -741,15 +763,20 @@ final class AppModel {
         transfers.start(items: items, move: move)
     }
 
+    func transferIntoActivePane(_ urls: [URL], move: Bool) {
+        guard let dir = active.fileDirectory else { return }
+        dropTransfer(urls, into: dir, move: move)
+    }
+
     func transfer(_ urls: Set<URL>, move: Bool) {
         guard !urls.isEmpty else { return }
         guard dual else {
             alert = "Open the second pane to copy or move between panes."
             return
         }
-        let dst = groups[1 - activeIndex].current.workingDirectory
-        let items = urls.sorted { $0.lastPathComponent < $1.lastPathComponent }.map { (src: $0, dstDir: dst) }
-        transfers.start(items: items, move: move)
+        guard let directories = filePaneDirectories else { return }
+        let dst = activeIndex == 0 ? directories.right : directories.left
+        dropTransfer(urls.sorted { $0.lastPathComponent < $1.lastPathComponent }, into: dst, move: move)
     }
 }
 

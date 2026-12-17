@@ -122,14 +122,14 @@ nonisolated enum FolderAnalysis {
 
 extension AppModel {
     func chooseFolderAndTransfer(_ urls: Set<URL>, move: Bool) {
-        guard !urls.isEmpty else { return }
+        guard !urls.isEmpty, let directory = active.fileDirectory else { return }
         let panel = NSOpenPanel()
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.canCreateDirectories = true
         panel.prompt = move ? "Move" : "Copy"
         panel.message = move ? "Choose the folder to move the selection to" : "Choose the folder to copy the selection to"
-        panel.directoryURL = active.workingDirectory
+        panel.directoryURL = directory
         guard panel.runModal() == .OK, let dir = panel.url else { return }
         dropTransfer(Array(urls), into: dir, move: move)
     }
@@ -144,7 +144,7 @@ extension AppModel {
     }
 
     func findDuplicates() {
-        let root = active.currentURL
+        guard let root = active.fileDirectory else { return }
         report = Report(title: "Find Duplicates", summary: "Scanning…", sections: [])
         Task {
             let result = await Task.detached { FolderAnalysis.duplicates(root) }.value
@@ -157,7 +157,7 @@ extension AppModel {
             alert = "Open the second pane to compare folders."
             return
         }
-        let left = groups[0].current.currentURL, right = groups[1].current.currentURL
+        guard let (left, right) = filePaneDirectories else { return }
         report = Report(title: "Compare Folders", summary: "Comparing…", sections: [])
         Task {
             let result = await Task.detached { FolderAnalysis.compare(left, right) }.value
@@ -323,7 +323,7 @@ extension AppModel {
             alert = "Open the second pane to synchronize folders."
             return
         }
-        let left = groups[0].current.currentURL, right = groups[1].current.currentURL
+        guard let (left, right) = filePaneDirectories else { return }
         guard left.standardizedFileURL != right.standardizedFileURL else {
             alert = "Both panes show the same folder."
             return
@@ -846,7 +846,8 @@ enum ProjectTemplates {
 extension AppModel {
     func createProject(name: String, folders: [String]) {
         let pane = active
-        let root = pane.workingDirectory.appending(path: name)
+        guard let directory = pane.fileDirectory else { return }
+        let root = directory.appending(path: name)
         let fm = FileManager.default
         do {
             try fm.createDirectory(at: root, withIntermediateDirectories: false)
@@ -874,9 +875,10 @@ struct ProjectFolderSheet: View {
     private var s: CGFloat { UIScale.value(textSize) }
     private var idx: Int { min(max(selected, 0), templates.count - 1) }
     private var plan: [String] { ProjectTemplates.plan(templates[idx].folders) }
-    private var location: URL { app.active.workingDirectory }
+    private var location: URL? { app.active.fileDirectory }
 
     private var problem: String? {
+        guard let location else { return "Open a folder first." }
         let n = name.trimmingCharacters(in: .whitespaces)
         if n.isEmpty { return "The name cannot be empty." }
         if n.contains("/") || n.contains(":") { return "The name cannot contain \"/\" or \":\"." }
@@ -1009,7 +1011,7 @@ struct ProjectFolderSheet: View {
 
             VStack(alignment: .leading, spacing: 6) {
                 Text("Location").foregroundStyle(.secondary)
-                Text((location.path as NSString).abbreviatingWithTildeInPath)
+                Text(location.map { ($0.path as NSString).abbreviatingWithTildeInPath } ?? "")
                     .lineLimit(1).truncationMode(.middle)
                     .padding(.horizontal, 10 * s).padding(.vertical, 6 * s)
                     .frame(maxWidth: .infinity, alignment: .leading)

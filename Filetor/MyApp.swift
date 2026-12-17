@@ -97,6 +97,7 @@ struct FiletorCommands: Commands {
                     .keyboardShortcut("k", modifiers: .command)
                 Button("Search") { app.activateSearch() }
                     .keyboardShortcut("f", modifiers: .command)
+                    .disabled(!PaneCommandRequirement.fileDirectory.allows(app))
                 Button("Go to Folder…") { app.openGoTo() }
                     .keyboardShortcut("g", modifiers: [.command, .shift])
                 Button("Customize Toolbar…") { app.showCustomize = true }
@@ -106,77 +107,86 @@ struct FiletorCommands: Commands {
         CommandMenu("Commands") {
             if let app = focused {
                 Menu("Open with") {
-                    ForEach(app.openApps(for: app.active.selection), id: \.self) { appURL in
+                    ForEach(app.openApps(for: app.activeFileSelection), id: \.self) { appURL in
                         Button(FileManager.default.displayName(atPath: appURL.path)) {
-                            app.open(app.active.selection, with: appURL)
+                            app.open(app.activeFileSelection, with: appURL)
                         }
                     }
                 }
-                .disabled(app.active.selection.isEmpty)
+                .disabled(app.activeFileSelection.isEmpty)
                 Divider()
                 Button("New Folder") { app.newFolder() }
                     .keyboardShortcut("n", modifiers: [.command, .shift])
-                Button("New Project Folder…") { app.projectDialog = true }
-                Button("Rename…") { app.beginRename(app.active.selection) }
+                    .disabled(!PaneCommandRequirement.fileDirectory.allows(app))
+                Button("New Project Folder…") { app.openProjectFolder() }
+                    .disabled(!PaneCommandRequirement.fileDirectory.allows(app))
+                Button("Rename…") { app.beginRename(app.activeFileSelection) }
                     .keyboardShortcut(.f2, modifiers: [])
+                    .disabled(!PaneCommandRequirement.fileSelection.allows(app))
                 Divider()
-                Button("Duplicate") { app.duplicate(app.active.selection) }
+                Button("Duplicate") { app.duplicate(app.activeFileSelection) }
                     .keyboardShortcut("d", modifiers: .command)
-                    .disabled(app.active.selection.isEmpty)
-                Button("Copy to…") { app.chooseFolderAndTransfer(app.active.selection, move: false) }
-                    .disabled(app.active.selection.isEmpty)
-                Button("Move to…") { app.chooseFolderAndTransfer(app.active.selection, move: true) }
-                    .disabled(app.active.selection.isEmpty)
-                Button("Move to Trash") { app.trash(app.active.selection) }
+                    .disabled(app.activeFileSelection.isEmpty)
+                Button("Copy to…") { app.chooseFolderAndTransfer(app.activeFileSelection, move: false) }
+                    .disabled(app.activeFileSelection.isEmpty)
+                Button("Move to…") { app.chooseFolderAndTransfer(app.activeFileSelection, move: true) }
+                    .disabled(app.activeFileSelection.isEmpty)
+                Button("Move to Trash") { app.trash(app.activeFileSelection) }
                     .keyboardShortcut(.delete, modifiers: .command)
-                    .disabled(app.active.selection.isEmpty)
-                Button("Delete Immediately…") { app.deleteImmediately(app.active.selection) }
+                    .disabled(app.activeFileSelection.isEmpty)
+                Button("Delete Immediately…") { app.deleteImmediately(app.activeFileSelection) }
                     .keyboardShortcut(.delete, modifiers: [.command, .option])
-                    .disabled(app.active.selection.isEmpty)
+                    .disabled(app.activeFileSelection.isEmpty)
                 Divider()
-                Button("Copy to Other Pane") { app.transfer(app.active.selection, move: false) }
+                Button("Copy to Other Pane") { app.transfer(app.activeFileSelection, move: false) }
                     .keyboardShortcut(.f5, modifiers: [])
-                Button("Move to Other Pane") { app.transfer(app.active.selection, move: true) }
+                    .disabled(!PaneCommandRequirement.transferSelection.allows(app))
+                Button("Move to Other Pane") { app.transfer(app.activeFileSelection, move: true) }
                     .keyboardShortcut(.f6, modifiers: [])
+                    .disabled(!PaneCommandRequirement.transferSelection.allows(app))
                 if app.isDropStackVisible(hiddenSections: hiddenSidebarSections) {
                     Button("Add to Drop Stack") {
-                        app.addToDropStack(app.active.selection.sorted { $0.path < $1.path })
+                        app.addToDropStack(app.activeFileSelection.sorted { $0.path < $1.path })
                     }
                     .keyboardShortcut(.f9, modifiers: [])
-                    .disabled(app.active.selection.isEmpty)
+                    .disabled(app.activeFileSelection.isEmpty)
                 }
                 Divider()
-                Button("Get Info") { app.getInfo(app.active.selection) }
+                Button("Get Info") { app.getInfo(app.activeFileSelection) }
                     .keyboardShortcut("i", modifiers: .command)
-                    .disabled(app.active.selection.isEmpty)
-                Button("Compress") { app.compress(app.active.selection) }
-                    .disabled(app.active.selection.isEmpty)
-                Button("Decompress") { app.decompress(app.active.selection) }
-                    .disabled(app.active.selection.isEmpty)
+                    .disabled(app.activeFileSelection.isEmpty)
+                Button("Compress") { app.compress(app.activeFileSelection) }
+                    .disabled(app.activeFileSelection.isEmpty)
+                Button("Decompress") { app.decompress(app.activeFileSelection) }
+                    .disabled(app.activeFileSelection.isEmpty)
                 Divider()
-                Button("Rotate Left") { app.rotateImages(app.active.selection, degrees: 270) }
-                    .disabled(app.active.selection.isEmpty)
-                Button("Rotate Right") { app.rotateImages(app.active.selection, degrees: 90) }
-                    .disabled(app.active.selection.isEmpty)
+                Button("Rotate Left") { app.rotateImages(app.activeFileSelection, degrees: 270) }
+                    .disabled(app.activeFileSelection.isEmpty)
+                Button("Rotate Right") { app.rotateImages(app.activeFileSelection, degrees: 90) }
+                    .disabled(app.activeFileSelection.isEmpty)
                 Menu("Convert Image") {
-                    Button("PNG") { app.convertImages(app.active.selection, format: "png", ext: "png") }
-                    Button("JPEG") { app.convertImages(app.active.selection, format: "jpeg", ext: "jpg") }
-                    Button("HEIC") { app.convertImages(app.active.selection, format: "heic", ext: "heic") }
-                    Button("TIFF") { app.convertImages(app.active.selection, format: "tiff", ext: "tiff") }
+                    Button("PNG") { app.convertImages(app.activeFileSelection, format: "png", ext: "png") }
+                    Button("JPEG") { app.convertImages(app.activeFileSelection, format: "jpeg", ext: "jpg") }
+                    Button("HEIC") { app.convertImages(app.activeFileSelection, format: "heic", ext: "heic") }
+                    Button("TIFF") { app.convertImages(app.activeFileSelection, format: "tiff", ext: "tiff") }
                     if FileTools.canWriteWebP {
-                        Button("WebP") { app.convertImages(app.active.selection, format: "webp", ext: "webp") }
+                        Button("WebP") { app.convertImages(app.activeFileSelection, format: "webp", ext: "webp") }
                     }
                 }
-                .disabled(app.active.selection.isEmpty)
-                Button("Optimize…") { app.optimizeImages(app.active.selection) }
-                    .disabled(app.active.selection.isEmpty)
-                Button("Strip Metadata") { app.stripMetadata(app.active.selection) }
-                    .disabled(app.active.selection.isEmpty)
+                .disabled(app.activeFileSelection.isEmpty)
+                Button("Optimize…") { app.optimizeImages(app.activeFileSelection) }
+                    .disabled(app.activeFileSelection.isEmpty)
+                Button("Strip Metadata") { app.stripMetadata(app.activeFileSelection) }
+                    .disabled(app.activeFileSelection.isEmpty)
                 Divider()
                 Button("Find Duplicates…") { app.findDuplicates() }
+                    .disabled(!PaneCommandRequirement.fileDirectory.allows(app))
                 Button("Large Files…") { app.findLargeFiles() }
+                    .disabled(!PaneCommandRequirement.fileDirectory.allows(app))
                 Button("Compare Folders…") { app.compareFolders() }
+                    .disabled(!PaneCommandRequirement.twoFileDirectories.allows(app))
                 Button("Synchronize…") { app.synchronize() }
+                    .disabled(!PaneCommandRequirement.twoFileDirectories.allows(app))
             }
         }
         CommandGroup(replacing: .saveItem) {

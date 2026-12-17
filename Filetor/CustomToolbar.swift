@@ -296,6 +296,10 @@ struct CustomToolbar: View {
         .onChange(of: searchFocused) { _, focused in
             if !focused { searchRevealed = false }
         }
+        .onChange(of: app.active.isFolderLocation) { _, isFolder in
+            if !isFolder { searchFocused = false }
+        }
+        .disabled(!PaneCommandRequirement.fileDirectory.allows(app))
         .onDisappear { app.searchFieldVisible = false }
     }
 
@@ -422,7 +426,7 @@ struct CustomToolbar: View {
     }
 
     private func isDisabled(_ def: ToolDef) -> Bool {
-        (def.needsSelection && app.active.selection.isEmpty) || (def.needsDual && !app.dual)
+        !def.requirement.allows(app) || (def.needsDual && !app.dual)
     }
 
     @ViewBuilder
