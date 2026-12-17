@@ -33,7 +33,7 @@ private actor MergeAnswers {
     try original.write(to: destination.appending(path: "second/old"))
 
     let answers = MergeAnswers()
-    let engine = TransferEngine(fileSystems: .local, move: false, control: TransferControl()) { conflict in
+    let engine = TransferEngine(fileSystems: .shared, move: false, control: TransferControl()) { conflict in
         await answers.answer(conflict)
     }
     let errors = await engine.run(items: ["first", "second"].map {
@@ -62,7 +62,7 @@ private actor MergeAnswers {
     try original.write(to: target)
     try replacement.write(to: source)
 
-    let engine = TransferEngine(fileSystems: .local, move: move, control: TransferControl(), preset: .replace) { _ in
+    let engine = TransferEngine(fileSystems: .shared, move: move, control: TransferControl(), preset: .replace) { _ in
         Issue.record("The preset should answer the conflict.")
         return ConflictAnswer(choice: .stop, applyToAll: false)
     }
@@ -116,11 +116,11 @@ private actor MergeAnswers {
     let file = root.appending(path: "confirmed")
     let parked = root.appending(path: "original")
     try Data([1]).write(to: file)
-    let confirmation = try await FileSystems.local.snapshot(file, for: .delete)
+    let confirmation = try await FileSystems.shared.snapshot(file, for: .delete)
     try FileManager.default.moveItem(at: file, to: parked)
     try Data([2]).write(to: file)
 
-    await #expect(throws: (any Error).self) { try await FileSystems.local.delete(confirmation) }
+    await #expect(throws: (any Error).self) { try await FileSystems.shared.delete(confirmation) }
     #expect(try Data(contentsOf: file) == Data([2]))
     #expect(try Data(contentsOf: parked) == Data([1]))
 }
@@ -133,7 +133,7 @@ private actor MergeAnswers {
     let renamed = root.appending(path: "after")
     let parked = root.appending(path: "original")
     try Data([1]).write(to: file)
-    let history = try await FileSystems.local.rename([(file, "after")])
+    let history = try await FileSystems.shared.rename([(file, "after")])
     let undo = try #require(history)
     try fm.moveItem(at: renamed, to: parked)
     try Data([2]).write(to: renamed)
@@ -174,8 +174,8 @@ private actor MergeAnswers {
     let existing = root.appending(path: "untitled")
     try Data([1, 2, 3]).write(to: existing)
 
-    async let left = FileSystems.local.create(in: root, folder: false)
-    async let right = FileSystems.local.create(in: root, folder: false)
+    async let left = FileSystems.shared.create(in: root, folder: false)
+    async let right = FileSystems.shared.create(in: root, folder: false)
     let (a, b) = try await (left, right)
 
     #expect(Set([a.url.lastPathComponent, b.url.lastPathComponent]) == ["untitled 2", "untitled 3"])

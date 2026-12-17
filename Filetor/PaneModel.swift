@@ -271,7 +271,7 @@ final class PaneModel: Identifiable {
         selection = selection.filter { !$0.path.hasPrefix(prefix) }
     }
 
-    init(url: URL? = nil, fileSystems: FileSystems = .local) {
+    init(url: URL? = nil, fileSystems: FileSystems = .shared) {
         self.fileSystems = fileSystems
         let folders = PaneLocation()
         folderLocation = folders

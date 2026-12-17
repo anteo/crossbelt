@@ -124,6 +124,28 @@ func waitForPane(_ condition: () -> Bool) async throws -> Bool {
     #expect(!app.showSearchPopup)
 }
 
+@Test @MainActor func anExistingPaneCanOpenANewProviderWithItsOwnIdentity() async throws {
+    let remote = MemoryProvider("connected-provider")
+    let entry = await remote.seed("document", data: Data([1]))
+    let systems = FileSystems()
+    let app = AppModel(fileSystems: systems)
+    let pane = app.active
+    let previous = pane.currentURL
+
+    #expect(!systems.handles(remote.root))
+    try #require(app.openFileSystem(remote, in: pane))
+    let loaded = try await waitForPane { pane.visibleFiles().contains { $0.url == entry } }
+    #expect(loaded)
+    #expect(pane.currentURL == remote.root)
+    pane.goBack()
+    #expect(pane.currentURL == previous)
+
+    #expect(systems.unregister(remote.root))
+    #expect(!systems.handles(remote.root))
+    #expect(!app.openFileSystem(MemoryProvider("connected-provider"), in: pane))
+    #expect(pane.currentURL == previous)
+}
+
 @Test @MainActor func manuallyCalculatedSizesAppearInTheActiveColumnAndAreClearedOnReload() async throws {
     let root = try temporaryDirectory()
     let fm = FileManager.default

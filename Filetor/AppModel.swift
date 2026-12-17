@@ -228,7 +228,7 @@ final class AppModel {
         }
     }
 
-    init(fileSystems: FileSystems = .local) {
+    init(fileSystems: FileSystems = .shared) {
         self.fileSystems = fileSystems
         groups = [PaneGroup(fileSystems: fileSystems), PaneGroup(fileSystems: fileSystems)]
         transfers = TransferManager(fileSystems: fileSystems)
@@ -385,6 +385,16 @@ final class AppModel {
 
     func reloadActivePane() {
         active.reloadCurrentLocation()
+    }
+
+    @discardableResult
+    func openFileSystem(_ provider: any FileSystemProvider, backedBy item: URL? = nil, in pane: PaneModel) -> Bool {
+        let root = provider.root
+        guard groups.contains(where: { $0.tabs.contains { $0 === pane } }),
+              provider.capabilities(at: FileReference(root)).contains(.list),
+              fileSystems.register(provider, backedBy: item) else { return false }
+        pane.navigate(to: root)
+        return true
     }
 
     @discardableResult

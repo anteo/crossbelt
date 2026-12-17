@@ -220,7 +220,7 @@ func temporaryDirectory() throws -> URL {
 @Test func localCreateRenameUndoDeleteAndList() async throws {
     let directory = try temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
-    let systems = FileSystems.local
+    let systems = FileSystems.shared
     let folder = try await systems.create(in: directory, folder: true)
     let file = try await systems.create(in: directory, folder: false)
     let second = try await systems.create(in: directory, folder: false)
@@ -243,7 +243,7 @@ func temporaryDirectory() throws -> URL {
     try Data([1]).write(to: file)
     let snapshot = try await LocalFileSystem().export(FileReference(file), to: staged)
     try Data([2, 3]).write(to: file)
-    await #expect(throws: (any Error).self) { try await FileSystems.local.delete(snapshot) }
+    await #expect(throws: (any Error).self) { try await FileSystems.shared.delete(snapshot) }
     #expect(try Data(contentsOf: file) == Data([2, 3]))
 }
 

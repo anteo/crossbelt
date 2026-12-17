@@ -67,24 +67,59 @@ extension FileSystemProvider {
     }
 }
 
-nonisolated struct FileSystems: Sendable {
-    static let local = FileSystems()
-    private let providers: [URL: any FileSystemProvider]
+nonisolated final class FileSystems: @unchecked Sendable {
+    nonisolated private struct Registration: Sendable {
+        let provider: any FileSystemProvider
+        let backingItem: URL?
+    }
+
+    static let shared = FileSystems()
+    private let lock = NSLock()
+    private var providers: [URL: Registration] = [LocalFileSystem.rootURL: Registration(provider: LocalFileSystem(), backingItem: nil)]
+    // Queued commands carry the source URL. A later connection must get a fresh authority.
+    private var retiredRoots: Set<URL> = []
     let reads = FolderReadCoordinator()
 
     init(additional: [any FileSystemProvider] = []) {
-        var registered: [URL: any FileSystemProvider] = [LocalFileSystem.rootURL: LocalFileSystem()]
         for provider in additional {
-            precondition(provider.root == FileReference(provider.root).root && registered[provider.root] == nil)
-            registered[provider.root] = provider
+            let registered = register(provider)
+            precondition(registered)
         }
-        providers = registered
     }
 
-    private func provider(for url: URL) -> (any FileSystemProvider)? {
+    func register(_ provider: any FileSystemProvider, backedBy item: URL? = nil) -> Bool {
+        let root = provider.root
+        guard !root.isFileURL, root == FileReference(root).root else { return false }
+        let backingRoot = item.flatMap { FileReference($0).root }
+        lock.lock()
+        defer { lock.unlock() }
+        guard providers[root] == nil, !retiredRoots.contains(root) else { return false }
+        if item != nil {
+            guard let backingRoot, providers[backingRoot] != nil else { return false }
+        }
+        providers[root] = Registration(provider: provider, backingItem: item)
+        return true
+    }
+
+    func unregister(_ root: URL) -> Bool {
+        guard !root.isFileURL else { return false }
+        lock.lock()
+        let removed = providers.removeValue(forKey: root)
+        if removed != nil { retiredRoots.insert(root) }
+        lock.unlock()
+        return removed != nil
+    }
+
+    private func registration(for url: URL) -> Registration? {
         guard let root = FileReference(url).root else { return nil }
+        lock.lock()
+        defer { lock.unlock() }
         return providers[root]
     }
+
+    private func provider(for url: URL) -> (any FileSystemProvider)? { registration(for: url)?.provider }
+
+    func backingItem(for url: URL) -> URL? { registration(for: url)?.backingItem }
 
     func handles(_ url: URL) -> Bool { provider(for: url) != nil }
 
@@ -132,6 +167,7 @@ nonisolated struct FileSystems: Sendable {
     func list(_ directory: URL, hidden: Bool, unlessUnchanged: Int? = nil) async throws -> FolderListing? {
         let provider = try require(.list, at: directory)
         let listing = try await provider.list(FileReference(directory), hidden: hidden, unlessUnchanged: unlessUnchanged)
+        guard handles(directory) else { throw CocoaError(.featureUnsupported) }
         if let listing, !directory.isFileURL {
             // Validate child identities before any UI command or recursive copy can act on them.
             for item in listing.items {
