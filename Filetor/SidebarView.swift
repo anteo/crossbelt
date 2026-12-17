@@ -97,7 +97,7 @@ struct SidebarView: View {
             // A favorite dragged out of the sidebar and let go is removed from Favorites (a drop inside the
             // sidebar has already cleared the drag state).
             if let fav = app.draggingFavorite, !pointerInSidebar() {
-                app.removeFavoriteWithPoof(fav)
+                app.removeDraggedFavorite(fav)
             }
             app.draggingFavorite = nil
             draggingSection = nil
@@ -748,7 +748,7 @@ struct RemoveFavoriteDropDelegate: DropDelegate {
 
     func performDrop(info: DropInfo) -> Bool {
         guard let fav = app.draggingFavorite else { return false }
-        app.removeFavoriteWithPoof(fav)
+        app.removeDraggedFavorite(fav)
         return true
     }
 }
