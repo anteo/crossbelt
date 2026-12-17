@@ -41,7 +41,7 @@ func waitForPane(_ condition: () -> Bool) async throws -> Bool {
     let table = PaneTableView(frame: frame)
     table.dataSource = coordinator
     table.delegate = coordinator
-    table.addPaneColumn("name", "Name", 380, minWidth: 140)
+    table.addPaneColumn("name", title: "Name", width: 380, minWidth: 140)
     coordinator.table = table
     let window = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
