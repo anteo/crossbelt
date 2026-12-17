@@ -274,6 +274,7 @@ nonisolated final class TransferEngine: @unchecked Sendable {
         } else if exists(dst) {
             let destinationIdentity = FileObjectIdentity(at: dst)
             let choice = await resolve(src: src, dst: dst)
+            if control.cancelled { throw CancellationError() }
             switch choice {
             case .skip:
                 control.add(size(of: src))

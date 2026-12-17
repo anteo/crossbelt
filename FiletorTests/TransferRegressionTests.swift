@@ -14,6 +14,78 @@ private actor MergeAnswers {
     }
 }
 
+private actor GatedExportProvider: FileSystemProvider {
+    nonisolated let root = URL(string: "memory://gated-export/")!
+    private let started: AsyncStream<Void>.Continuation
+    private let release: AsyncStream<Void>
+
+    init(started: AsyncStream<Void>.Continuation, release: AsyncStream<Void>) {
+        self.started = started
+        self.release = release
+    }
+
+    nonisolated func capabilities(at reference: FileReference) -> Set<FileOperation> { [.read, .copy] }
+
+    func item(_ reference: FileReference) throws -> FileItem {
+        FileItem(reference: reference, isDirectory: false)
+    }
+
+    func list(_ directory: FileReference, hidden: Bool, unlessUnchanged: Int?) throws -> FolderListing? { nil }
+
+    func export(_ reference: FileReference, to staged: URL) async throws -> FileMutationItem {
+        started.finish()
+        for await _ in release {}
+        try Task.checkCancellation()
+        try Data([1]).write(to: staged)
+        return FileMutationItem(url: reference.url, version: "original")
+    }
+}
+
+@Test @MainActor func cancellingATransferReachesAnInFlightProviderRead() async throws {
+    let started = AsyncStream<Void>.makeStream()
+    let release = AsyncStream<Void>.makeStream()
+    defer { release.continuation.finish() }
+    let provider = GatedExportProvider(started: started.continuation, release: release.stream)
+    let manager = TransferManager(fileSystems: FileSystems(additional: [provider]))
+    let destination = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: destination) }
+    let source = provider.root.appending(path: "document")
+
+    manager.start(items: [(src: source, dstDir: destination)], move: false)
+    let job = try #require(manager.jobs.first)
+    for await _ in started.stream {}
+    manager.cancel(job)
+
+    let finished = try await waitForPane { job.isFinished }
+    try #require(finished)
+    #expect(job.wasCancelled)
+    #expect(job.files.first?.state == .cancelled)
+    #expect(!FileManager.default.fileExists(atPath: destination.appending(path: "document").path))
+}
+
+@Test @MainActor func cancellingATransferDismissesItsPendingConflict() async throws {
+    let root = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let source = root.appending(path: "document")
+    let destination = root.appending(path: "destination", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: false)
+    let existing = destination.appending(path: "document")
+    try Data([1]).write(to: source)
+    try Data([2]).write(to: existing)
+    let manager = TransferManager(fileSystems: .shared)
+
+    manager.start(items: [(src: source, dstDir: destination)], move: false)
+    let job = try #require(manager.jobs.first)
+    let prompted = try await waitForPane { manager.pending != nil }
+    try #require(prompted)
+    manager.cancel(job)
+
+    let finished = try await waitForPane { job.isFinished }
+    #expect(finished)
+    #expect(manager.pending == nil)
+    #expect(try Data(contentsOf: existing) == Data([2]))
+}
+
 @Test func mergeForAllKeepsPromptingOnFileConflicts() async throws {
     let root = try temporaryDirectory()
     let fm = FileManager.default

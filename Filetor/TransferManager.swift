@@ -20,6 +20,7 @@ final class TransferJob: Identifiable {
     var wasCancelled = false
     @ObservationIgnored var conflict: ConflictChoice?
     @ObservationIgnored var items: [(src: URL, dstDir: URL)] = []
+    @ObservationIgnored var worker: Task<[String], Never>?
 
     init(title: String) { self.title = title }
 
@@ -28,9 +29,11 @@ final class TransferJob: Identifiable {
 
 final class ConflictRequest: Identifiable {
     let id = UUID()
+    let jobID: UUID
     let info: ConflictInfo
     let continuation: CheckedContinuation<ConflictAnswer, Never>
-    init(info: ConflictInfo, continuation: CheckedContinuation<ConflictAnswer, Never>) {
+    init(jobID: UUID, info: ConflictInfo, continuation: CheckedContinuation<ConflictAnswer, Never>) {
+        self.jobID = jobID
         self.info = info
         self.continuation = continuation
     }
@@ -71,10 +74,13 @@ final class TransferManager {
         job.items = items
         jobs.append(job)
 
-        let engine = TransferEngine(fileSystems: fileSystems, move: move, control: job.control, preset: conflict) { [weak self] info in
-            await self?.askUser(info) ?? ConflictAnswer(choice: .stop, applyToAll: false)
+        let engine = TransferEngine(fileSystems: fileSystems, move: move, control: job.control, preset: conflict) { [weak self, weak job] info in
+            guard let self, let job else { return ConflictAnswer(choice: .stop, applyToAll: false) }
+            return await self.askUser(info, for: job)
         }
         let pairs = items
+        let worker = Task.detached(priority: .userInitiated) { await engine.run(items: pairs) }
+        job.worker = worker
 
         Task { [weak self] in
             // Poll shared progress while the engine works in the background.
@@ -99,9 +105,8 @@ final class TransferManager {
                     try? await Task.sleep(for: .milliseconds(100))
                 }
             }
-            let failures = await Task.detached(priority: .userInitiated) {
-                await engine.run(items: pairs)
-            }.value
+            let failures = await worker.value
+            job.worker = nil
             poller.cancel()
             let last = job.control.snapshot
             job.files = last.files
@@ -129,6 +134,11 @@ final class TransferManager {
 
     func cancel(_ job: TransferJob) {
         job.control.cancelled = true
+        job.worker?.cancel()
+        if let index = queue.firstIndex(where: { $0.jobID == job.id }) {
+            let request = queue.remove(at: index)
+            request.continuation.resume(returning: ConflictAnswer(choice: .stop, applyToAll: false))
+        }
     }
 
     func dismiss(_ job: TransferJob) {
@@ -143,14 +153,15 @@ final class TransferManager {
         start(items: again, move: job.move, conflict: job.conflict)
     }
 
-    private func askUser(_ info: ConflictInfo) async -> ConflictAnswer {
-        await withCheckedContinuation { cont in
-            queue.append(ConflictRequest(info: info, continuation: cont))
+    private func askUser(_ info: ConflictInfo, for job: TransferJob) async -> ConflictAnswer {
+        guard !job.control.cancelled else { return ConflictAnswer(choice: .stop, applyToAll: false) }
+        return await withCheckedContinuation { cont in
+            queue.append(ConflictRequest(jobID: job.id, info: info, continuation: cont))
         }
     }
 
-    func answer(_ choice: ConflictChoice, applyToAll: Bool) {
-        guard !queue.isEmpty else { return }
+    func answer(_ request: ConflictRequest, choice: ConflictChoice, applyToAll: Bool) {
+        guard queue.first === request else { return }
         let req = queue.removeFirst()
         req.continuation.resume(returning: ConflictAnswer(choice: choice, applyToAll: applyToAll))
     }
@@ -183,14 +194,14 @@ struct ConflictSheet: View {
             Toggle("Apply to all", isOn: $applyToAll)
 
             HStack {
-                Button("Stop") { manager.answer(.stop, applyToAll: false) }
+                Button("Stop") { manager.answer(request, choice: .stop, applyToAll: false) }
                 Spacer()
-                Button("Skip") { manager.answer(.skip, applyToAll: applyToAll) }
-                Button("Keep Both") { manager.answer(.keepBoth, applyToAll: applyToAll) }
+                Button("Skip") { manager.answer(request, choice: .skip, applyToAll: applyToAll) }
+                Button("Keep Both") { manager.answer(request, choice: .keepBoth, applyToAll: applyToAll) }
                 if i.srcIsDir && i.dstIsDir {
-                    Button("Merge") { manager.answer(.merge, applyToAll: applyToAll) }
+                    Button("Merge") { manager.answer(request, choice: .merge, applyToAll: applyToAll) }
                 }
-                Button("Replace") { manager.answer(.replace, applyToAll: applyToAll) }
+                Button("Replace") { manager.answer(request, choice: .replace, applyToAll: applyToAll) }
                     .keyboardShortcut(.defaultAction)
             }
         }
