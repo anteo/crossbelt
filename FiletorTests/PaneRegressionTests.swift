@@ -44,6 +44,32 @@ func waitForPane(_ condition: () -> Bool) async throws -> Bool {
     #expect(!onFolder.isCurrent())
 }
 
+@Test @MainActor func tagResultsHaveNoImplicitWriteDestination() throws {
+    let remote = MemoryProvider("tag-destination")
+    let app = AppModel(fileSystems: FileSystems(additional: [remote]))
+    app.dual = true
+    let pane = app.active
+    pane.navigate(to: remote.root)
+    pane.tagFilter = "Work"
+    let localResult = FileItem(reference: FileReference(try temporaryDirectory()), isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: localResult.url) }
+    let items = [localResult]
+
+    #expect(pane.fileDirectory == remote.root)
+    #expect(pane.fileWriteDirectory == nil)
+    #expect(!PaneCommandRequirement.duplicate.allows(app, in: pane, items: items))
+    #expect(!PaneCommandRequirement.destination(.createDirectory).allows(app, in: pane, items: items))
+    #expect(FilePaneDrop(app: app, pane: pane) == nil)
+    #expect(FilePaneDrop(app: app, pane: pane, item: localResult)?.directory == localResult.url)
+
+    let other = app.groups[1].current
+    #expect(app.transferDestination(from: other) == nil)
+    #expect(app.transferDestination(from: pane) == other.currentURL)
+    app.duplicate([localResult.url])
+    app.transferIntoActivePane([localResult.url], move: false)
+    #expect(app.transfers.jobs.isEmpty)
+}
+
 @Test @MainActor func manuallyCalculatedSizesAppearInTheActiveColumnAndAreClearedOnReload() async throws {
     let root = try temporaryDirectory()
     let fm = FileManager.default

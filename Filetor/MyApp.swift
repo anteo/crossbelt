@@ -121,9 +121,9 @@ struct FiletorCommands: Commands {
                 Divider()
                 Button("New Folder") { app.newFolder() }
                     .keyboardShortcut("n", modifiers: [.command, .shift])
-                    .disabled(!PaneCommandRequirement.directory(.createDirectory).allows(app))
+                    .disabled(!PaneCommandRequirement.destination(.createDirectory).allows(app))
                 Button("New Project Folder…") { app.openProjectFolder() }
-                    .disabled(!PaneCommandRequirement.localDirectory.allows(app))
+                    .disabled(!PaneCommandRequirement.destination(.createDirectory, local: true).allows(app))
                 Button("Rename…") { app.beginRename(app.activeFileSelection) }
                     .keyboardShortcut(.f2, modifiers: [])
                     .disabled(!PaneCommandRequirement.selection(.rename).allows(app))
@@ -194,7 +194,7 @@ struct FiletorCommands: Commands {
                 Button("Compare Folders…") { app.compareFolders() }
                     .disabled(!PaneCommandRequirement.localDirectories.allows(app))
                 Button("Synchronize…") { app.synchronize() }
-                    .disabled(!PaneCommandRequirement.localDirectories.allows(app))
+                    .disabled(!PaneCommandRequirement.localSyncDirectories.allows(app))
             }
         }
         CommandGroup(replacing: .saveItem) {

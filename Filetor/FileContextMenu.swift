@@ -13,7 +13,7 @@ enum FileContextMenu {
             requirement.allows(app, in: pane, items: items)
         }
         if items.isEmpty {
-            if allows(.directory(.createDirectory)) {
+            if allows(.destination(.createDirectory)) {
                 menu.addItem(PaneMenuAction.item("New Folder") { app.newFolder() })
                 if allows(.localDirectory) {
                     menu.addItem(PaneMenuAction.item("New Project Folder…") { app.openProjectFolder() })

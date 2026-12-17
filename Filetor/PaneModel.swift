@@ -156,6 +156,9 @@ final class PaneModel: Identifiable {
         }
     }
 
+    /// Search and tag results display entries without choosing a destination for writes.
+    var fileWriteDirectory: URL? { fileContent == .folder ? fileDirectory : nil }
+
     func visibleFiles(ordered: Bool = true) -> [FileItem] {
         guard isFolderLocation else { return [] }
         return viewMode == 2 && fileContent == .folder

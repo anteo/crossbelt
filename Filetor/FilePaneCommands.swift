@@ -3,13 +3,14 @@ import QuickLookUI
 import SwiftUI
 
 enum PaneCommandRequirement {
-    case none, fileDirectory, localDirectory, localSelection, localDirectories
-    case directory(FileOperation), selection(FileOperation)
+    case none, fileDirectory, localDirectory, localSelection, localDirectories, localSyncDirectories
+    case directory(FileOperation), destination(FileOperation, local: Bool = false), selection(FileOperation)
     case open, duplicate, archiveOutput(FileOperation), chooseTransfer(move: Bool), transfer(move: Bool)
 
     func allows(_ app: AppModel, in pane: PaneModel? = nil, items: [FileItem]? = nil) -> Bool {
         let pane = pane ?? app.active
         let directory = pane.fileDirectory
+        let destination = pane.fileWriteDirectory
         var files: [FileItem] { items ?? pane.selectedFiles(ordered: false) }
         var urls: [URL] { files.map(\.url) }
         let systems = pane.fileSystems
@@ -20,28 +21,25 @@ enum PaneCommandRequirement {
         case .localSelection: !urls.isEmpty && urls.allSatisfy(\.isFileURL)
         case .localDirectories:
             app.filePaneDirectories.map { $0.left.isFileURL && $0.right.isFileURL } ?? false
+        case .localSyncDirectories: app.localSyncDirectories != nil
         case .directory(let operation):
             directory.map { systems.allows(operation, at: $0) } ?? false
+        case .destination(let operation, let local):
+            destination.map { (!local || $0.isFileURL) && systems.allows(operation, at: $0) } ?? false
         case .selection(let operation):
             !urls.isEmpty && urls.allSatisfy { systems.allows(operation, at: $0) }
         case .open:
             !files.isEmpty && files.allSatisfy { systems.canOpen($0) }
         case .duplicate:
-            directory.map { systems.allowsTransfer(urls, to: $0, move: false) } ?? false
+            destination.map { systems.allowsTransfer(urls, to: $0, move: false) } ?? false
         case .archiveOutput(let operation):
-            directory.map { $0.isFileURL && systems.allows(operation, at: $0) } == true &&
+            destination.map { $0.isFileURL && systems.allows(operation, at: $0) } == true &&
                 !urls.isEmpty && urls.allSatisfy { $0.isFileURL && systems.allows(.read, at: $0) }
         case .chooseTransfer(let move):
             systems.allowsTransfer(urls, to: nil, move: move)
         case .transfer(let move):
-            otherDirectory(in: app, from: pane).map { systems.allowsTransfer(urls, to: $0, move: move) } ?? false
+            app.transferDestination(from: pane).map { systems.allowsTransfer(urls, to: $0, move: move) } ?? false
         }
-    }
-
-    private func otherDirectory(in app: AppModel, from pane: PaneModel) -> URL? {
-        guard app.dual, pane.fileDirectory != nil,
-              let group = app.groups.firstIndex(where: { $0.current === pane }) else { return nil }
-        return app.groups[1 - group].current.fileDirectory
     }
 }
 
@@ -222,13 +220,14 @@ struct FilePaneDrop {
 
     init?(app: AppModel, pane: PaneModel, item: FileItem? = nil, column: URL? = nil,
           isCurrent: @escaping () -> Bool = { true }) {
-        guard let workingDirectory = pane.fileDirectory else { return nil }
-        self.app = app
         let explicitDirectory = item.flatMap { $0.isDirectory ? $0.url : nil } ?? column
-        directory = explicitDirectory ?? workingDirectory
+        guard let target = explicitDirectory ?? pane.fileWriteDirectory else { return nil }
+        self.app = app
+        directory = target
+        let generation = pane.navigationGeneration
         self.isCurrent = { [weak pane] in
-            guard let pane, let currentDirectory = pane.fileDirectory, isCurrent() else { return false }
-            return explicitDirectory != nil || currentDirectory == workingDirectory
+            guard let pane, pane.navigationGeneration == generation, isCurrent() else { return false }
+            return explicitDirectory != nil || pane.fileWriteDirectory == target
         }
     }
 

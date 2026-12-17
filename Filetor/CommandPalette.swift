@@ -26,8 +26,8 @@ struct AppCommand: Identifiable {
     }
 
     static let all: [AppCommand] = [
-        AppCommand(id: "newFolder", title: "New Folder", keys: "⇧ ⌘ N", requirement: .directory(.createDirectory)) { $0.newFolder() },
-        AppCommand(id: "projectFolder", title: "New Project Folder…", requirement: .localDirectory) { $0.openProjectFolder() },
+        AppCommand(id: "newFolder", title: "New Folder", keys: "⇧ ⌘ N", requirement: .destination(.createDirectory)) { $0.newFolder() },
+        AppCommand(id: "projectFolder", title: "New Project Folder…", requirement: .destination(.createDirectory, local: true)) { $0.openProjectFolder() },
         AppCommand(id: "archiveProject", title: "Archive Project…", requirement: .localSelection) { app in
             let selected = app.active.selectedFiles(ordered: false)
             if selected.count == 1, let folder = selected.first, folder.isDirectory {
@@ -59,7 +59,7 @@ struct AppCommand: Identifiable {
         AppCommand(id: "dupes", title: "Find Duplicates…", requirement: .localDirectory) { $0.findDuplicates() },
         AppCommand(id: "largeFiles", title: "Large Files…", requirement: .localDirectory) { $0.findLargeFiles() },
         AppCommand(id: "compare", title: "Compare Folders…", requirement: .localDirectories) { $0.compareFolders() },
-        AppCommand(id: "sync", title: "Synchronize…", requirement: .localDirectories) { $0.synchronize() },
+        AppCommand(id: "sync", title: "Synchronize…", requirement: .localSyncDirectories) { $0.synchronize() },
         AppCommand(id: "connect", title: "Connect to Server…") { $0.openConnect() },
         AppCommand(id: "copyPath", title: "Copy Path", requirement: .fileDirectory) { $0.copyPath() },
         AppCommand(id: "swap", title: "Swap Panes") { $0.swapPanes() },

@@ -321,6 +321,17 @@ final class AppModel {
         return (left, right)
     }
 
+    var localSyncDirectories: (left: URL, right: URL)? {
+        guard dual, let left = groups[0].current.fileWriteDirectory, let right = groups[1].current.fileWriteDirectory,
+              left.isFileURL, right.isFileURL else { return nil }
+        return (left, right)
+    }
+
+    func transferDestination(from pane: PaneModel) -> URL? {
+        guard dual, let index = groups.firstIndex(where: { $0.current === pane }) else { return nil }
+        return groups[1 - index].current.fileWriteDirectory
+    }
+
     func focusOtherPane(from pane: PaneModel) -> Bool {
         guard dual, let index = groups.firstIndex(where: { $0.current === pane }) else { return false }
         activeIndex = index == 0 ? 1 : 0
@@ -414,7 +425,7 @@ final class AppModel {
     func openSelection() { active.open(activeFileSelection) }
 
     func openProjectFolder() {
-        guard let directory = active.fileDirectory, directory.isFileURL, fileSystems.allows(.createDirectory, at: directory) else { return }
+        guard let directory = active.fileWriteDirectory, directory.isFileURL, fileSystems.allows(.createDirectory, at: directory) else { return }
         projectDialog = true
     }
 
@@ -428,7 +439,7 @@ final class AppModel {
 
     private func createItem(folder: Bool) {
         let pane = active
-        guard let directory = pane.fileDirectory,
+        guard let directory = pane.fileWriteDirectory,
               fileSystems.allows(folder ? .createDirectory : .createFile, at: directory) else { return }
         let generation = pane.navigationGeneration
         Task { [weak self, weak pane, fileSystems] in
@@ -439,7 +450,7 @@ final class AppModel {
                     self.pushUndo(folder ? "New Folder" : "New File", retryOnFailure: true, work: Self.createdSteps(item))
                 }
                 self.refresh(in: [FileReference(directory)])
-                guard let pane, pane.navigationGeneration == generation, pane.fileDirectory == directory else { return }
+                guard let pane, pane.navigationGeneration == generation, pane.fileWriteDirectory == directory else { return }
                 pane.addCreated(item.url)
                 if self.active === pane { self.beginRename([item.url], in: pane) }
             } catch {
@@ -449,7 +460,7 @@ final class AppModel {
     }
 
     func duplicate(_ urls: Set<URL>) {
-        guard let directory = active.fileDirectory else { return }
+        guard let directory = active.fileWriteDirectory else { return }
         dropTransfer(urls.sorted { $0.lastPathComponent < $1.lastPathComponent }, into: directory, move: false)
     }
 
@@ -479,7 +490,7 @@ final class AppModel {
     }
 
     func compress(_ urls: Set<URL>) {
-        guard let dir = active.fileDirectory, dir.isFileURL, urls.allSatisfy(\.isFileURL) else { return }
+        guard let dir = active.fileWriteDirectory, dir.isFileURL, urls.allSatisfy(\.isFileURL) else { return }
         let list = urls.sorted { $0.lastPathComponent < $1.lastPathComponent }
         Task {
             let err = await Task.detached { FileTools.compress(list, in: dir) }.value
@@ -489,7 +500,7 @@ final class AppModel {
     }
 
     func decompress(_ urls: Set<URL>) {
-        guard let dir = active.fileDirectory, dir.isFileURL, urls.allSatisfy(\.isFileURL) else { return }
+        guard let dir = active.fileWriteDirectory, dir.isFileURL, urls.allSatisfy(\.isFileURL) else { return }
         let list = urls.sorted { $0.lastPathComponent < $1.lastPathComponent }
         Task {
             let err = await Task.detached { FileTools.decompress(list, in: dir) }.value
@@ -864,7 +875,7 @@ final class AppModel {
     }
 
     func transferIntoActivePane(_ urls: [URL], move: Bool) {
-        guard let dir = active.fileDirectory else { return }
+        guard let dir = active.fileWriteDirectory else { return }
         dropTransfer(urls, into: dir, move: move)
     }
 
@@ -874,9 +885,7 @@ final class AppModel {
             alert = "Open the second pane to copy or move between panes."
             return
         }
-        guard let directories = filePaneDirectories,
-              let index = groups.firstIndex(where: { $0.current === (source ?? active) }) else { return }
-        let dst = index == 0 ? directories.right : directories.left
+        guard let dst = transferDestination(from: source ?? active) else { return }
         dropTransfer(urls.sorted { $0.lastPathComponent < $1.lastPathComponent }, into: dst, move: move)
     }
 }

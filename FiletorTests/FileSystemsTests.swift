@@ -3,7 +3,7 @@ import Testing
 @testable import Filetor
 
 /// URL hosts distinguish independent providers even when their paths coincide.
-private actor MemoryProvider: FileSystemProvider {
+actor MemoryProvider: FileSystemProvider {
     nonisolated let root: URL
     nonisolated let permissions: Set<FileOperation>
     nonisolated let blocked: Set<String>

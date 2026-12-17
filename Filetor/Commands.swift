@@ -324,7 +324,7 @@ extension AppModel {
             alert = "Open the second pane to synchronize folders."
             return
         }
-        guard let (left, right) = filePaneDirectories, left.isFileURL, right.isFileURL else { return }
+        guard let (left, right) = localSyncDirectories else { return }
         guard left.standardizedFileURL != right.standardizedFileURL else {
             alert = "Both panes show the same folder."
             return
@@ -868,7 +868,8 @@ enum ProjectTemplates {
 extension AppModel {
     func createProject(name: String, folders: [String]) {
         let pane = active
-        guard let directory = pane.fileDirectory else { return }
+        guard let directory = pane.fileWriteDirectory, directory.isFileURL,
+              fileSystems.allows(.createDirectory, at: directory) else { return }
         let root = directory.appending(path: name)
         let fm = FileManager.default
         do {
@@ -897,7 +898,10 @@ struct ProjectFolderSheet: View {
     private var s: CGFloat { UIScale.value(textSize) }
     private var idx: Int { min(max(selected, 0), templates.count - 1) }
     private var plan: [String] { ProjectTemplates.plan(templates[idx].folders) }
-    private var location: URL? { app.active.fileDirectory }
+    private var location: URL? {
+        guard let directory = app.active.fileWriteDirectory, directory.isFileURL else { return nil }
+        return directory
+    }
 
     private var problem: String? {
         guard let location else { return "Open a folder first." }

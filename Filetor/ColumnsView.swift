@@ -47,6 +47,7 @@ struct ColumnsView: View, FilePaneCommandTarget {
 
     private func fileColumn(_ items: [FileItem], request: FolderRequest, index: Int, generation: Int) -> some View {
         let directory = request.url
+        let writeDirectory = showsFolders ? directory : nil
         let isCurrentView = {
             let currentRoots = roots
             return pane.isCurrentFileView(generation, mode: 2)
@@ -56,7 +57,7 @@ struct ColumnsView: View, FilePaneCommandTarget {
         let position = isCurrent ? columns.selectionCursor.position : columns.picked[index]
         let scrollTarget = position ?? (index == 0 ? pane.folderToReveal : nil)
         return PaneColumnList(scrollTarget: scrollTarget, onEmptyClick: { clearSelection(in: index) },
-                              fileDrop: FilePaneDrop(app: app, pane: pane, column: directory, isCurrent: isCurrentView), pane: pane) {
+                              fileDrop: FilePaneDrop(app: app, pane: pane, column: writeDirectory, isCurrent: isCurrentView), pane: pane) {
             ForEach(items) { item in
                 let activelySelected = isCurrent && pane.selection.contains(item.url)
                 let onPath = showsFolders && (!isCurrent || pane.selection.isEmpty) && columns.picked[index] == item.url
@@ -72,7 +73,7 @@ struct ColumnsView: View, FilePaneCommandTarget {
                         },
                         open: { pane.open([item.url]) },
                         dragURLs: { pane.dragURLs(startingAt: item.url) },
-                        fileDrop: FilePaneDrop(app: app, pane: pane, item: item, column: directory, isCurrent: isCurrentView),
+                        fileDrop: FilePaneDrop(app: app, pane: pane, item: item, column: writeDirectory, isCurrent: isCurrentView),
                         isCurrent: isCurrentView,
                         makeMenu: {
                             if activeColumn == index && pane.selection.contains(item.url) { focus() }
