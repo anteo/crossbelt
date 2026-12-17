@@ -1,7 +1,7 @@
-> This is a fork of [Filetor](https://github.com/davidpraznik/Filetor). It may behave substantially differently from the upstream version.
+> [This fork](https://github.com/anteo/filetor) may behave substantially differently from the [original Filetor](https://github.com/davidpraznik/Filetor).
 
 <p>
-  <img src="docs/filetor-social-preview-v3.png" alt="Filetor, a dual-pane file manager for macOS" width="100%">
+  <img src="docs/filetor-social-preview-v4.png" alt="Filetor, a dual-pane file manager for macOS" width="100%">
 </p>
 
 <p>
