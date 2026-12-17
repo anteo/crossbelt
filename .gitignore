@@ -10,5 +10,6 @@ build/
 *.xcodeproj/xcuserdata/
 *.xcworkspace/xcuserdata/
 
-# Local agent instructions
+# Local agent instructions and work notes
 /AGENTS.md
+/docs/work/
