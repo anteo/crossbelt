@@ -112,8 +112,52 @@ nonisolated struct TransferRecord: Sendable {
     let src: URL
     let dst: URL
     let moved: Bool
-    /// Where the item that was replaced at `dst` ended up in the Trash (nil when nothing was replaced).
-    var trashed: URL?
+    var backup: TransferBackup?
+}
+
+/// Keeps the replaced item on the destination volume while it is needed by undo history.
+nonisolated final class TransferBackup: @unchecked Sendable {
+    let url: URL
+    private let lock = NSLock()
+    private var neededForRecovery = false
+
+    init(_ url: URL) { self.url = url }
+
+    func keepForRecovery() {
+        lock.lock()
+        neededForRecovery = true
+        lock.unlock()
+    }
+
+    deinit {
+        guard !neededForRecovery else { return }
+        let url = url
+        DispatchQueue.global(qos: .utility).async { try? FileManager.default.removeItem(at: url) }
+    }
+}
+
+nonisolated private struct TransferMoveJournal {
+    private var moves: [(from: URL, to: URL)] = []
+
+    mutating func move(_ from: URL, to: URL) throws {
+        try FileManager.default.moveItem(at: from, to: to)
+        moves.append((from, to))
+    }
+
+    func rollback(_ original: Error, discarding copy: URL?) -> Error {
+        var failures: [String] = []
+        for move in moves.reversed() {
+            do { try FileManager.default.moveItem(at: move.to, to: move.from) }
+            catch { failures.append("Could not restore \(move.from.path) from \(move.to.path): \(error.localizedDescription)") }
+        }
+        if failures.isEmpty {
+            if let copy { try? FileManager.default.removeItem(at: copy) }
+            return original
+        }
+        return NSError(domain: "Filetor.TransferRollback", code: 1, userInfo: [
+            NSLocalizedDescriptionKey: ([original.localizedDescription] + failures).joined(separator: "\n")
+        ])
+    }
 }
 
 nonisolated final class TransferEngine: @unchecked Sendable {
@@ -235,34 +279,73 @@ nonisolated final class TransferEngine: @unchecked Sendable {
 
     private func transferItem(_ src: URL, to dst: URL, replace: Bool) throws {
         if replace {
-            // Copy next to the destination first, then swap, so a failure never loses the old item.
-            let tmp = dst.deletingLastPathComponent().appending(path: ".filetor-\(UUID().uuidString)")
-            do {
-                try doTransfer(src, to: tmp)
-            } catch {
-                try? fm.removeItem(at: tmp)
-                throw error
+            var copied = false
+            let backup = try Self.replace(src, at: dst, move: move) { source, staged in
+                copied = true
+                try copyTree(source, to: staged)
             }
-            var trashedURL: URL?
-            do {
-                var result: NSURL?
-                try fm.trashItem(at: dst, resultingItemURL: &result)
-                trashedURL = result as URL?
-                try fm.moveItem(at: tmp, to: dst)
-            } catch {
-                // No Trash available (for example a network volume): swap in place.
-                _ = try fm.replaceItemAt(dst, withItemAt: tmp)
-            }
-            records.append(TransferRecord(src: src, dst: dst, moved: move, trashed: trashedURL))
+            if !copied { control.add(size(of: dst)) }
+            records.append(TransferRecord(src: src, dst: dst, moved: move, backup: backup))
         } else {
             try doTransfer(src, to: dst)
-            records.append(TransferRecord(src: src, dst: dst, moved: move, trashed: nil))
+            records.append(TransferRecord(src: src, dst: dst, moved: move))
         }
+    }
+
+    static func replace(_ src: URL, at dst: URL, move: Bool, copy: (URL, URL) throws -> Void) throws -> TransferBackup {
+        let dstFolder = dst.deletingLastPathComponent()
+        let inPlace = move && sameVolume(src, dstFolder)
+        let staged = temporarySibling(of: dst)
+        let backup = temporarySibling(of: dst)
+        let retiredSource = temporarySibling(of: src)
+        var journal = TransferMoveJournal()
+        do {
+            if inPlace { try journal.move(src, to: staged) }
+            else { try copy(src, staged) }
+            try journal.move(dst, to: backup)
+            try journal.move(staged, to: dst)
+            if move && !inPlace { try journal.move(src, to: retiredSource) }
+        } catch {
+            throw journal.rollback(error, discarding: inPlace ? nil : staged)
+        }
+        if move && !inPlace { try? FileManager.default.removeItem(at: retiredSource) }
+        return TransferBackup(backup)
+    }
+
+    static func undoReplacement(_ record: TransferRecord, backup: TransferBackup) throws {
+        let fm = FileManager.default
+        let staged = temporarySibling(of: record.dst)
+        let inPlace = record.moved && sameVolume(record.dst, record.src.deletingLastPathComponent())
+        var copiedSource: URL?
+        var journal = TransferMoveJournal()
+        do {
+            try journal.move(record.dst, to: staged)
+            try journal.move(backup.url, to: record.dst)
+            if record.moved {
+                try fm.createDirectory(at: record.src.deletingLastPathComponent(), withIntermediateDirectories: true)
+                if inPlace {
+                    try journal.move(staged, to: record.src)
+                } else {
+                    let temp = temporarySibling(of: record.src)
+                    copiedSource = temp
+                    try fm.copyItem(at: staged, to: temp)
+                    try journal.move(temp, to: record.src)
+                }
+            }
+        } catch {
+            backup.keepForRecovery()
+            throw journal.rollback(error, discarding: copiedSource)
+        }
+        if !inPlace { try? fm.removeItem(at: staged) }
+    }
+
+    private static func temporarySibling(of url: URL) -> URL {
+        url.deletingLastPathComponent().appending(path: ".filetor-\(UUID().uuidString)", directoryHint: .notDirectory)
     }
 
     private func doTransfer(_ src: URL, to dst: URL) throws {
         if move {
-            if sameVolume(src, dst.deletingLastPathComponent()) {
+            if Self.sameVolume(src, dst.deletingLastPathComponent()) {
                 let s = size(of: src)
                 try fm.moveItem(at: src, to: dst)
                 control.add(s)
@@ -369,7 +452,7 @@ nonisolated final class TransferEngine: @unchecked Sendable {
         return candidate
     }
 
-    private func sameVolume(_ a: URL, _ b: URL) -> Bool {
+    private static func sameVolume(_ a: URL, _ b: URL) -> Bool {
         let va = (try? a.resourceValues(forKeys: [.volumeIdentifierKey]))?.volumeIdentifier as? NSObject
         let vb = (try? b.resourceValues(forKeys: [.volumeIdentifierKey]))?.volumeIdentifier as? NSObject
         guard let va, let vb else { return false }

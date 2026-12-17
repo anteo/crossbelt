@@ -538,7 +538,9 @@ extension AppModel {
             var errors: [String] = []
             for r in recs.reversed() {
                 do {
-                    if r.moved {
+                    if let backup = r.backup {
+                        try TransferEngine.undoReplacement(r, backup: backup)
+                    } else if r.moved {
                         if fm.fileExists(atPath: r.src.path) {
                             errors.append("\"\(r.src.lastPathComponent)\" already exists.")
                             continue
@@ -548,7 +550,6 @@ extension AppModel {
                     } else {
                         try fm.trashItem(at: r.dst, resultingItemURL: nil)
                     }
-                    if let t = r.trashed { try fm.moveItem(at: t, to: r.dst) }
                 } catch { errors.append("\(r.dst.lastPathComponent): \(error.localizedDescription)") }
             }
             return errors.isEmpty ? nil : errors.joined(separator: "\n")
@@ -557,13 +558,15 @@ extension AppModel {
             for i in recs.indices {
                 let r = recs[i]
                 do {
-                    recs[i].trashed = nil
-                    if fm.fileExists(atPath: r.dst.path) {
-                        var result: NSURL?
-                        try fm.trashItem(at: r.dst, resultingItemURL: &result)
-                        recs[i].trashed = result as URL?
+                    if r.backup != nil {
+                        recs[i].backup = try TransferEngine.replace(r.src, at: r.dst, move: r.moved) {
+                            try fm.copyItem(at: $0, to: $1)
+                        }
+                    } else if r.moved {
+                        try fm.moveItem(at: r.src, to: r.dst)
+                    } else {
+                        try fm.copyItem(at: r.src, to: r.dst)
                     }
-                    if r.moved { try fm.moveItem(at: r.src, to: r.dst) } else { try fm.copyItem(at: r.src, to: r.dst) }
                 } catch { errors.append("\(r.dst.lastPathComponent): \(error.localizedDescription)") }
             }
             return errors.isEmpty ? nil : errors.joined(separator: "\n")
