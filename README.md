@@ -1,3 +1,5 @@
+> This is a fork of [Filetor](https://github.com/davidpraznik/Filetor). It may behave substantially differently from the upstream version.
+
 <p>
   <img src="docs/filetor-social-preview-v3.png" alt="Filetor, a dual-pane file manager for macOS" width="100%">
 </p>
