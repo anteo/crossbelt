@@ -1,7 +1,7 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-struct Place: Identifiable, Hashable {
+nonisolated struct Place: Identifiable, Hashable, Sendable {
     let name: String
     let icon: String
     let url: URL
@@ -268,9 +268,9 @@ struct SidebarView: View {
 
     @State private var tick = 0
     @State private var availableCloud: [CloudLocation] = []
+    @State private var devices: [Place] = []
 
-    private var devices: [Place] {
-        _ = tick
+    nonisolated private static func readMountedDevices() -> [Place] {
         let keys: [URLResourceKey] = [.volumeNameKey, .volumeIsInternalKey]
         let vols = FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: keys, options: [.skipHiddenVolumes]) ?? []
         return vols.map { url in
@@ -278,6 +278,13 @@ struct SidebarView: View {
             let name = url.path == "/" ? FileManager.default.displayName(atPath: "/") : (v?.volumeName ?? url.lastPathComponent)
             return Place(name: name, icon: (v?.volumeIsInternal ?? true) ? "internaldrive" : "externaldrive", url: url)
         }
+    }
+
+    private func refreshMountedDevices() async {
+        let reader = Task.detached(priority: .utility) { Self.readMountedDevices() }
+        let mounted = await withTaskCancellationHandler { await reader.value } onCancel: { reader.cancel() }
+        guard !Task.isCancelled else { return }
+        if devices != mounted { devices = mounted }
     }
 
     private var cloud: [Place] {
@@ -336,6 +343,7 @@ struct SidebarView: View {
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didUnmountNotification)) { _ in tick += 1 }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in tick += 1 }
         .task(id: tick) { await refreshCloudLocations() }
+        .task(id: tick) { await refreshMountedDevices() }
     }
 
     private func sectionHeader(_ title: String) -> some View {
