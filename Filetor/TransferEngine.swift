@@ -314,7 +314,7 @@ nonisolated final class TransferEngine: @unchecked Sendable {
         let backup: TransferBackup?
         if replace {
             var copied = false
-            backup = try Self.replace(src, at: dst, move: move) { source, staged in
+            backup = try Self.replace(src, at: dst, move: move, cancelled: { [control] in control.cancelled }) { source, staged in
                 copied = true
                 try copyTree(source, to: staged)
             }
@@ -327,7 +327,8 @@ nonisolated final class TransferEngine: @unchecked Sendable {
                                       sourceIdentity: original, destinationIdentity: FileObjectIdentity(at: dst)))
     }
 
-    static func replace(_ src: URL, at dst: URL, move: Bool, copy: (URL, URL) throws -> Void) throws -> TransferBackup {
+    static func replace(_ src: URL, at dst: URL, move: Bool, cancelled: () -> Bool = { false },
+                        copy: (URL, URL) throws -> Void) throws -> TransferBackup {
         if let source = FileObjectIdentity(at: src), source == FileObjectIdentity(at: dst) {
             throw NSError(domain: "Filetor.Transfer", code: 1, userInfo: [
                 NSLocalizedDescriptionKey: "The source and destination refer to the same item."
@@ -335,21 +336,53 @@ nonisolated final class TransferEngine: @unchecked Sendable {
         }
         let dstFolder = dst.deletingLastPathComponent()
         let inPlace = move && sameVolume(src, dstFolder)
-        let staged = temporarySibling(of: dst)
         let backup = temporarySibling(of: dst)
-        let retiredSource = temporarySibling(of: src)
+        if move && !inPlace {
+            try copyAcrossVolumes(src, to: dst, backup: backup, cancelled: cancelled, copy: copy)
+            return TransferBackup(backup)
+        }
+        let staged = temporarySibling(of: dst)
         var journal = TransferMoveJournal()
         do {
             if inPlace { try journal.move(src, to: staged) }
             else { try copy(src, staged) }
             try journal.move(dst, to: backup)
             try journal.move(staged, to: dst)
-            if move && !inPlace { try journal.move(src, to: retiredSource) }
         } catch {
             throw journal.rollback(error, discarding: inPlace ? nil : staged)
         }
-        if move && !inPlace { try? FileManager.default.removeItem(at: retiredSource) }
         return TransferBackup(backup)
+    }
+
+    static func copyAcrossVolumes(_ src: URL, to dst: URL, backup: URL? = nil, cancelled: () -> Bool = { false },
+                                  copy: (URL, URL) throws -> Void) throws {
+        let source = try LocalFileTreeVersion(at: src, cancelled: cancelled)
+        let previousDestination = backup.map { _ in FileMutationItem(dst) }
+        let staged = temporarySibling(of: dst)
+        let retiredSource = temporarySibling(of: src)
+        var journal = TransferMoveJournal()
+        do {
+            try copy(src, staged)
+            try source.verify(at: src, cancelled: cancelled)
+            try journal.move(src, to: retiredSource)
+            try source.verify(at: retiredSource, renamed: true, cancelled: cancelled)
+            if let backup {
+                try previousDestination?.verify()
+                try journal.move(dst, to: backup)
+            }
+            try journal.move(staged, to: dst)
+            try source.verify(at: retiredSource, renamed: true, cancelled: cancelled)
+        } catch {
+            throw journal.rollback(error, discarding: staged)
+        }
+
+        do {
+            try FileManager.default.removeItem(at: retiredSource)
+        } catch {
+            var message = "Moved to \(dst.path). Could not remove the temporary source at \(retiredSource.path). \(error.localizedDescription)"
+            if let backup { message += " The replaced item is backed up at \(backup.path)." }
+            throw PartialTransferError(message: message)
+        }
     }
 
     static func undoReplacement(_ record: TransferRecord, backup: TransferBackup) throws {
@@ -390,8 +423,7 @@ nonisolated final class TransferEngine: @unchecked Sendable {
                 try fm.moveItem(at: src, to: dst)
                 control.add(s)
             } else {
-                try copyTree(src, to: dst)
-                try fm.removeItem(at: src)
+                try Self.copyAcrossVolumes(src, to: dst, cancelled: { [control] in control.cancelled }, copy: copyTree)
             }
         } else {
             try copyTree(src, to: dst)

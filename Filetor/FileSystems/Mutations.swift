@@ -27,7 +27,12 @@ nonisolated struct FileObjectIdentity: Equatable, Sendable {
 
     init?(at url: URL) {
         var attributes = stat()
-        guard url.isFileURL, url.path.withCString({ lstat($0, &attributes) }) == 0, attributes.st_ino != 0 else { return nil }
+        guard url.isFileURL, url.path.withCString({ lstat($0, &attributes) }) == 0 else { return nil }
+        self.init(attributes: attributes)
+    }
+
+    init?(attributes: stat) {
+        guard attributes.st_ino != 0 else { return nil }
         volume = attributes.st_dev
         inode = attributes.st_ino
         birthSeconds = attributes.st_birthtimespec.tv_sec
@@ -38,6 +43,67 @@ nonisolated struct FileObjectIdentity: Equatable, Sendable {
         guard let expected, Self(at: url) == expected else {
             throw NSError(domain: "Filetor.FileIdentity", code: 1, userInfo: [
                 NSLocalizedDescriptionKey: "The original item at \(url.path) could not be verified."
+            ])
+        }
+    }
+}
+
+/// A metadata snapshot of a local file or tree. Directory links are leaf entries.
+nonisolated struct LocalFileTreeVersion: Sendable {
+    private struct Timestamp: Equatable, Sendable {
+        let seconds: Int
+        let nanoseconds: Int
+
+        init(_ value: timespec) {
+            seconds = value.tv_sec
+            nanoseconds = value.tv_nsec
+        }
+    }
+
+    private struct Entry: Equatable, Sendable {
+        let identity: FileObjectIdentity
+        let mode: mode_t
+        let size: off_t
+        let modified: Timestamp
+        var changed: Timestamp?
+    }
+
+    private let entries: [Data: Entry]
+
+    init(at url: URL, cancelled: () -> Bool = { false }) throws {
+        var entries: [Data: Entry] = [:]
+        try Self.capture(url, path: "", into: &entries, cancelled: cancelled)
+        self.entries = entries
+    }
+
+    private static func capture(_ url: URL, path: String, into entries: inout [Data: Entry], cancelled: () -> Bool) throws {
+        guard !cancelled() else { throw CancellationError() }
+        try Task.checkCancellation()
+        var attributes = stat()
+        guard url.isFileURL, url.path.withCString({ lstat($0, &attributes) }) == 0,
+              let identity = FileObjectIdentity(attributes: attributes) else { throw CocoaError(.fileReadUnknown) }
+        let entry = Entry(identity: identity, mode: attributes.st_mode, size: attributes.st_size,
+                          modified: Timestamp(attributes.st_mtimespec), changed: Timestamp(attributes.st_ctimespec))
+        entries[Data(path.utf8)] = entry
+        if attributes.st_mode & mode_t(S_IFMT) == mode_t(S_IFDIR) {
+            let children = try FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil, options: [])
+            for child in children {
+                try capture(child, path: path + "/" + child.lastPathComponent, into: &entries, cancelled: cancelled)
+            }
+        }
+    }
+
+    func verify(at url: URL, renamed: Bool = false, cancelled: () -> Bool = { false }) throws {
+        var expected = entries
+        var actual = try Self(at: url, cancelled: cancelled).entries
+        if renamed {
+            // Renaming the root changes its status timestamp, but not that of descendants.
+            expected[Data()]?.changed = nil
+            actual[Data()]?.changed = nil
+        }
+        guard actual == expected else {
+            throw NSError(domain: "Filetor.ChangedItem", code: 1, userInfo: [
+                NSLocalizedDescriptionKey: "\(url.lastPathComponent) changed during the operation."
             ])
         }
     }

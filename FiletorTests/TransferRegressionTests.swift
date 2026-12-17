@@ -219,6 +219,60 @@ private actor GatedExportProvider: FileSystemProvider {
     #expect(try Set(fm.contentsOfDirectory(atPath: root.path)) == ["source", "target"])
 }
 
+@Test(arguments: [false, true])
+func crossVolumeMoveKeepsTheSourceWhenACopiedDescendantChanges(replacing: Bool) throws {
+    let root = try temporaryDirectory()
+    let fm = FileManager.default
+    defer { try? fm.removeItem(at: root) }
+    let source = root.appending(path: "source", directoryHint: .isDirectory)
+    let nested = source.appending(path: "nested", directoryHint: .isDirectory)
+    try fm.createDirectory(at: nested, withIntermediateDirectories: true)
+    let child = nested.appending(path: "document")
+    try Data([1]).write(to: child)
+    let childIdentity = try #require(FileObjectIdentity(at: child))
+    let destination = root.appending(path: "destination", directoryHint: .isDirectory)
+    let backup = replacing ? root.appending(path: "backup", directoryHint: .isDirectory) : nil
+    let originalDestination = destination.appending(path: "original")
+    if replacing {
+        try fm.createDirectory(at: destination, withIntermediateDirectories: false)
+        try Data([2]).write(to: originalDestination)
+    }
+
+    #expect(throws: (any Error).self) {
+        // Use the copy-and-publish path directly so the regression needs no second disk.
+        try TransferEngine.copyAcrossVolumes(source, to: destination, backup: backup) { from, staged in
+            try fm.copyItem(at: from, to: staged)
+            try Data([3, 4]).write(to: child)
+        }
+    }
+
+    #expect(FileObjectIdentity(at: child) == childIdentity)
+    #expect(try Data(contentsOf: child) == Data([3, 4]))
+    if replacing {
+        #expect(try Data(contentsOf: originalDestination) == Data([2]))
+        #expect(try Set(fm.contentsOfDirectory(atPath: root.path)) == ["source", "destination"])
+    } else {
+        #expect(try fm.contentsOfDirectory(atPath: root.path) == ["source"])
+    }
+}
+
+@Test func unchangedCrossVolumeMovePublishesTheCopyAndRemovesTheSource() throws {
+    let root = try temporaryDirectory()
+    let fm = FileManager.default
+    defer { try? fm.removeItem(at: root) }
+    let source = root.appending(path: "source", directoryHint: .isDirectory)
+    try fm.createDirectory(at: source, withIntermediateDirectories: false)
+    try Data([1]).write(to: source.appending(path: "child"))
+    let destination = root.appending(path: "destination", directoryHint: .isDirectory)
+
+    try TransferEngine.copyAcrossVolumes(source, to: destination) { from, staged in
+        try fm.copyItem(at: from, to: staged)
+    }
+
+    #expect(try Data(contentsOf: destination.appending(path: "child")) == Data([1]))
+    #expect(try fm.contentsOfDirectory(atPath: root.path) == ["destination"])
+}
+
 @Test func localPermanentDeleteRejectsAReplacementAtTheConfirmedPath() async throws {
     let root = try temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: root) }
