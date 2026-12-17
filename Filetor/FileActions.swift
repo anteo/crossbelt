@@ -319,9 +319,22 @@ nonisolated extension FileTools {
             : (UTType(type as String)?.preferredFilenameExtension ?? url.pathExtension)
         let dir = url.deletingLastPathComponent()
         let base = url.deletingPathExtension().lastPathComponent
-        let writeURL = options.replace
-            ? dir.appending(path: ".filetor-\(UUID().uuidString)." + ext)
-            : unique(dir.appending(path: base + "-web." + ext))
+        let workspace = LocalFileWorkspace.shared
+        if options.replace && !workspace.supportsWorkspace(at: dir) {
+            return fail("Replacing images is unavailable on this volume. Save a separate copy instead.")
+        }
+        let operation: LocalFileWorkspace.Operation?
+        let writeURL: URL
+        do {
+            operation = try (options.replace ? workspace.begin() : nil)
+            writeURL = try operation?.temporary(near: url, pathExtension: ext) ?? unique(dir.appending(path: base + "-web." + ext))
+        } catch { return fail(error.localizedDescription) }
+        defer {
+            if let operation {
+                workspace.discard(writeURL)
+                operation.end()
+            }
+        }
         var wroteWebP = false
         #if canImport(libwebp)
         if UTType(type as String)?.conforms(to: .webP) == true {
@@ -358,7 +371,6 @@ nonisolated extension FileTools {
         let final = unique(dir.appending(path: base + "." + ext))
         do { try fm.moveItem(at: writeURL, to: final) }
         catch {
-            try? fm.removeItem(at: writeURL)
             return fail(error.localizedDescription)
         }
         return (OptimizedItem(original: url, result: final, trashedOriginal: trashed as URL?), nil)

@@ -1,5 +1,6 @@
 import Foundation
 import Darwin
+import CryptoKit
 
 /// Both directions can update the same file identities and progress. Run them under one lock.
 nonisolated final class FileUndoWork: @unchecked Sendable {
@@ -19,7 +20,7 @@ nonisolated final class FileUndoWork: @unchecked Sendable {
     }
 }
 
-nonisolated struct FileObjectIdentity: Equatable, Sendable {
+nonisolated struct FileObjectIdentity: Equatable, Codable, Sendable {
     private let volume: dev_t
     private let inode: ino_t
     private let birthSeconds: Int
@@ -50,7 +51,7 @@ nonisolated struct FileObjectIdentity: Equatable, Sendable {
 
 /// A metadata snapshot of a local file or tree. Directory links are leaf entries.
 nonisolated struct LocalFileTreeVersion: Sendable {
-    private struct Timestamp: Equatable, Sendable {
+    nonisolated struct Timestamp: Codable, Equatable, Sendable {
         let seconds: Int
         let nanoseconds: Int
 
@@ -60,7 +61,7 @@ nonisolated struct LocalFileTreeVersion: Sendable {
         }
     }
 
-    private struct Entry: Equatable, Sendable {
+    nonisolated private struct Entry: Codable, Equatable, Sendable {
         let identity: FileObjectIdentity
         let mode: mode_t
         let size: off_t
@@ -69,6 +70,8 @@ nonisolated struct LocalFileTreeVersion: Sendable {
     }
 
     private let entries: [Data: Entry]
+
+    var rootChange: Timestamp? { entries[Data()]?.changed }
 
     init(at url: URL, cancelled: () -> Bool = { false }) throws {
         var entries: [Data: Entry] = [:]
@@ -104,6 +107,20 @@ nonisolated struct LocalFileTreeVersion: Sendable {
                 NSLocalizedDescriptionKey: "\(url.lastPathComponent) changed during the operation."
             ])
         }
+    }
+
+    /// Keep a fixed-size signature in the journal even when the item is a large directory.
+    func recoveryFingerprint() throws -> Data {
+        var digest = SHA256()
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        for path in entries.keys.sorted(by: { $0.lexicographicallyPrecedes($1) }) {
+            guard var metadata = entries[path] else { continue }
+            if path.isEmpty { metadata.changed = nil }
+            digest.update(data: try encoder.encode(path))
+            digest.update(data: try encoder.encode(metadata))
+        }
+        return Data(digest.finalize())
     }
 }
 
@@ -165,7 +182,7 @@ nonisolated struct BatchRenamePlan: Sendable {
         var errorDescription: String? { message }
     }
 
-    private let steps: [Move]
+    private let groups: [[Move]]
 
     func undoWork() -> FileUndoWork {
         FileUndoWork(undo: { perform(undo: true) }, redo: { perform() })
@@ -195,23 +212,15 @@ nonisolated struct BatchRenamePlan: Sendable {
                         identity: FileObjectIdentity(at: source))
         }
         let groups = Dictionary(grouping: changes) { $0.from.deletingLastPathComponent() }
-        var steps: [Move] = []
-
         // Finish descendants before moving their parent. Undo reverses these exact moves.
-        for directory in groups.keys.sorted(by: {
+        let directories = groups.keys.sorted(by: {
             ($0.pathComponents.count, $0.path) > ($1.pathComponents.count, $1.path)
-        }) {
-            guard let siblings = groups[directory] else { continue }
+        })
+        self.groups = try directories.compactMap { directory in
+            guard let siblings = groups[directory] else { return nil }
             try Self.validate(siblings, in: directory)
-            var finalMoves: [Move] = []
-            for move in siblings {
-                let temporary = directory.appending(path: ".filetor-\(UUID().uuidString)", directoryHint: .notDirectory)
-                steps.append(Move(from: move.from, to: temporary, identity: move.identity))
-                finalMoves.append(Move(from: temporary, to: move.to, identity: move.identity))
-            }
-            steps.append(contentsOf: finalMoves)
+            return siblings
         }
-        self.steps = steps
     }
 
     private static func validate(_ siblings: [Move], in directory: URL) throws {
@@ -233,28 +242,40 @@ nonisolated struct BatchRenamePlan: Sendable {
     }
 
     func perform(undo: Bool = false) -> String? {
-        let manager = FileManager.default
-        let moves = undo ? steps.reversed().map(\.reversed) : steps
-        var completed: [Move] = []
-        for move in moves {
+        do {
+            let workspace = LocalFileWorkspace.shared
+            let operation = try workspace.begin()
+            defer { operation.end() }
+            let work = undo ? groups.reversed().map { $0.reversed().map(\.reversed) } : groups
             do {
-                try FileObjectIdentity.require(move.identity, at: move.from)
-                try manager.moveItem(at: move.from, to: move.to)
-                completed.append(move)
-            } catch {
-                var failures = ["\(move.from.path) → \(move.to.path): \(error.localizedDescription)"]
-                for completedMove in completed.reversed() {
-                    do {
-                        try FileObjectIdentity.require(completedMove.identity, at: completedMove.to)
-                        try manager.moveItem(at: completedMove.to, to: completedMove.from)
+                for siblings in work {
+                    if let first = siblings.first, !workspace.supportsWorkspace(at: first.from.deletingLastPathComponent()) {
+                        // Without staging, a rename must go directly to a free target.
+                        guard siblings.allSatisfy({ !LocalFileSystem.exists($0.to) }) else {
+                            throw InvalidPlan(message: "This rename needs temporary names on the destination volume. Rename the items separately.")
+                        }
+                        for move in siblings {
+                            try operation.move(move.from, to: move.to, expected: move.identity)
+                        }
+                        continue
                     }
-                    catch {
-                        failures.append("Could not restore \(completedMove.from.path) from \(completedMove.to.path): \(error.localizedDescription)")
+                    let finalMoves = try siblings.map { move in
+                        let temporary = try operation.temporary(near: move.from)
+                        try FileObjectIdentity.require(move.identity, at: move.from)
+                        try operation.move(move.from, to: temporary, expected: move.identity)
+                        return Move(from: temporary, to: move.to, identity: move.identity)
+                    }
+                    for move in finalMoves {
+                        try operation.move(move.from, to: move.to, expected: move.identity)
                     }
                 }
-                return failures.joined(separator: "\n")
+                try operation.commit()
+                return nil
+            } catch {
+                return operation.rollback(error).localizedDescription
             }
+        } catch {
+            return error.localizedDescription
         }
-        return nil
     }
 }

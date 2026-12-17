@@ -277,6 +277,10 @@ nonisolated final class FileSystems: @unchecked Sendable {
                   cancelled: @Sendable () -> Bool = { false }) async throws {
         guard !cancelled() else { throw CancellationError() }
         try Task.checkCancellation()
+        let workspace = LocalFileWorkspace.shared
+        guard !workspace.isInsideServiceDirectory(source) else {
+            throw CocoaError(.featureUnsupported)
+        }
         guard allowsTransfer([source], to: directory, move: move),
               let reader = provider(for: source), let writer = provider(for: directory),
               Self.validName(source.lastPathComponent) else { throw CocoaError(.featureUnsupported) }
@@ -294,13 +298,15 @@ nonisolated final class FileSystems: @unchecked Sendable {
             }
             // On a local destination, publish the complete tree in one rename.
             // A provider with create-only access may retain a partial tree.
-            let stageLocally = directory.isFileURL
-            let initialTarget = stageLocally ? directory.appending(path: ".filetor-\(UUID().uuidString)", directoryHint: .isDirectory) : target
+            let stageLocally = workspace.supportsWorkspace(at: directory)
+            let operation = try (stageLocally ? workspace.begin() : nil)
+            defer { operation?.end() }
+            let initialTarget = try operation?.temporary(near: target, directory: true) ?? target
             let created = try await writeTransferTarget(initialTarget, duplicating: duplicating && !stageLocally, cancelled: cancelled) { output in
                 try await writer.create(FileReference(output), directory: true, contentsOf: nil)
             }
             do {
-                for child in children.items {
+                for child in children.items where !workspace.isServiceDirectory(child.url) {
                     try await transfer(child.url, into: created.url, move: false, cancelled: cancelled)
                 }
                 if stageLocally {
@@ -312,7 +318,7 @@ nonisolated final class FileSystems: @unchecked Sendable {
                 }
             } catch {
                 if stageLocally {
-                    try? await writer.delete(created)
+                    if let identity = created.identity { workspace.discard(created.url, expected: identity) }
                     throw error
                 }
                 let message = "\(error.localizedDescription) A partial folder may remain at \(created.url.absoluteString)."
@@ -321,10 +327,10 @@ nonisolated final class FileSystems: @unchecked Sendable {
             return
         }
 
-        let temp = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: false)
-        defer { try? FileManager.default.removeItem(at: temp) }
-        let staged = temp.appending(path: "contents", directoryHint: .notDirectory)
+        let operation = try workspace.beginExport()
+        defer { operation.end() }
+        let staged = try operation.exportFile()
+        defer { workspace.discard(staged) }
         let snapshot = try await reader.export(item.reference, to: staged)
         guard snapshot.url == source, !move || source.isFileURL || snapshot.version != nil else { throw CocoaError(.fileReadCorruptFile) }
         guard handles(source) else { throw CancellationError() }

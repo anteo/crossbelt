@@ -572,12 +572,12 @@ extension AppModel {
                     if let backup = r.backup {
                         try FileObjectIdentity.require(replayedDestinations[r.dst] ?? backup.identity, at: r.dst)
                         recs[i].backup = try TransferEngine.replace(r.src, at: r.dst, move: r.moved) {
-                            try fm.copyItem(at: $0, to: $1)
+                            try TransferEngine.copyTree($0, to: $1, moving: r.moved)
                         }
                     } else if r.moved {
                         try fm.moveItem(at: r.src, to: r.dst)
                     } else {
-                        try fm.copyItem(at: r.src, to: r.dst)
+                        try TransferEngine.copyTree(r.src, to: r.dst)
                     }
                     recs[i].destinationIdentity = FileObjectIdentity(at: r.dst)
                     replayedDestinations[r.dst] = recs[i].destinationIdentity

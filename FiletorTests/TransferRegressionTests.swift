@@ -314,6 +314,124 @@ func crossVolumeMoveKeepsTheSourceWhenACopiedDescendantChanges(replacing: Bool) 
     #expect(try fm.contentsOfDirectory(atPath: root.path) == ["destination"])
 }
 
+@Test(arguments: [false, true])
+func aMoveBetweenSMBAndALocalDiskNeverStagesOnSMB(towardLocal: Bool) throws {
+    let root = try temporaryDirectory()
+    let fm = FileManager.default
+    defer { try? fm.removeItem(at: root) }
+    let smb = root.appending(path: "share", directoryHint: .isDirectory)
+    let local = root.appending(path: "disk", directoryHint: .isDirectory)
+    for folder in [smb, local] { try fm.createDirectory(at: folder, withIntermediateDirectories: false) }
+    let smbPath = smb.resolvingSymlinksInPath().path
+    let service = local.appending(path: "service")
+    let workspace = LocalFileWorkspace(root: service) { directory in
+        let path = directory.resolvingSymlinksInPath().path
+        return path != smbPath && !path.hasPrefix(smbPath + "/")
+    }
+    let source = (towardLocal ? smb : local).appending(path: "source")
+    let destination = (towardLocal ? local : smb).appending(path: "destination")
+    try Data([1]).write(to: source)
+
+    do {
+        let operation = try workspace.begin()
+        defer { operation.end() }
+        #expect(throws: CocoaError.self) { try operation.temporary(near: smb.appending(path: "untouched")) }
+    }
+
+    try TransferEngine.copyAcrossVolumes(source, to: destination, workspace: workspace) { from, staged in
+        #expect(from == source)
+        if towardLocal {
+            #expect(staged.path.hasPrefix(service.resolvingSymlinksInPath().path + "/"))
+            #expect(try fm.contentsOfDirectory(atPath: smb.path) == ["source"])
+        } else {
+            #expect(staged == destination)
+            #expect(try fm.contentsOfDirectory(atPath: smb.path).isEmpty)
+        }
+        try fm.copyItem(at: from, to: staged)
+    }
+
+    #expect(!fm.fileExists(atPath: source.path))
+    #expect(try Data(contentsOf: destination) == Data([1]))
+    #expect(try fm.contentsOfDirectory(atPath: smb.path) == (towardLocal ? [] : ["destination"]))
+    workspace.finishSession()
+}
+
+@Test func interruptionAfterPublishingAnSMBMoveKeepsBothCopies() throws {
+    let root = try temporaryDirectory()
+    let fm = FileManager.default
+    defer { try? fm.removeItem(at: root) }
+    let smb = root.appending(path: "share", directoryHint: .isDirectory)
+    try fm.createDirectory(at: smb, withIntermediateDirectories: false)
+    let source = smb.appending(path: "source")
+    let destination = root.appending(path: "destination")
+    let service = root.appending(path: "service")
+    let smbPath = smb.resolvingSymlinksInPath().path
+    let workspace = LocalFileWorkspace(root: service) { $0.resolvingSymlinksInPath().path != smbPath }
+    try Data([1]).write(to: source)
+
+    #expect(throws: PartialTransferError.self) {
+        try TransferEngine.copyAcrossVolumes(source, to: destination, workspace: workspace, cancelled: {
+            fm.fileExists(atPath: destination.path)
+        }) { from, staged in
+            try fm.copyItem(at: from, to: staged)
+        }
+    }
+
+    #expect(try fm.contentsOfDirectory(atPath: smb.path) == ["source"])
+    #expect(try Data(contentsOf: source) == Data([1]))
+    #expect(try Data(contentsOf: destination) == Data([1]))
+    workspace.finishSession()
+    #expect(try Data(contentsOf: destination) == Data([1]))
+}
+
+@Test func anSMBConflictDoesNotApplyAReplacePreset() async throws {
+    let root = try temporaryDirectory()
+    let fm = FileManager.default
+    defer { try? fm.removeItem(at: root) }
+    let smb = root.appending(path: "share", directoryHint: .isDirectory)
+    try fm.createDirectory(at: smb, withIntermediateDirectories: false)
+    let source = root.appending(path: "document")
+    let existing = smb.appending(path: "document")
+    try Data([1]).write(to: source)
+    try Data([2]).write(to: existing)
+    let smbPath = smb.resolvingSymlinksInPath().path
+    let workspace = LocalFileWorkspace(root: root.appending(path: "service")) {
+        $0.resolvingSymlinksInPath().path != smbPath
+    }
+    let engine = TransferEngine(fileSystems: .shared, move: false, control: TransferControl(), preset: .replace, workspace: workspace) { info in
+        #expect(!info.replacementIsUndoable)
+        return ConflictAnswer(choice: .keepBoth, applyToAll: false)
+    }
+
+    let errors = await engine.run(items: [(src: source, dstDir: smb)])
+    #expect(errors.isEmpty)
+    #expect(try Data(contentsOf: existing) == Data([2]))
+    #expect(try Data(contentsOf: smb.appending(path: "document 2")) == Data([1]))
+    #expect(try Set(fm.contentsOfDirectory(atPath: smb.path)) == ["document", "document 2"])
+}
+
+@Test func aReplacementCopySkipsTheServiceDirectoryInsideItsSource() async throws {
+    let root = try temporaryDirectory()
+    let fm = FileManager.default
+    defer { try? fm.removeItem(at: root) }
+    let source = root.appending(path: "documents", directoryHint: .isDirectory)
+    let targetFolder = root.appending(path: "target", directoryHint: .isDirectory)
+    let destination = targetFolder.appending(path: source.lastPathComponent, directoryHint: .isDirectory)
+    for folder in [source, targetFolder, destination] { try fm.createDirectory(at: folder, withIntermediateDirectories: false) }
+    try Data([1]).write(to: source.appending(path: "file"))
+    try Data([2]).write(to: source.appending(path: ".user-file"))
+    let service = source.appending(path: "service", directoryHint: .isDirectory)
+    let workspace = LocalFileWorkspace(root: service)
+    let engine = TransferEngine(fileSystems: .shared, move: false, control: TransferControl(), preset: .replace, workspace: workspace) { _ in
+        ConflictAnswer(choice: .stop, applyToAll: false)
+    }
+
+    let errors = await engine.run(items: [(source, targetFolder)])
+    #expect(errors.isEmpty)
+    #expect(try Set(fm.contentsOfDirectory(atPath: destination.path)) == ["file", ".user-file"])
+    workspace.finishSession()
+}
+
 @Test func localPermanentDeleteRejectsAReplacementAtTheConfirmedPath() async throws {
     let root = try temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: root) }

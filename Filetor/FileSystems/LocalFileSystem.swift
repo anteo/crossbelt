@@ -77,10 +77,17 @@ nonisolated struct LocalFileSystem: FileSystemProvider {
         if directory {
             try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
         } else if let staged {
-            let temporary = url.deletingLastPathComponent().appending(path: ".filetor-\(UUID().uuidString)", directoryHint: .notDirectory)
-            defer { try? FileManager.default.removeItem(at: temporary) }
-            try FileManager.default.copyItem(at: staged, to: temporary)
-            try FileManager.default.moveItem(at: temporary, to: url)
+            let workspace = LocalFileWorkspace.shared
+            if workspace.supportsWorkspace(at: url.deletingLastPathComponent()) {
+                let operation = try workspace.begin()
+                defer { operation.end() }
+                let temporary = try operation.temporary(near: url)
+                defer { workspace.discard(temporary) }
+                try FileManager.default.copyItem(at: staged, to: temporary)
+                try FileManager.default.moveItem(at: temporary, to: url)
+            } else {
+                try FileManager.default.copyItem(at: staged, to: url)
+            }
         } else {
             try Data().write(to: url, options: .withoutOverwriting)
         }
@@ -113,21 +120,22 @@ nonisolated struct LocalFileSystem: FileSystemProvider {
 
     @concurrent
     func delete(_ item: FileMutationItem) async throws {
-        let manager = FileManager.default
-        let staged = item.url.deletingLastPathComponent().appending(path: ".filetor-\(UUID().uuidString)", directoryHint: .notDirectory)
+        let workspace = LocalFileWorkspace.shared
         try item.verify()
-        try manager.moveItem(at: item.url, to: staged)
+        guard workspace.supportsWorkspace(at: item.url.deletingLastPathComponent()) else {
+            try FileManager.default.removeItem(at: item.url)
+            return
+        }
+        let operation = try workspace.begin()
+        defer { operation.end() }
+        let staged = try operation.temporary(near: item.url)
         do {
+            try operation.move(item.url, to: staged, expected: item.identity, completesWhenRemoved: true)
             try item.verify(at: staged)
-            try manager.removeItem(at: staged)
+            try FileManager.default.removeItem(at: staged)
+            try operation.commit()
         } catch {
-            let removalError = error
-            do { try manager.moveItem(at: staged, to: item.url) }
-            catch {
-                let message = "\(removalError.localizedDescription)\nCould not restore \(item.url.path) from \(staged.path): \(error.localizedDescription)"
-                throw NSError(domain: "Filetor.Delete", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
-            }
-            throw removalError
+            throw operation.rollback(error)
         }
     }
 

@@ -11,6 +11,7 @@ nonisolated struct ConflictInfo: Sendable {
     let dstSize: Int64
     let srcDate: Date?
     let dstDate: Date?
+    let replacementIsUndoable: Bool
 }
 
 nonisolated enum ConflictChoice: Sendable {
@@ -144,44 +145,15 @@ nonisolated final class TransferBackup: @unchecked Sendable {
         let url = url
         let identity = identity
         DispatchQueue.global(qos: .utility).async {
-            guard let identity, FileObjectIdentity(at: url) == identity else { return }
-            try? FileManager.default.removeItem(at: url)
+            guard let identity else { return }
+            LocalFileWorkspace.shared.discard(url, expected: identity)
         }
-    }
-}
-
-nonisolated private struct TransferMoveJournal {
-    private var moves: [(item: FileMutationItem, to: URL)] = []
-
-    mutating func move(_ from: URL, to: URL) throws {
-        let item = FileMutationItem(from)
-        try item.verify()
-        try FileManager.default.moveItem(at: item.url, to: to)
-        moves.append((item, to))
-    }
-
-    func rollback(_ original: Error, discarding copy: URL?) -> Error {
-        var failures: [String] = []
-        for move in moves.reversed() {
-            do {
-                try move.item.verify(at: move.to)
-                try FileManager.default.moveItem(at: move.to, to: move.item.url)
-            } catch {
-                failures.append("Could not restore \(move.item.url.path) from \(move.to.path): \(error.localizedDescription)")
-            }
-        }
-        if failures.isEmpty {
-            if let copy { try? FileManager.default.removeItem(at: copy) }
-            return original
-        }
-        return NSError(domain: "Filetor.TransferRollback", code: 1, userInfo: [
-            NSLocalizedDescriptionKey: ([original.localizedDescription] + failures).joined(separator: "\n")
-        ])
     }
 }
 
 nonisolated final class TransferEngine: @unchecked Sendable {
     private let fileSystems: FileSystems
+    private let workspace: LocalFileWorkspace
     private let move: Bool
     private let control: TransferControl
     private let ask: @Sendable (ConflictInfo) async -> ConflictAnswer
@@ -194,8 +166,10 @@ nonisolated final class TransferEngine: @unchecked Sendable {
          move: Bool,
          control: TransferControl,
          preset: ConflictChoice? = nil,
+         workspace: LocalFileWorkspace = .shared,
          ask: @escaping @Sendable (ConflictInfo) async -> ConflictAnswer) {
         self.fileSystems = fileSystems
+        self.workspace = workspace
         self.sticky = preset
         self.move = move
         self.control = control
@@ -261,6 +235,11 @@ nonisolated final class TransferEngine: @unchecked Sendable {
 
     private func process(_ src: URL, into dstDir: URL) async throws {
         if control.cancelled { throw CancellationError() }
+        guard !workspace.isInsideServiceDirectory(src), !workspace.isInsideServiceDirectory(dstDir),
+              !move || !workspace.containsPrimaryServiceDirectory(src) else {
+            throw NSError(domain: "Filetor.Transfer", code: 2,
+                          userInfo: [NSLocalizedDescriptionKey: "Filetor's service files cannot be transferred."])
+        }
         let name = src.lastPathComponent
         control.setName(name)
         var dst = dstDir.appending(path: name)
@@ -270,7 +249,7 @@ nonisolated final class TransferEngine: @unchecked Sendable {
                           userInfo: [NSLocalizedDescriptionKey: "A folder cannot be copied into itself."])
         }
 
-        var replace = false
+        var replacing: FileObjectIdentity?
         if src.standardizedFileURL.path == dst.standardizedFileURL.path {
             // Same place: a copy becomes a duplicate, a move does nothing.
             if move { control.add(size(of: src)); return }
@@ -292,15 +271,15 @@ nonisolated final class TransferEngine: @unchecked Sendable {
                 return
             case .replace:
                 try FileObjectIdentity.require(destinationIdentity, at: dst)
-                replace = true
+                replacing = destinationIdentity
             }
         }
-        try transferItem(src, to: dst, replace: replace)
+        try transferItem(src, to: dst, replacing: replacing)
     }
 
     private func merge(_ src: URL, into dst: URL) async throws {
         let children = try fm.contentsOfDirectory(at: src, includingPropertiesForKeys: nil, options: [])
-        for child in children.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
+        for child in children.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) where !workspace.isServiceDirectory(child) {
             try await process(child, into: dst)
         }
         if move {
@@ -311,12 +290,12 @@ nonisolated final class TransferEngine: @unchecked Sendable {
         }
     }
 
-    private func transferItem(_ src: URL, to dst: URL, replace: Bool) throws {
+    private func transferItem(_ src: URL, to dst: URL, replacing: FileObjectIdentity?) throws {
         let original = FileObjectIdentity(at: src)
         let backup: TransferBackup?
-        if replace {
+        if replacing != nil {
             var copied = false
-            backup = try Self.replace(src, at: dst, move: move, cancelled: { [control] in control.cancelled }) { source, staged in
+            backup = try Self.replace(src, at: dst, move: move, workspace: workspace, cancelled: { [control] in control.cancelled }) { source, staged in
                 copied = true
                 try copyTree(source, to: staged)
             }
@@ -329,8 +308,11 @@ nonisolated final class TransferEngine: @unchecked Sendable {
                                       sourceIdentity: original, destinationIdentity: FileObjectIdentity(at: dst)))
     }
 
-    static func replace(_ src: URL, at dst: URL, move: Bool, cancelled: () -> Bool = { false },
+    static func replace(_ src: URL, at dst: URL, move: Bool, workspace: LocalFileWorkspace = .shared, cancelled: () -> Bool = { false },
                         copy: (URL, URL) throws -> Void) throws -> TransferBackup {
+        guard canUndoReplacement(src, at: dst, move: move, workspace: workspace),
+              !workspace.isInsideServiceDirectory(src), !workspace.isInsideServiceDirectory(dst),
+              !move || !workspace.containsPrimaryServiceDirectory(src) else { throw CocoaError(.featureUnsupported) }
         if let source = FileObjectIdentity(at: src), source == FileObjectIdentity(at: dst) {
             throw NSError(domain: "Filetor.Transfer", code: 1, userInfo: [
                 NSLocalizedDescriptionKey: "The source and destination refer to the same item."
@@ -338,50 +320,109 @@ nonisolated final class TransferEngine: @unchecked Sendable {
         }
         let dstFolder = dst.deletingLastPathComponent()
         let inPlace = move && sameVolume(src, dstFolder)
-        let backup = temporarySibling(of: dst)
+        let operation = try workspace.begin()
+        defer { operation.end() }
+        let backup = try operation.temporary(near: dst)
         if move && !inPlace {
-            try copyAcrossVolumes(src, to: dst, backup: backup, cancelled: cancelled, copy: copy)
+            try copyAcrossVolumes(src, to: dst, backup: backup, operation: operation, cancelled: cancelled, copy: copy)
             return TransferBackup(backup)
         }
-        let staged = temporarySibling(of: dst)
+        let staged = try operation.temporary(near: dst)
         let replacementVersion: LocalFileTreeVersion?
-        var journal = TransferMoveJournal()
         do {
             if inPlace {
-                try journal.move(src, to: staged)
+                try operation.move(src, to: staged)
                 replacementVersion = nil
             } else {
                 try copy(src, staged)
                 replacementVersion = try LocalFileTreeVersion(at: staged, cancelled: cancelled)
             }
-            try journal.move(dst, to: backup)
-            try journal.move(staged, to: dst)
+            try operation.move(dst, to: backup)
+            try operation.move(staged, to: dst, completesOperation: true, rollbackVersion: replacementVersion)
+            try operation.commit()
         } catch {
-            throw journal.rollback(error, discarding: inPlace ? nil : staged)
+            throw operation.rollback(error, discarding: inPlace ? nil : staged)
         }
         return TransferBackup(backup, replacementVersion: replacementVersion)
     }
 
-    static func copyAcrossVolumes(_ src: URL, to dst: URL, backup: URL? = nil, cancelled: () -> Bool = { false },
+    static func copyAcrossVolumes(_ src: URL, to dst: URL, backup: URL? = nil, workspace: LocalFileWorkspace = .shared,
+                                  cancelled: () -> Bool = { false },
                                   copy: (URL, URL) throws -> Void) throws {
+        let operation = try workspace.begin()
+        defer { operation.end() }
+        let canStageSource = workspace.supportsWorkspace(at: src.deletingLastPathComponent())
+        let canStageDestination = workspace.supportsWorkspace(at: dst.deletingLastPathComponent())
+        if !canStageSource || !canStageDestination {
+            guard backup == nil else { throw CocoaError(.featureUnsupported) }
+            try moveWithoutRemoteStaging(src, to: dst, operation: operation, canStageSource: canStageSource,
+                                  canStageDestination: canStageDestination, cancelled: cancelled, copy: copy)
+            return
+        }
+        try copyAcrossVolumes(src, to: dst, backup: backup, operation: operation, cancelled: cancelled, copy: copy)
+    }
+
+    private static func moveWithoutRemoteStaging(_ src: URL, to dst: URL, operation: LocalFileWorkspace.Operation,
+                                          canStageSource: Bool, canStageDestination: Bool, cancelled: () -> Bool,
+                                          copy: (URL, URL) throws -> Void) throws {
+        let source = try LocalFileTreeVersion(at: src, cancelled: cancelled)
+        if canStageDestination {
+            let staged = try operation.temporary(near: dst)
+            do {
+                try copy(src, staged)
+                try source.verify(at: src, cancelled: cancelled)
+                let published = try LocalFileTreeVersion(at: staged, cancelled: cancelled)
+                try operation.move(staged, to: dst, completesOperation: true, rollbackVersion: published)
+                try operation.commit()
+            } catch {
+                throw operation.rollback(error, discarding: staged)
+            }
+        } else {
+            try copy(src, dst)
+        }
+
+        // The published copy survives a failure or interruption while removing the source.
+        do {
+            let destination = try LocalFileTreeVersion(at: dst, cancelled: cancelled)
+            try source.verify(at: src, cancelled: cancelled)
+            if canStageSource {
+                let retired = try operation.temporary(near: src)
+                try operation.move(src, to: retired, completesWhenRemoved: true)
+                try source.verify(at: retired, renamed: true, cancelled: cancelled)
+                try destination.verify(at: dst, cancelled: cancelled)
+                try FileManager.default.removeItem(at: retired)
+                try operation.commit()
+            } else {
+                try destination.verify(at: dst, cancelled: cancelled)
+                try FileManager.default.removeItem(at: src)
+            }
+        } catch {
+            let failure = operation.rollback(error)
+            throw PartialTransferError(message: "Copied to \(dst.path). Could not remove the source. \(failure.localizedDescription)")
+        }
+    }
+
+    private static func copyAcrossVolumes(_ src: URL, to dst: URL, backup: URL?, operation: LocalFileWorkspace.Operation,
+                                          cancelled: () -> Bool, copy: (URL, URL) throws -> Void) throws {
         let source = try LocalFileTreeVersion(at: src, cancelled: cancelled)
         let previousDestination = backup.map { _ in FileMutationItem(dst) }
-        let staged = temporarySibling(of: dst)
-        let retiredSource = temporarySibling(of: src)
-        var journal = TransferMoveJournal()
+        let staged = try operation.temporary(near: dst)
+        let retiredSource = try operation.temporary(near: src)
         do {
             try copy(src, staged)
+            let published = try LocalFileTreeVersion(at: staged, cancelled: cancelled)
             try source.verify(at: src, cancelled: cancelled)
-            try journal.move(src, to: retiredSource)
+            try operation.move(src, to: retiredSource)
             try source.verify(at: retiredSource, renamed: true, cancelled: cancelled)
             if let backup {
                 try previousDestination?.verify()
-                try journal.move(dst, to: backup)
+                try operation.move(dst, to: backup)
             }
-            try journal.move(staged, to: dst)
+            try operation.move(staged, to: dst, rollbackVersion: published)
             try source.verify(at: retiredSource, renamed: true, cancelled: cancelled)
+            try operation.commit()
         } catch {
-            throw journal.rollback(error, discarding: staged)
+            throw operation.rollback(error, discarding: staged)
         }
 
         do {
@@ -395,7 +436,9 @@ nonisolated final class TransferEngine: @unchecked Sendable {
 
     static func undoReplacement(_ record: TransferRecord, backup: TransferBackup) throws {
         let fm = FileManager.default
-        let staged = temporarySibling(of: record.dst)
+        let operation = try LocalFileWorkspace.shared.begin()
+        defer { operation.end() }
+        let staged = try operation.temporary(near: record.dst)
         let inPlace = record.moved && sameVolume(record.dst, record.src.deletingLastPathComponent())
         let versionToDiscard: LocalFileTreeVersion?
         if record.moved {
@@ -406,31 +449,28 @@ nonisolated final class TransferEngine: @unchecked Sendable {
             versionToDiscard = version
         }
         var copiedSource: URL?
-        var journal = TransferMoveJournal()
         do {
-            try journal.move(record.dst, to: staged)
-            try journal.move(backup.url, to: record.dst)
+            try operation.move(record.dst, to: staged)
+            try operation.move(backup.url, to: record.dst, expected: backup.identity)
             if record.moved {
                 try fm.createDirectory(at: record.src.deletingLastPathComponent(), withIntermediateDirectories: true)
                 if inPlace {
-                    try journal.move(staged, to: record.src)
+                    try operation.move(staged, to: record.src)
                 } else {
-                    let temp = temporarySibling(of: record.src)
+                    let temp = try operation.temporary(near: record.src)
                     copiedSource = temp
                     try fm.copyItem(at: staged, to: temp)
-                    try journal.move(temp, to: record.src)
+                    let published = try LocalFileTreeVersion(at: temp)
+                    try operation.move(temp, to: record.src, rollbackVersion: published)
                 }
             }
             try versionToDiscard?.verify(at: staged, renamed: true)
+            try operation.commit()
         } catch {
             backup.keepForRecovery()
-            throw journal.rollback(error, discarding: copiedSource)
+            throw operation.rollback(error, discarding: copiedSource)
         }
-        if !inPlace { try? fm.removeItem(at: staged) }
-    }
-
-    private static func temporarySibling(of url: URL) -> URL {
-        url.deletingLastPathComponent().appending(path: ".filetor-\(UUID().uuidString)", directoryHint: .notDirectory)
+        if !inPlace { LocalFileWorkspace.shared.discard(staged) }
     }
 
     private func doTransfer(_ src: URL, to dst: URL) throws {
@@ -440,7 +480,7 @@ nonisolated final class TransferEngine: @unchecked Sendable {
                 try fm.moveItem(at: src, to: dst)
                 control.add(s)
             } else {
-                try Self.copyAcrossVolumes(src, to: dst, cancelled: { [control] in control.cancelled }, copy: copyTree)
+                try Self.copyAcrossVolumes(src, to: dst, workspace: workspace, cancelled: { [control] in control.cancelled }, copy: copyTree)
             }
         } else {
             try copyTree(src, to: dst)
@@ -450,17 +490,28 @@ nonisolated final class TransferEngine: @unchecked Sendable {
     // MARK: Copying
 
     private func copyTree(_ src: URL, to dst: URL) throws {
+        try Self.copyTree(src, to: dst, moving: move, workspace: workspace, control: control)
+    }
+
+    static func copyTree(_ src: URL, to dst: URL, moving: Bool = false,
+                         workspace: LocalFileWorkspace = .shared, control: TransferControl = TransferControl()) throws {
         if control.cancelled { throw CancellationError() }
+        if workspace.isServiceDirectory(src) { throw CocoaError(.featureUnsupported) }
         let v = try? src.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
         if v?.isSymbolicLink == true || v?.isDirectory != true {
-            try copyFile(src, to: dst)
+            try copyFile(src, to: dst, workspace: workspace, control: control)
             return
         }
+        let fm = FileManager.default
         try fm.createDirectory(at: dst, withIntermediateDirectories: false)
         do {
             let children = try fm.contentsOfDirectory(at: src, includingPropertiesForKeys: nil, options: [])
             for child in children {
-                try copyTree(child, to: dst.appending(path: child.lastPathComponent))
+                if workspace.isServiceDirectory(child) {
+                    if moving { throw CocoaError(.fileWriteNoPermission) }
+                    continue
+                }
+                try copyTree(child, to: dst.appending(path: child.lastPathComponent), moving: moving, workspace: workspace, control: control)
             }
         } catch {
             // A cancelled copy does not leave a half-copied folder behind.
@@ -471,7 +522,7 @@ nonisolated final class TransferEngine: @unchecked Sendable {
         _ = copyfile(src.path, dst.path, nil, meta)
     }
 
-    private func copyFile(_ src: URL, to dst: URL) throws {
+    private static func copyFile(_ src: URL, to dst: URL, workspace: LocalFileWorkspace, control: TransferControl) throws {
         let ctx = CopyContext(control: control)
         let state = copyfile_state_alloc()
         defer { copyfile_state_free(state) }
@@ -490,21 +541,26 @@ nonisolated final class TransferEngine: @unchecked Sendable {
         copyfile_state_set(state, UInt32(COPYFILE_STATE_STATUS_CB), unsafeBitCast(callback, to: UnsafeRawPointer.self))
         copyfile_state_set(state, UInt32(COPYFILE_STATE_STATUS_CTX), Unmanaged.passUnretained(ctx).toOpaque())
 
-        let flags = copyfile_flags_t(COPYFILE_ACL | COPYFILE_STAT | COPYFILE_XATTR | COPYFILE_DATA
+        let flags = copyfile_flags_t(COPYFILE_ACL | COPYFILE_STAT | COPYFILE_XATTR | COPYFILE_DATA | COPYFILE_EXCL
                                      | COPYFILE_NOFOLLOW_SRC | COPYFILE_NOFOLLOW_DST)
         let result = copyfile(src.path, dst.path, state, flags)
         if result != 0 {
             let code = errno
-            try? fm.removeItem(at: dst)
+            if code != EEXIST && workspace.supportsWorkspace(at: dst.deletingLastPathComponent()) { try? FileManager.default.removeItem(at: dst) }
             if control.cancelled { throw CancellationError() }
             throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
         }
         // Make sure bytes of very small files are counted too.
-        let final = size(of: src)
+        let final = Int64((try? src.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
         if ctx.last < final { control.add(final - ctx.last) }
     }
 
     // MARK: Helpers
+
+    private static func canUndoReplacement(_ src: URL, at dst: URL, move: Bool, workspace: LocalFileWorkspace) -> Bool {
+        workspace.supportsWorkspace(at: dst.deletingLastPathComponent())
+            && (!move || workspace.supportsWorkspace(at: src.deletingLastPathComponent()))
+    }
 
     private func resolve(src: URL, dst: URL) async -> ConflictChoice {
         let sv = try? src.resourceValues(forKeys: [.isDirectoryKey, .fileSizeKey, .contentModificationDateKey])
@@ -512,12 +568,15 @@ nonisolated final class TransferEngine: @unchecked Sendable {
         let srcDir = sv?.isDirectory ?? false
         let dstDir = dv?.isDirectory ?? false
         let canMerge = srcDir && dstDir
+        let replacementIsUndoable = Self.canUndoReplacement(src, at: dst, move: move, workspace: workspace)
 
-        if let sticky, sticky != .merge || canMerge { return sticky }
+        if let sticky, (sticky != .merge || canMerge),
+           (sticky != .replace || replacementIsUndoable) { return sticky }
         let info = ConflictInfo(name: src.lastPathComponent,
                                 srcIsDir: srcDir, dstIsDir: dstDir,
                                 srcSize: Int64(sv?.fileSize ?? 0), dstSize: Int64(dv?.fileSize ?? 0),
-                                srcDate: sv?.contentModificationDate, dstDate: dv?.contentModificationDate)
+                                srcDate: sv?.contentModificationDate, dstDate: dv?.contentModificationDate,
+                                replacementIsUndoable: replacementIsUndoable)
         let answer = await ask(info)
         if answer.applyToAll { sticky = answer.choice }
         return answer.choice
@@ -554,6 +613,10 @@ nonisolated final class TransferEngine: @unchecked Sendable {
             var total: Int64 = 0
             if let e = fm.enumerator(at: url, includingPropertiesForKeys: [.fileSizeKey, .isRegularFileKey]) {
                 for case let u as URL in e {
+                    if workspace.isServiceDirectory(u) {
+                        e.skipDescendants()
+                        continue
+                    }
                     let r = try? u.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
                     if r?.isRegularFile == true { total += Int64(r?.fileSize ?? 0) }
                 }

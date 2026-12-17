@@ -205,8 +205,10 @@ struct ConflictSheet: View {
                 if i.srcIsDir && i.dstIsDir {
                     Button("Merge") { manager.answer(request, choice: .merge, applyToAll: applyToAll) }
                 }
-                Button("Replace") { manager.answer(request, choice: .replace, applyToAll: applyToAll) }
-                    .keyboardShortcut(.defaultAction)
+                if i.replacementIsUndoable {
+                    Button("Replace") { manager.answer(request, choice: .replace, applyToAll: applyToAll) }
+                        .keyboardShortcut(.defaultAction)
+                }
             }
         }
         .padding(20)

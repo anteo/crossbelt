@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// The model of the window that is in front. Menu commands act on it.
@@ -16,10 +17,18 @@ struct WindowRoot: View {
     var body: some View {
         ContentView(app: app)
             .focusedSceneValue(\.appModel, app)
+            .task {
+                let issues = await Task.detached(priority: .utility) {
+                    LocalFileWorkspace.shared.recoverPreviousSessions()
+                }.value
+                if !issues.isEmpty { app.alert = issues.joined(separator: "\n\n") }
+                app.refresh()
+            }
     }
 }
 
 @main struct FiletorApp: App {
+    @NSApplicationDelegateAdaptor(FiletorApplicationDelegate.self) private var lifecycle
     static let forkCredit = "Fork maintained by Anton Argirov"
 
     init() {
@@ -36,6 +45,22 @@ struct WindowRoot: View {
         .commands {
             FiletorCommands()
         }
+    }
+}
+
+@MainActor final class FiletorApplicationDelegate: NSObject, NSApplicationDelegate {
+    private var terminating = false
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard !terminating else { return .terminateLater }
+        terminating = true
+        DispatchQueue.global(qos: .utility).async {
+            LocalFileWorkspace.shared.finishSession()
+            RunLoop.main.perform(inModes: [.default, .modalPanel]) {
+                MainActor.assumeIsolated { NSApp.reply(toApplicationShouldTerminate: true) }
+            }
+        }
+        return .terminateLater
     }
 }
 
