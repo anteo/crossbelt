@@ -20,6 +20,8 @@ struct NetworkServerSort: Equatable {
 
 /// Native list with sortable server name and protocol columns.
 struct NetworkServerTable: NSViewRepresentable {
+    let app: AppModel
+    let pane: PaneModel
     let servers: [NetworkServer]
     let nameLeadingInset: CGFloat
     let scale: CGFloat
@@ -27,10 +29,6 @@ struct NetworkServerTable: NSViewRepresentable {
     let canConnect: Bool
     @Binding var selectedID: NetworkServer.ID?
     @Binding var sort: NetworkServerSort
-    let focusRequest: Int
-    let canTakeFocus: () -> Bool
-    let activatePane: () -> Void
-    let handleTab: (NSEvent) -> Bool
     let connect: (NetworkServer) -> Void
 
     private var rowFont: NSFont { .systemFont(ofSize: 13 * scale) }
@@ -52,9 +50,6 @@ struct NetworkServerTable: NSViewRepresentable {
         table.delegate = c
         table.target = c
         table.doubleAction = #selector(Coordinator.openClicked(_:))
-        table.activatePane = { [weak c] in c?.parent.activatePane() }
-        table.canTakeFocus = { [weak c] in c?.parent.canTakeFocus() == true }
-        table.handleTab = { [weak c] in c?.parent.handleTab($0) == true }
         table.openSelection = { [weak c] in c?.openSelected() }
 
         let name = table.addPaneColumn("name", title: "Name", width: 180 * scale, minWidth: 75 * scale)
@@ -78,7 +73,6 @@ struct NetworkServerTable: NSViewRepresentable {
         let c = context.coordinator
         guard let table = c.table else { return }
         let rowsChanged = servers != c.parent.servers || scale != c.parent.scale || nameLeadingInset != c.parent.nameLeadingInset
-        let focusRequested = focusRequest != c.parent.focusRequest
         c.parent = self
         c.syncing = true
         defer { c.syncing = false }
@@ -97,7 +91,7 @@ struct NetworkServerTable: NSViewRepresentable {
             table.selectRowIndexes(selectedRow.map { IndexSet(integer: $0) } ?? IndexSet(), byExtendingSelection: false)
             if let selectedRow { table.scrollRowToVisible(selectedRow) }
         }
-        if focusRequested { table.requestFocus() }
+        table.paneFocus.update(app: app, pane: pane, view: table)
     }
 
     final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate {
@@ -168,25 +162,11 @@ struct NetworkServerTable: NSViewRepresentable {
         }
     }
 
-    final class ServerTable: PaneTableView, PaneFocusTarget {
-        var activatePane: (() -> Void)?
-        var canTakeFocus: (() -> Bool)?
-        var handleTab: ((NSEvent) -> Bool)?
+    final class ServerTable: PaneTableView {
         var openSelection: (() -> Void)?
 
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            if window != nil { requestFocus() }
-        }
-
-        override func becomeFirstResponder() -> Bool {
-            guard super.becomeFirstResponder() else { return false }
-            activatePane?()
-            return true
-        }
-
         override func mouseDown(with event: NSEvent) {
-            activatePane?()
+            paneFocus.activate()
             if row(at: convert(event.locationInWindow, from: nil)) < 0 {
                 window?.makeFirstResponder(self)
                 deselectAll(nil)
@@ -204,7 +184,7 @@ struct NetworkServerTable: NSViewRepresentable {
         }
 
         override func keyDown(with event: NSEvent) {
-            if handleTab?(event) == true { return }
+            if paneFocus.handleTab(event) { return }
             if PaneNavigationKey(event) == .enter,
                event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty {
                 openSelection?()

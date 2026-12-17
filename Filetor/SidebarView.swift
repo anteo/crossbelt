@@ -531,7 +531,7 @@ struct SidebarView: View {
             urls: urls, scale: s, themedFolders: themedFolders, tint: FolderTint(folderColor),
             selectionColor: AccentStore.shared.customColor,
             maximumHeight: maximumListHeight, focusRequest: app.dropStackFocusRequest,
-            selectAllRequest: dropStackSelectAllRequest, onTab: app.focusActiveFileArea,
+            selectAllRequest: dropStackSelectAllRequest, onTab: app.focusActivePane,
             onTransfer: app.transferIntoActivePane,
             onFocusChange: { dropStackFocused = $0 },
             onRemove: { removed in app.dropStack.removeAll { removed.contains($0) } }

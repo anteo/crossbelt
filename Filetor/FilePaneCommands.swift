@@ -35,7 +35,7 @@ final class FilePaneCommands: NSObject, QLPreviewPanelDataSource, QLPreviewPanel
     weak var responder: NSView?
 
     private var selectedFiles: [FileItem] {
-        guard let target = target?() else { return [] }
+        guard let target = target?(), target.pane.isFolderLocation else { return [] }
         let selection = target.pane.selection
         return target.visibleFiles.filter { selection.contains($0.url) }
     }

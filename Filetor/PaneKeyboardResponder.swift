@@ -6,7 +6,6 @@ import SwiftUI
 struct PaneKeyboardResponder: NSViewRepresentable {
     let app: AppModel
     let pane: PaneModel
-    let request: Int
     var fileCommandTarget: (any FilePaneCommandTarget)? = nil
     let handle: (NSEvent) -> Bool
 
@@ -17,26 +16,15 @@ struct PaneKeyboardResponder: NSViewRepresentable {
     }
 
     func updateNSView(_ view: KeyView, context: Context) {
-        view.canTakeFocus = { app.canFocusContent(of: pane) }
-        view.activatePane = { app.activate(pane) }
-        view.handleTab = { app.handlePaneTab($0, from: pane) }
         view.handle = handle
         view.fileCommands.target = { fileCommandTarget }
         view.fileCommands.reloadPreview()
-        if view.lastRequest != request || view.lastPaneRequest != pane.fileAreaFocusRequest {
-            view.lastRequest = request
-            view.lastPaneRequest = pane.fileAreaFocusRequest
-            view.requestFocus()
-        }
+        view.paneFocus.update(app: app, pane: pane, view: view)
     }
 
-    final class KeyView: NSView, PaneFocusTarget {
-        var lastRequest: Int?
-        var lastPaneRequest: Int?
-        var canTakeFocus: (() -> Bool)?
-        var activatePane: (() -> Void)?
+    final class KeyView: NSView, PaneContentResponder {
+        let paneFocus = PaneFocus()
         var handle: ((NSEvent) -> Bool)?
-        var handleTab: ((NSEvent) -> Bool)?
         lazy var fileCommands: FilePaneCommands = {
             let commands = FilePaneCommands()
             commands.responder = self
@@ -48,20 +36,20 @@ struct PaneKeyboardResponder: NSViewRepresentable {
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            if window != nil { requestFocus() }
+            if window != nil { paneFocus.request(in: self) }
         }
 
         override func becomeFirstResponder() -> Bool {
             guard super.becomeFirstResponder() else { return false }
-            activatePane?()
+            paneFocus.activate()
             return true
         }
 
         override func keyDown(with event: NSEvent) {
-            if handleTab?(event) == true { return }
+            if paneFocus.handleTab(event) { return }
             if fileCommands.handleKey(event) { return }
             if event.modifierFlags.intersection([.command, .option, .control]).isEmpty,
-               canTakeFocus?() == true, handle?(event) == true { return }
+               paneFocus.canTakeFocus, handle?(event) == true { return }
             super.keyDown(with: event)
         }
 
@@ -93,15 +81,48 @@ struct PaneKeyboardResponder: NSViewRepresentable {
     }
 }
 
-@MainActor protocol PaneFocusTarget: AnyObject {
-    var canTakeFocus: (() -> Bool)? { get }
+@MainActor protocol PaneContentResponder: AnyObject {
+    var paneFocus: PaneFocus { get }
 }
 
-extension PaneFocusTarget where Self: NSView {
-    func requestFocus() {
-        DispatchQueue.main.async { [weak self] in
-            guard let self, canTakeFocus?() == true else { return }
-            window?.makeFirstResponder(self)
+@MainActor
+final class PaneFocus {
+    private(set) weak var app: AppModel?
+    private weak var pane: PaneModel?
+    private var lastRequest: Int?
+
+    var canTakeFocus: Bool {
+        guard let app, let pane else { return false }
+        return app.canFocusContent(of: pane)
+    }
+
+    func update(app: AppModel, pane: PaneModel, view: NSView) {
+        let request = pane.contentFocusRequest
+        let shouldFocus = self.app !== app || self.pane !== pane || lastRequest != request
+        self.app = app
+        self.pane = pane
+        lastRequest = request
+        if shouldFocus { self.request(in: view) }
+    }
+
+    func activate() {
+        if let app, let pane { app.activate(pane) }
+    }
+
+    func handleTab(_ event: NSEvent, isEditing: Bool = false) -> Bool {
+        guard let app, let pane else { return false }
+        return app.handlePaneTab(event, from: pane, isEditing: isEditing)
+    }
+
+    func request(in view: NSView) {
+        guard let pane else { return }
+        let request = pane.contentFocusRequest
+        let location = pane.location
+        let viewMode = pane.viewMode
+        DispatchQueue.main.async { [weak self, weak view, weak pane, weak location] in
+            guard let self, let view, let pane, let location, self.pane === pane, self.canTakeFocus,
+                  pane.contentFocusRequest == request, pane.location === location, pane.viewMode == viewMode else { return }
+            view.window?.makeFirstResponder(view)
         }
     }
 }

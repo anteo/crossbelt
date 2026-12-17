@@ -116,7 +116,6 @@ struct FileListView: View {
             themed: themedFolders,
             tint: FolderTint(folderColor),
             loading: pane.loading,
-            focusRequest: pane.fileAreaFocusRequest,
             showFolder: pane.searchActive || pane.tagFilter != nil
         )
         .overlay {
@@ -223,7 +222,7 @@ struct FilterBar: View {
                     .onSubmit { if aiProvider != 0, !pane.filter.isEmpty { pane.askAI(pane.filter) } }
                     .onKeyPress(.escape) { close(); return .handled }
                     .background {
-                        PlainTabHandler { focused && app.focusActiveFileArea() }
+                        PlainTabHandler { focused && app.focusActivePane() }
                     }
                 if !pane.filter.isEmpty {
                     Button { pane.filter = "" } label: { Image(systemName: "xmark.circle.fill") }

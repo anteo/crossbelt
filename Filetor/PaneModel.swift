@@ -132,7 +132,7 @@ final class PaneModel: Identifiable {
         guard isFolderLocation else { return nil }
         return viewMode == 2 ? columns.directory(at: currentURL) : currentURL
     }
-    var fileAreaFocusRequest = 0
+    var contentFocusRequest = 0
     var showHidden = UserDefaults.standard.bool(forKey: "showHidden") {
         didSet {
             if showHidden != oldValue {

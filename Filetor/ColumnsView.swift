@@ -7,7 +7,6 @@ struct ColumnsView: View, FilePaneCommandTarget {
     let pane: PaneModel
     let app: AppModel
     let scale: CGFloat
-    @State private var focusRequest = 0
 
     private typealias FolderRequest = FileColumnState.FolderRequest
     private var columns: FileColumnState { pane.columns }
@@ -34,7 +33,7 @@ struct ColumnsView: View, FilePaneCommandTarget {
                 }
         }
         .background {
-            PaneKeyboardResponder(app: app, pane: pane, request: focusRequest, fileCommandTarget: self, handle: handleKey)
+            PaneKeyboardResponder(app: app, pane: pane, fileCommandTarget: self, handle: handleKey)
         }
     }
 
@@ -122,8 +121,7 @@ struct ColumnsView: View, FilePaneCommandTarget {
     }
 
     private func focus() {
-        app.activate(pane)
-        focusRequest += 1
+        app.focusContent(of: pane)
     }
 
     private func choose(_ item: FileItem, in column: Int) {

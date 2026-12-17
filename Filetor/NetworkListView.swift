@@ -14,7 +14,6 @@ struct NetworkListView: View {
     let onNewTab: () -> Void
 
     @AppStorage("networkSearch") private var networkSearch = true
-    @State private var focusRequest = 0
 
     private var browser: NetworkBrowser { location.browser }
     private var servers: [NetworkServer] { browser.servers }
@@ -122,10 +121,9 @@ struct NetworkListView: View {
     private func table(_ ordered: [NetworkServer]) -> some View {
         @Bindable var viewState = location.viewState
         return NetworkServerTable(
+            app: app, pane: pane,
             servers: ordered, nameLeadingInset: nameLeadingInset, scale: scale, striped: striped, canConnect: canConnect,
-            selectedID: $viewState.selectedID, sort: $viewState.sort, focusRequest: pane.fileAreaFocusRequest,
-            canTakeFocus: canTakeFocus, activatePane: activatePane,
-            handleTab: { app.handlePaneTab($0, from: pane) }, connect: connect
+            selectedID: $viewState.selectedID, sort: $viewState.sort, connect: connect
         )
     }
 
@@ -153,7 +151,7 @@ struct NetworkListView: View {
             }
         }
         .background {
-            PaneKeyboardResponder(app: app, pane: pane, request: focusRequest) { event in
+            PaneKeyboardResponder(app: app, pane: pane) { event in
                 handleItemKey(event, servers: ordered, gridColumns: nil)
             }
         }
@@ -180,7 +178,7 @@ struct NetworkListView: View {
 
     private func iconGrid(_ ordered: [NetworkServer]) -> some View {
         PaneIconGrid(app: app, pane: pane, iconSize: iconSize, scale: scale,
-                     scrollTarget: selectedID, focusRequest: focusRequest) {
+                     scrollTarget: selectedID) {
             select(nil)
         } handleKey: { event, columns in
             handleItemKey(event, servers: ordered, gridColumns: columns)
@@ -234,9 +232,8 @@ struct NetworkListView: View {
     }
 
     private func select(_ id: NetworkServer.ID?) {
-        activatePane()
         location.viewState.selectedID = id
-        focusRequest += 1
+        app.focusContent(of: pane)
     }
 
     private func handleItemKey(_ event: NSEvent, servers: [NetworkServer], gridColumns: Int?) -> Bool {
@@ -259,22 +256,14 @@ struct NetworkListView: View {
         return true
     }
 
-    private func canTakeFocus() -> Bool {
-        app.canFocusContent(of: pane)
-    }
-
-    private func activatePane() {
-        app.activate(pane)
-    }
-
     private func openAddress() {
-        activatePane()
+        app.activate(pane)
         app.openConnect()
     }
 
     private func connect(_ server: NetworkServer) {
         guard canConnect else { return }
-        activatePane()
+        app.activate(pane)
         location.viewState.selectedID = server.id
         location.connect(server, in: pane)
     }

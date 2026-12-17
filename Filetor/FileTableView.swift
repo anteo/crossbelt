@@ -23,7 +23,6 @@ struct FileTableView: NSViewRepresentable {
     let themed: Bool
     let tint: FolderTint
     let loading: Set<URL>
-    let focusRequest: Int
     var showFolder = false
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -93,7 +92,6 @@ struct FileTableView: NSViewRepresentable {
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         let c = context.coordinator
-        let shouldFocus = focusRequest > 0 && focusRequest != c.parent.focusRequest
         let tintChanged = themed && tint != c.parent.tint
         let selectionColorChanged = selectionColor != c.parent.selectionColor
         c.parent = self
@@ -162,13 +160,7 @@ struct FileTableView: NSViewRepresentable {
             }
         }
         c.syncing = false
-        if shouldFocus {
-            DispatchQueue.main.async { [weak table] in
-                guard let table, self.app.canFocusContent(of: self.pane), self.pane.isFolderLocation,
-                      self.pane.fileAreaFocusRequest == self.focusRequest else { return }
-                table.window?.makeFirstResponder(table)
-            }
-        }
+        table.paneFocus.update(app: app, pane: pane, view: table)
     }
 
     static func dismantleNSView(_ scroll: NSScrollView, coordinator: Coordinator) {
@@ -901,11 +893,23 @@ final class FileSelectionRowView: NSTableRowView {
     }
 }
 
-class PaneTableView: NSTableView {
+class PaneTableView: NSTableView, PaneContentResponder {
+    let paneFocus = PaneFocus()
     static let nameIconInset: CGFloat = 8
     static let textLeadingInset: CGFloat = 6
     static let textTrailingInset: CGFloat = 8
     private static let headerTextInset: CGFloat = 2
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil { paneFocus.request(in: self) }
+    }
+
+    override func becomeFirstResponder() -> Bool {
+        guard super.becomeFirstResponder() else { return false }
+        paneFocus.activate()
+        return true
+    }
 
     func configurePaneRows() {
         style = .plain
@@ -983,31 +987,13 @@ class PaneTableView: NSTableView {
 }
 
 /// Table input keeps the native row navigation and delegates file commands to the shared handler.
-final class QLTableView: PaneTableView, PaneFocusTarget {
+final class QLTableView: PaneTableView {
     weak var qlSource: FileTableView.Coordinator?
     lazy var fileCommands: FilePaneCommands = {
         let commands = FilePaneCommands()
         commands.responder = self
         return commands
     }()
-
-    var canTakeFocus: (() -> Bool)? {
-        { [weak self] in
-            guard let source = self?.qlSource else { return false }
-            return source.pane.isFolderLocation && source.app.canFocusContent(of: source.pane)
-        }
-    }
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        if window != nil { requestFocus() }
-    }
-
-    override func becomeFirstResponder() -> Bool {
-        guard super.becomeFirstResponder() else { return false }
-        if let source = qlSource { source.app.activate(source.pane) }
-        return true
-    }
 
     override func selectAll(_ sender: Any?) {
         if !fileCommands.perform(.selectAll) { super.selectAll(sender) }
@@ -1031,7 +1017,7 @@ final class QLTableView: PaneTableView, PaneFocusTarget {
     }
 
     override func keyDown(with event: NSEvent) {
-        if let source = qlSource, source.app.handlePaneTab(event, from: source.pane, isEditing: source.renaming) { return }
+        if paneFocus.handleTab(event, isEditing: qlSource?.renaming == true) { return }
         if fileCommands.handleKey(event) { return }
         if event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty {
             if moveSelectionForPageKey(event) { return }

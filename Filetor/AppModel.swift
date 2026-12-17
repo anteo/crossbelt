@@ -253,9 +253,9 @@ final class AppModel {
         if dual, activeIndex == initialActiveIndex, let a = data["active"] as? Int,
            groups.indices.contains(a), a != activeIndex {
             activeIndex = a
-            // Follow the restored pane if the user still has this window's file list focused.
-            if let table = NSApp.keyWindow?.firstResponder as? QLTableView, table.qlSource?.parent.app === self {
-                _ = focusActiveFileArea()
+            // Follow the restored pane if this window's pane content still has focus.
+            if let responder = NSApp.keyWindow?.firstResponder as? any PaneContentResponder, responder.paneFocus.app === self {
+                _ = focusActivePane()
             }
         }
     }
@@ -273,13 +273,12 @@ final class AppModel {
     func focusOtherPane(from pane: PaneModel) -> Bool {
         guard dual, let index = groups.firstIndex(where: { $0.current === pane }) else { return false }
         activeIndex = index == 0 ? 1 : 0
-        active.fileAreaFocusRequest += 1
-        return true
+        return focusActivePane()
     }
 
-    func focusActiveFileArea() -> Bool {
-        guard !showSearchPopup, !showPalette, !showGoTo, !showTransfers else { return false }
-        active.fileAreaFocusRequest += 1
+    func focusActivePane() -> Bool {
+        guard canFocusContent(of: active) else { return false }
+        active.contentFocusRequest += 1
         return true
     }
 
@@ -292,7 +291,7 @@ final class AppModel {
     func dismissFileOverlay(_ isPresented: ReferenceWritableKeyPath<AppModel, Bool>) {
         self[keyPath: isPresented] = false
         DispatchQueue.main.async {
-            _ = self.focusActiveFileArea()
+            _ = self.focusActivePane()
         }
     }
 
@@ -300,6 +299,11 @@ final class AppModel {
         if let index = groups.firstIndex(where: { $0.current === pane }), activeIndex != index {
             activeIndex = index
         }
+    }
+
+    func focusContent(of pane: PaneModel) {
+        activate(pane)
+        if canFocusContent(of: pane) { pane.contentFocusRequest += 1 }
     }
 
     func canFocusContent(of pane: PaneModel) -> Bool {

@@ -11,7 +11,6 @@ struct IconGridView: View, FilePaneCommandTarget {
     let showExtensions: Bool
     let iconPreviews: Bool
 
-    @State private var focusRequest = 0
 
     var visibleFiles: [FileItem] { pane.sortedItems }
 
@@ -23,8 +22,7 @@ struct IconGridView: View, FilePaneCommandTarget {
     var body: some View {
         let entries = visibleFiles
         PaneIconGrid(app: app, pane: pane, iconSize: gridIconSize, scale: scale,
-                     scrollTarget: pane.iconSelectionCursor.position ?? pane.folderToReveal,
-                     focusRequest: focusRequest, fileCommandTarget: self) {
+                     scrollTarget: pane.iconSelectionCursor.position ?? pane.folderToReveal, fileCommandTarget: self) {
             focus()
             pane.selection = []
             pane.iconSelectionCursor.reset()
@@ -90,8 +88,7 @@ struct IconGridView: View, FilePaneCommandTarget {
     }
 
     private func focus() {
-        app.activate(pane)
-        focusRequest += 1
+        app.focusContent(of: pane)
     }
 
     private func handleKey(_ event: NSEvent, entries: [FileItem], columns: Int) -> Bool {
@@ -110,7 +107,6 @@ struct PaneIconGrid<ID: Hashable, Content: View>: View {
     let iconSize: CGFloat
     let scale: CGFloat
     let scrollTarget: ID?
-    let focusRequest: Int
     var fileCommandTarget: (any FilePaneCommandTarget)? = nil
     let onEmptyClick: () -> Void
     let handleKey: (NSEvent, Int) -> Bool
@@ -137,7 +133,7 @@ struct PaneIconGrid<ID: Hashable, Content: View>: View {
                 }
             }
             .background {
-                PaneKeyboardResponder(app: app, pane: pane, request: focusRequest, fileCommandTarget: fileCommandTarget) { event in
+                PaneKeyboardResponder(app: app, pane: pane, fileCommandTarget: fileCommandTarget) { event in
                     handleKey(event, columns)
                 }
             }

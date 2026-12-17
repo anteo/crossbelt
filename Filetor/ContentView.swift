@@ -218,7 +218,7 @@ struct PaneContainer: View {
         .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
         .clipped()
         .contentShape(Rectangle())
-        .simultaneousGesture(TapGesture().onEnded { app.activeIndex = index })
+        .simultaneousGesture(TapGesture().onEnded { app.activate(pane) })
     }
 }
 
@@ -314,7 +314,7 @@ struct DualPaneView: View {
             guard !requestedInitialFocus else { return }
             requestedInitialFocus = true
             DispatchQueue.main.async {
-                app.active.fileAreaFocusRequest += 1
+                _ = app.focusActivePane()
             }
         }
     }
