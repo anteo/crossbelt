@@ -111,15 +111,11 @@ struct FileTableView: NSViewRepresentable {
         c.loading = loading
         c.items = items
 
-        table.usesAlternatingRowBackgroundColors = striped
         // A larger icon makes the row taller. At the default size the rows stay as they were.
         // The row grows with the icon and keeps some air above and below: 8 pt at the default size, 0.4 pt more per extra point.
         let rowPadding = 8 + max(0, iconSize - 17) * 0.4
         let rowHeight = max((compact ? 20 : 25) * scale, iconSize > 17 ? (iconSize + rowPadding) * scale : 0)
-        if table.rowHeight != rowHeight {
-            table.rowHeight = rowHeight
-            table.needsDisplay = true
-        }
+        table.updatePaneRows(height: rowHeight, striped: striped)
 
         c.syncing = true
         if let fc = table.tableColumn(withIdentifier: NSUserInterfaceItemIdentifier("folder")), fc.isHidden == showFolder {
@@ -915,6 +911,14 @@ class PaneTableView: NSTableView, PaneContentResponder {
         style = .plain
         intercellSpacing = .zero
         gridStyleMask = []
+    }
+
+    func updatePaneRows(height: CGFloat, striped: Bool) {
+        let heightChanged = rowHeight != height
+        let stripesChanged = usesAlternatingRowBackgroundColors != striped
+        if heightChanged { rowHeight = height }
+        if stripesChanged { usesAlternatingRowBackgroundColors = striped }
+        if heightChanged || stripesChanged { needsDisplay = true }
     }
 
     @discardableResult

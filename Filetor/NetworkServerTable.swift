@@ -77,11 +77,7 @@ struct NetworkServerTable: NSViewRepresentable {
         c.syncing = true
         defer { c.syncing = false }
 
-        if table.rowHeight != 25 * scale || table.usesAlternatingRowBackgroundColors != striped {
-            table.rowHeight = 25 * scale
-            table.usesAlternatingRowBackgroundColors = striped
-            table.needsDisplay = true
-        }
+        table.updatePaneRows(height: 25 * scale, striped: striped)
         c.connectItem?.isEnabled = canConnect
         table.updatePaneHeader(column: sort.column, ascending: sort.ascending,
                                rowFont: rowFont, nameIconLeadingInset: nameIconLeadingInset)
