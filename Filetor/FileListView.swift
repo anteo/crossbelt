@@ -183,19 +183,12 @@ struct FileListView: View {
             guard remaining.remove(item.url) != nil else { continue }
             bytes += item.size
         }
-        // Columns and search results can carry a separate copy of a folder listed in the pane.
-        if !remaining.isEmpty {
-            for item in pane.items where item.sizeCalculated {
-                guard remaining.remove(item.url) != nil else { continue }
-                bytes += item.size
-            }
-        }
-
         let sizedCount = selected.count - remaining.count
         if sizedCount > 0 {
             let size = ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
             text += remaining.isEmpty ? " (\(size))" : " (\(size) for \(sizedCount.formatted()) of \(selected.count.formatted()))"
         }
+        if selected.contains(where: \.sizePending) { text += ", calculating sizes…" }
         return text
     }
 }

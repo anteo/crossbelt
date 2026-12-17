@@ -194,7 +194,8 @@ final class PaneModel: Identifiable {
         case .search: visible = searchResults
         case .tags: visible = filter.isEmpty ? tagResults : tagResults.filter { $0.name.localizedCaseInsensitiveContains(filter) }
         }
-        let top = shouldSort ? ordered(visible) : visible
+        let sized = applyingFolderSizes(to: visible)
+        let top = shouldSort ? ordered(sized) : sized
         return treeActive && !expanded.isEmpty ? flatten(top, ordered: shouldSort) : top
     }
 
@@ -221,12 +222,13 @@ final class PaneModel: Identifiable {
         return max(0, url.pathComponents.count - currentURL.pathComponents.count - 1)
     }
 
-    private func flatten(_ list: [FileItem], ordered shouldSort: Bool) -> [FileItem] {
+    private func flatten(_ list: [FileItem], ordered shouldSort: Bool, includeSizes: Bool = true) -> [FileItem] {
         var out: [FileItem] = []
         for item in list {
             out.append(item)
             if item.expandable, expanded.contains(item.url), let kids = children[item.url]?.items {
-                out += flatten(shouldSort ? ordered(kids) : kids, ordered: shouldSort)
+                let rows = includeSizes ? applyingFolderSizes(to: kids) : kids
+                out += flatten(shouldSort ? ordered(rows) : rows, ordered: shouldSort, includeSizes: includeSizes)
             }
         }
         return out
@@ -238,7 +240,7 @@ final class PaneModel: Identifiable {
     private var visibleExpandedFolders: Set<URL> { treeActive ? expandedDirectories : [] }
 
     private func updateExpandedDirectories() {
-        let visible = expanded.isEmpty ? Set<URL>() : Set(flatten(items, ordered: false).compactMap {
+        let visible = expanded.isEmpty ? Set<URL>() : Set(flatten(items, ordered: false, includeSizes: false).compactMap {
             $0.expandable && expanded.contains($0.url) ? $0.url : nil
         })
         if visible != expandedDirectories { expandedDirectories = visible }
@@ -347,8 +349,7 @@ final class PaneModel: Identifiable {
         children.removeAll()
         expandedDirectories.removeAll()
         directoryRevisions.removeAll()
-        recomputeFolderSizes = false
-        sizeTask?.cancel()
+        clearFolderSizes()
         stopSearch()
         searchDirectory = nil
         searchResults.removeAll()
@@ -441,9 +442,9 @@ final class PaneModel: Identifiable {
                     self.folder = FolderContents(url: dir, error: error)
                     self.children = [:]
                     self.expandedDirectories.removeAll()
-                    self.sizeTask?.cancel()
+                    self.clearFolderSizes()
                 } else {
-                    self.applyListing(listing, keepSizes: false)
+                    self.applyListing(listing)
                     if let childPath, let child = listing.items.first(where: { $0.url.path == childPath }) {
                         self.reveal(child.url)
                     }
@@ -708,7 +709,6 @@ final class PaneModel: Identifiable {
     }
 
     private var directoryRevisions: [String: UUID] = [:]
-    @ObservationIgnored private var recomputeFolderSizes = false
 
     var directoryWatches: [DirectoryWatch] {
         guard isFolderLocation, fileContent == .folder else { return [] }
@@ -732,8 +732,7 @@ final class PaneModel: Identifiable {
     }
 
     func reloadDisplayedContent() {
-        recomputeFolderSizes = true
-        sizeTask?.cancel()
+        clearFolderSizes()
         refreshContent()
     }
 
@@ -810,19 +809,8 @@ final class PaneModel: Identifiable {
     }
 
     /// Shows a folder that was read in the background, keeping the selection and the calculated folder sizes.
-    private func applyListing(_ listing: FolderListing, keepSizes: Bool = true) {
-        var knownSizes: [URL: Int64] = [:]
-        if keepSizes, !recomputeFolderSizes {
-            for item in items where item.sizeCalculated { knownSizes[item.url] = item.size }
-        }
-        recomputeFolderSizes = false
-        var rows = listing.items
-        for i in rows.indices {
-            if let size = knownSizes[rows[i].url] {
-                rows[i].size = size
-                rows[i].sizeCalculated = true
-            }
-        }
+    private func applyListing(_ listing: FolderListing) {
+        let rows = listing.items
         folder = FolderContents(url: currentURL, items: rows, signature: listing.signature)
         updateExpandedDirectories()
         TagStore.shared.remember(rows.flatMap(\.tags))
@@ -868,42 +856,96 @@ final class PaneModel: Identifiable {
         return hasher.finalize()
     }
 
-    @ObservationIgnored private var sizeTask: Task<Void, Never>?
     /// True while a name is edited in the list of this pane.
     @ObservationIgnored var isRenaming = false
 
+    private enum FolderSize: Equatable {
+        case pending
+        case calculated(Int64)
+    }
+
+    private var folderSizes: [URL: FolderSize] = [:]
+    @ObservationIgnored private var folderSizeQueue: [URL] = []
+    @ObservationIgnored private var requestedFolderSizes: Set<URL> = []
+    @ObservationIgnored private var sizeTask: Task<Void, Never>?
+
+    func applyingFolderSizes(to items: [FileItem]) -> [FileItem] {
+        guard !folderSizes.isEmpty else { return items }
+        return items.map { item in
+            guard item.isDirectory, let size = folderSizes[item.url] else { return item }
+            var row = item
+            switch size {
+            case .pending:
+                row.sizePending = true
+            case .calculated(let bytes):
+                row.size = bytes
+                row.sizeCalculated = true
+            }
+            return row
+        }
+    }
+
+    func calculateFolderSizes(for items: [FileItem]) {
+        guard isFolderLocation else { return }
+        enqueueFolderSizes(items.filter(\.isDirectory).map(\.url), manually: true)
+    }
+
     /// Calculates the total size of every folder in the background when "Calculate all folder sizes" is on.
     private func startFolderSizes() {
-        sizeTask?.cancel()
         guard UserDefaults.standard.bool(forKey: "calculateFolderSizes") else { return }
-        // Folders whose size is already known keep it: a refresh must not start the whole column again.
-        let folders = items.filter { $0.isDirectory && !$0.sizeCalculated }.map(\.url)
-        guard !folders.isEmpty else { return }
-        let dir = currentURL
-        sizeTask = Task { @MainActor [weak self] in
-            var found: [URL: Int64] = [:]
-            var lastApplied = ContinuousClock.now
-            // Sizes are shown in batches, not one row after another: every change redraws the list.
-            @MainActor func apply() {
-                guard let self, self.currentURL == dir, !found.isEmpty else { return }
-                for (url, size) in found {
-                    if let i = self.items.firstIndex(where: { $0.url == url }) {
-                        self.folder.items[i].size = size
-                        self.folder.items[i].sizeCalculated = true
-                    }
-                }
-                found.removeAll()
-                lastApplied = ContinuousClock.now
-            }
-            for url in folders {
-                if Task.isCancelled { return }
-                let size = await Task.detached(priority: .utility) { FileTools.size(of: url) }.value
-                if Task.isCancelled { return }
-                found[url] = size
-                if ContinuousClock.now - lastApplied > .seconds(1) { apply() }
-            }
-            apply()
+        enqueueFolderSizes(items.filter(\.isDirectory).map(\.url), manually: false)
+    }
+
+    private func enqueueFolderSizes(_ urls: [URL], manually: Bool) {
+        var pending: [URL: FolderSize] = [:]
+        for url in urls where folderSizes[url] != .pending && (manually || folderSizes[url] == nil) {
+            pending[url] = .pending
         }
+        var toQueue = Set(pending.keys)
+        if manually {
+            let selected = Set(urls)
+            requestedFolderSizes.formUnion(selected)
+            // Move queued selections ahead of the automatic work. An active scan is reused.
+            folderSizeQueue.removeAll { url in
+                guard selected.contains(url) else { return false }
+                toQueue.insert(url)
+                return true
+            }
+        }
+        let queued = urls.reversed().filter { toQueue.remove($0) != nil }
+        if manually { folderSizeQueue.append(contentsOf: queued) }
+        else { folderSizeQueue.insert(contentsOf: queued, at: 0) }
+        if !pending.isEmpty { folderSizes.merge(pending) { _, new in new } }
+
+        guard sizeTask == nil, !folderSizeQueue.isEmpty else { return }
+        sizeTask = Task { [weak self] in
+            var results: [URL: FolderSize] = [:]
+            var lastPublished = ContinuousClock.now
+            while !Task.isCancelled, let url = self?.folderSizeQueue.popLast() {
+                let priority: TaskPriority = self?.requestedFolderSizes.contains(url) == true ? .userInitiated : .utility
+                let scan = Task.detached(priority: priority) { FileTools.size(of: url) }
+                let size = await withTaskCancellationHandler { await scan.value } onCancel: { scan.cancel() }
+                guard let self, !Task.isCancelled else { return }
+                results[url] = .calculated(size)
+                let requested = !self.requestedFolderSizes.isDisjoint(with: results.keys)
+                // Batch automatic results to limit redraws when a folder contains many subfolders.
+                if requested || self.folderSizeQueue.isEmpty || ContinuousClock.now - lastPublished > .seconds(1) {
+                    self.folderSizes.merge(results) { _, new in new }
+                    self.requestedFolderSizes.subtract(results.keys)
+                    results.removeAll()
+                    lastPublished = .now
+                }
+            }
+            if !Task.isCancelled { self?.sizeTask = nil }
+        }
+    }
+
+    private func clearFolderSizes() {
+        sizeTask?.cancel()
+        sizeTask = nil
+        folderSizeQueue.removeAll()
+        requestedFolderSizes.removeAll()
+        folderSizes.removeAll()
     }
 }
 

@@ -17,6 +17,13 @@ struct AppCommand: Identifiable {
     @MainActor private static func hasImage(_ app: AppModel) -> Bool { app.activeFileSelection.contains { FileTools.isImage($0) } }
     @MainActor private static func hasArchive(_ app: AppModel) -> Bool { app.activeFileSelection.contains { FileTools.isArchive($0) } }
 
+    static let calculateFolderSizes = AppCommand(
+        id: "calculateFolderSizes", title: "Calculate Folder Sizes", keys: "⇧ ⌘ S",
+        isEnabled: { $0.active.selectedFiles(ordered: false).contains(where: \.isDirectory) }
+    ) { app in
+        app.active.calculateFolderSizes(for: app.active.selectedFiles())
+    }
+
     static let all: [AppCommand] = [
         AppCommand(id: "newFolder", title: "New Folder", keys: "⇧ ⌘ N", requirement: .fileDirectory) { $0.newFolder() },
         AppCommand(id: "projectFolder", title: "New Project Folder…", requirement: .fileDirectory) { $0.openProjectFolder() },
@@ -37,6 +44,7 @@ struct AppCommand: Identifiable {
         AppCommand(id: "copyOther", title: "Copy to Other Pane", keys: "F5", requirement: .transferSelection) { $0.transfer($0.activeFileSelection, move: false) },
         AppCommand(id: "moveOther", title: "Move to Other Pane", keys: "F6", requirement: .transferSelection) { $0.transfer($0.activeFileSelection, move: true) },
         AppCommand(id: "info", title: "Get Info", keys: "⌘ I", requirement: .fileSelection) { $0.getInfo($0.activeFileSelection) },
+        calculateFolderSizes,
         AppCommand(id: "compress", title: "Compress", requirement: .fileSelection) { $0.compress($0.activeFileSelection) },
         AppCommand(id: "decompress", title: "Decompress", isEnabled: hasArchive) { $0.decompress($0.activeFileSelection) },
         AppCommand(id: "rotL", title: "Rotate Left", isEnabled: hasImage) { $0.rotateImages($0.activeFileSelection, degrees: 270) },

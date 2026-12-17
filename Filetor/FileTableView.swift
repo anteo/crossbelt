@@ -619,7 +619,7 @@ struct FileTableView: NSViewRepresentable {
                 ])
             case "size":
                 if item.isDirectory && !item.sizeCalculated {
-                    text.stringValue = UserDefaults.standard.bool(forKey: "calculateFolderSizes") ? "…" : "--"
+                    text.stringValue = item.sizePending ? "…" : "--"
                 } else {
                     text.stringValue = ByteCountFormatter.string(fromByteCount: item.size, countStyle: .file)
                 }

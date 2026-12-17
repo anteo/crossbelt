@@ -79,6 +79,11 @@ enum FileContextMenu {
         })
         menu.addItem(PaneMenuAction.item("Touch") { app.touch(urls) })
         menu.addItem(PaneMenuAction.item("Get Info") { app.getInfo(urls) })
+        if items.contains(where: \.isDirectory) {
+            menu.addItem(PaneMenuAction.item(CommandCatalog.calculateFolderSizes.title) {
+                pane.calculateFolderSizes(for: items)
+            })
+        }
         let shareItems = urls.sorted { $0.path < $1.path }
         let shareMenu = NSMenu()
         for name in [NSSharingService.Name.sendViaAirDrop, .composeEmail, .composeMessage] {

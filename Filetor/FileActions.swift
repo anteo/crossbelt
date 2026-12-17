@@ -383,6 +383,7 @@ nonisolated enum FileTools {
         var total: Int64 = 0
         if let e = FileManager.default.enumerator(at: url, includingPropertiesForKeys: [.fileSizeKey, .isRegularFileKey]) {
             for case let u as URL in e {
+                if Task.isCancelled { break }
                 let r = try? u.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
                 if r?.isRegularFile == true { total += Int64(r?.fileSize ?? 0) }
             }

@@ -290,8 +290,9 @@ final class FileColumnState {
             sorted = listings[FolderRequest(url: folders[column], showHidden: pane.showHidden)]?.items ?? []
         }
         let filter = pane.filter
-        guard column == activeColumn, !filter.isEmpty else { return sorted }
-        return sorted.filter { $0.name.localizedCaseInsensitiveContains(filter) }
+        let visible = column == activeColumn && !filter.isEmpty
+            ? sorted.filter { $0.name.localizedCaseInsensitiveContains(filter) } : sorted
+        return pane.applyingFolderSizes(to: visible)
     }
 
     nonisolated static func columnOrder(_ entries: [FileItem]) -> [FileItem] {

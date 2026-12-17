@@ -8,7 +8,7 @@ struct ShortcutGroup: Identifiable {
 }
 
 /// All shortcuts shown in the panel. Keep this list in sync when a shortcut is added or changed.
-enum Shortcuts {
+@MainActor enum Shortcuts {
     static let groups: [ShortcutGroup] = [
         ShortcutGroup(title: "Navigation", entries: [
             ("Back", "⌘ ←"),
@@ -46,6 +46,7 @@ enum Shortcuts {
         ]),
         ShortcutGroup(title: "Tools", entries: [
             ("Get Info", "⌘ I"),
+            (CommandCatalog.calculateFolderSizes.title, CommandCatalog.calculateFolderSizes.keys),
             ("Share (right-click)", "—"),
             ("Compress", "—"),
             ("Decompress", "—"),

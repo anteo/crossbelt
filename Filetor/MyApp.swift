@@ -159,6 +159,10 @@ struct FiletorCommands: Commands {
                 Button("Get Info") { app.getInfo(app.activeFileSelection) }
                     .keyboardShortcut("i", modifiers: .command)
                     .disabled(app.activeFileSelection.isEmpty)
+                let calculateSizes = CommandCatalog.calculateFolderSizes
+                Button(calculateSizes.title) { calculateSizes.run(app) }
+                    .keyboardShortcut("s", modifiers: [.command, .shift])
+                    .disabled(!calculateSizes.canRun(in: app))
                 Button("Compress") { app.compress(app.activeFileSelection) }
                     .disabled(app.activeFileSelection.isEmpty)
                 Button("Decompress") { app.decompress(app.activeFileSelection) }

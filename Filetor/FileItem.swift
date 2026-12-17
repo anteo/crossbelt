@@ -11,6 +11,7 @@ nonisolated struct FileItem: Identifiable, Hashable, Sendable {
     var size: Int64
     /// True once the total size of a folder has been calculated.
     var sizeCalculated = false
+    var sizePending = false
     /// Folder of a recursive search result, relative to the searched folder (empty otherwise).
     var folder = ""
     let modified: Date
