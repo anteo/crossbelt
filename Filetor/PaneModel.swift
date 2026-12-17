@@ -270,6 +270,9 @@ final class PaneModel: Identifiable {
         loadGeneration += 1
         navigationGeneration += 1
         readingRoot = false
+        stopSearch()
+        tagTask?.cancel()
+        tagSearching = false
         self.location = location
     }
 
@@ -289,6 +292,8 @@ final class PaneModel: Identifiable {
         location = folderLocation
         navigationGeneration += 1
         if isAwaitingFolder { load() }
+        if searchActive { restartSearch() }
+        if tagFilter != nil { startTagQuery() }
     }
 
     func isShowingFolder(_ url: URL) -> Bool {
@@ -490,6 +495,7 @@ final class PaneModel: Identifiable {
         navigationGeneration += 1
         resetFileViewState()
         savedSearchID = search.id
+        tagScanCandidate = nil
         tagFilter = search.name
         tagResults = []
         selection.removeAll()
@@ -499,11 +505,11 @@ final class PaneModel: Identifiable {
 
     func showTag(_ name: String) {
         showFolder()
+        let directory = fileDirectory ?? currentURL
         navigationGeneration += 1
         resetFileViewState()
         savedSearchID = nil
-        let onNetwork = (try? currentURL.resourceValues(forKeys: [.volumeIsLocalKey]))?.volumeIsLocal == false
-        tagScanRoot = onNetwork ? currentURL : nil
+        tagScanCandidate = directory
         tagFilter = name
         tagResults = []
         selection.removeAll()
@@ -517,14 +523,15 @@ final class PaneModel: Identifiable {
             resetFileViewState()
         }
         tagTask?.cancel()
+        tagScanCandidate = nil
         tagFilter = nil
         savedSearchID = nil
         tagResults = []
         tagSearching = false
     }
 
-    /// Folder to scan by hand when the tag view was opened on a network disk (Spotlight does not index those).
-    @ObservationIgnored private var tagScanRoot: URL?
+    /// Folder to scan by hand if Spotlight cannot index its volume.
+    @ObservationIgnored private var tagScanCandidate: URL?
 
     private func startTagQuery() {
         tagTask?.cancel()
@@ -533,31 +540,49 @@ final class PaneModel: Identifiable {
         let saved = savedSearchID.flatMap { SavedSearchStore.shared.item($0) }
         let query = saved.map { $0.makeQuery() }
         let folder = saved?.folder ?? ""
-        let scanRoot = saved == nil ? tagScanRoot : nil
+        let candidate = saved == nil ? tagScanCandidate : nil
+        let generation = navigationGeneration
         tagTask = Task { [weak self] in
-            var urls: [URL]
+            let volume = Task.detached(priority: .utility) { () -> URL? in
+                guard let candidate, !Task.isCancelled,
+                      (try? candidate.resourceValues(forKeys: [.volumeIsLocalKey]))?.volumeIsLocal == false else { return nil }
+                return candidate
+            }
+            defer { volume.cancel() }
+            let urls: [URL]
             if let query { urls = await SpotlightSearch.run(query, onlyIn: folder) } else { urls = await TagQuery.run(name) }
-            guard let self, !Task.isCancelled, self.tagFilter == name else { return }
-            self.showTagResults(urls, finished: scanRoot == nil)
-            guard let scanRoot else { return }
-            let extra = await TagQuery.scan(name, root: scanRoot)
-            guard !Task.isCancelled, self.tagFilter == name else { return }
-            let known = Set(urls)
-            urls += extra.filter { !known.contains($0) }
-            self.showTagResults(urls, finished: true)
+            guard !Task.isCancelled else { return }
+            let items = await Self.tagItems(urls)
+            guard let self, !Task.isCancelled, self.navigationGeneration == generation else { return }
+            self.tagResults = items
+            if let scanRoot = await volume.value, !Task.isCancelled {
+                let extra = await TagQuery.scan(name, root: scanRoot)
+                let known = Set(urls)
+                let extraItems = await Self.tagItems(extra.filter { !known.contains($0) })
+                guard !Task.isCancelled, self.navigationGeneration == generation else { return }
+                self.tagResults.append(contentsOf: extraItems)
+            }
+            guard !Task.isCancelled, self.navigationGeneration == generation else { return }
+            self.tagSearching = false
         }
     }
 
-    private func showTagResults(_ urls: [URL], finished: Bool) {
-        let home = NSHomeDirectory()
-        tagResults = urls.map { url in
-            var item = FileItem(url: url)
-            var parent = url.deletingLastPathComponent().path
-            if parent.hasPrefix(home) { parent = "~" + String(parent.dropFirst(home.count)) }
-            item.folder = parent
-            return item
+    nonisolated private static func tagItems(_ urls: [URL]) async -> [FileItem] {
+        guard !Task.isCancelled else { return [] }
+        let worker = Task.detached(priority: .utility) {
+            let home = NSHomeDirectory()
+            var items: [FileItem] = []
+            items.reserveCapacity(urls.count)
+            for url in urls {
+                if Task.isCancelled { break }
+                var item = FileItem(url: url)
+                let parent = url.deletingLastPathComponent().path
+                item.folder = parent == home || parent.hasPrefix(home + "/") ? "~" + String(parent.dropFirst(home.count)) : parent
+                items.append(item)
+            }
+            return items
         }
-        if finished { tagSearching = false }
+        return await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
     }
 
     // MARK: Search in subfolders
@@ -588,6 +613,7 @@ final class PaneModel: Identifiable {
         let query = filter
         let ai = aiQuery
         let hidden = showHidden
+        let generation = navigationGeneration
         let stream = AsyncStream<SearchBatch> { cont in
             let worker = Task.detached(priority: .userInitiated) {
                 Self.scan(root: root, query: query, ai: ai, hidden: hidden, into: cont)
@@ -597,18 +623,12 @@ final class PaneModel: Identifiable {
         }
         searchTask = Task { [weak self] in
             for await batch in stream {
-                guard let self, !Task.isCancelled else { return }
-                let rootPath = root.path
-                self.searchResults.append(contentsOf: batch.urls.map { url in
-                    var item = FileItem(url: url)
-                    let parent = url.deletingLastPathComponent().path
-                    item.folder = parent == rootPath ? "" : String(parent.dropFirst(rootPath.count + 1))
-                    return item
-                })
+                guard let self, !Task.isCancelled, self.navigationGeneration == generation else { return }
+                self.searchResults.append(contentsOf: batch.items)
                 self.foldersScanned = batch.folders
             }
-            guard !Task.isCancelled else { return }
-            self?.searching = false
+            guard let self, !Task.isCancelled, self.navigationGeneration == generation else { return }
+            self.searching = false
         }
     }
 
@@ -617,7 +637,9 @@ final class PaneModel: Identifiable {
         if !hidden { options.insert(.skipsHiddenFiles) }
         guard let en = FileManager.default.enumerator(
             at: root, includingPropertiesForKeys: AIQuery.resourceKeys, options: options) else { return }
-        var batch: [URL] = []
+        var batch: [FileItem] = []
+        let rootPath = root.path
+        let prefix = rootPath == "/" ? rootPath : rootPath + "/"
         var folders = 0
         var found = 0
         var last = Date()
@@ -628,17 +650,21 @@ final class PaneModel: Identifiable {
             let hit: Bool
             if let ai { hit = values.map { ai.matches(url, $0) } ?? false } else { hit = url.lastPathComponent.localizedCaseInsensitiveContains(query) }
             if hit {
-                batch.append(url)
+                var item = FileItem(url: url)
+                let parent = url.deletingLastPathComponent().path
+                if parent.hasPrefix(prefix) { item.folder = String(parent.dropFirst(prefix.count)) }
+                else if parent != rootPath { item.folder = parent }
+                batch.append(item)
                 found += 1
                 if found >= 5000 { break }
             }
             if Date().timeIntervalSince(last) > 0.15 {
-                cont.yield(SearchBatch(urls: batch, folders: folders))
+                cont.yield(SearchBatch(items: batch, folders: folders))
                 batch = []
                 last = Date()
             }
         }
-        cont.yield(SearchBatch(urls: batch, folders: folders))
+        cont.yield(SearchBatch(items: batch, folders: folders))
     }
 
     // MARK: Watching the folder for changes made outside the app
@@ -843,6 +869,6 @@ nonisolated struct FolderListing: Sendable {
 }
 
 nonisolated struct SearchBatch: Sendable {
-    var urls: [URL]
+    var items: [FileItem]
     var folders: Int
 }
