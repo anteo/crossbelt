@@ -123,12 +123,14 @@ nonisolated struct TransferRecord: Sendable {
 nonisolated final class TransferBackup: @unchecked Sendable {
     let url: URL
     let identity: FileObjectIdentity?
+    let replacementVersion: LocalFileTreeVersion?
     private let lock = NSLock()
     private var neededForRecovery = false
 
-    init(_ url: URL) {
+    init(_ url: URL, replacementVersion: LocalFileTreeVersion? = nil) {
         self.url = url
         identity = FileObjectIdentity(at: url)
+        self.replacementVersion = replacementVersion
     }
 
     func keepForRecovery() {
@@ -342,16 +344,22 @@ nonisolated final class TransferEngine: @unchecked Sendable {
             return TransferBackup(backup)
         }
         let staged = temporarySibling(of: dst)
+        let replacementVersion: LocalFileTreeVersion?
         var journal = TransferMoveJournal()
         do {
-            if inPlace { try journal.move(src, to: staged) }
-            else { try copy(src, staged) }
+            if inPlace {
+                try journal.move(src, to: staged)
+                replacementVersion = nil
+            } else {
+                try copy(src, staged)
+                replacementVersion = try LocalFileTreeVersion(at: staged, cancelled: cancelled)
+            }
             try journal.move(dst, to: backup)
             try journal.move(staged, to: dst)
         } catch {
             throw journal.rollback(error, discarding: inPlace ? nil : staged)
         }
-        return TransferBackup(backup)
+        return TransferBackup(backup, replacementVersion: replacementVersion)
     }
 
     static func copyAcrossVolumes(_ src: URL, to dst: URL, backup: URL? = nil, cancelled: () -> Bool = { false },
@@ -389,6 +397,14 @@ nonisolated final class TransferEngine: @unchecked Sendable {
         let fm = FileManager.default
         let staged = temporarySibling(of: record.dst)
         let inPlace = record.moved && sameVolume(record.dst, record.src.deletingLastPathComponent())
+        let versionToDiscard: LocalFileTreeVersion?
+        if record.moved {
+            versionToDiscard = inPlace ? nil : try LocalFileTreeVersion(at: record.dst)
+        } else {
+            guard let version = backup.replacementVersion else { throw CocoaError(.fileReadUnknown) }
+            try version.verify(at: record.dst, renamed: true)
+            versionToDiscard = version
+        }
         var copiedSource: URL?
         var journal = TransferMoveJournal()
         do {
@@ -405,6 +421,7 @@ nonisolated final class TransferEngine: @unchecked Sendable {
                     try journal.move(temp, to: record.src)
                 }
             }
+            try versionToDiscard?.verify(at: staged, renamed: true)
         } catch {
             backup.keepForRecovery()
             throw journal.rollback(error, discarding: copiedSource)

@@ -220,6 +220,47 @@ private actor GatedExportProvider: FileSystemProvider {
 }
 
 @Test(arguments: [false, true])
+@MainActor func undoOfCopyWithReplacePreservesEditsAtTheDestination(directory: Bool) async throws {
+    let root = try temporaryDirectory()
+    let fm = FileManager.default
+    defer { try? fm.removeItem(at: root) }
+    let source = root.appending(path: "document", directoryHint: directory ? .isDirectory : .notDirectory)
+    let targetFolder = root.appending(path: "target", directoryHint: .isDirectory)
+    try fm.createDirectory(at: targetFolder, withIntermediateDirectories: false)
+    let target = targetFolder.appending(path: "document", directoryHint: directory ? .isDirectory : .notDirectory)
+    if directory {
+        for folder in [source, target] { try fm.createDirectory(at: folder, withIntermediateDirectories: false) }
+    }
+    let original = Data([1])
+    let copied = Data([2])
+    let edited = Data([3, 4])
+    let input = directory ? source.appending(path: "content") : source
+    let output = directory ? target.appending(path: "content") : target
+    try original.write(to: output)
+    try copied.write(to: input)
+
+    let engine = TransferEngine(fileSystems: .shared, move: false, control: TransferControl(), preset: .replace) { _ in
+        Issue.record("The preset should answer the conflict.")
+        return ConflictAnswer(choice: .stop, applyToAll: false)
+    }
+    let errors = await engine.run(items: [(src: source, dstDir: targetFolder)])
+    try #require(errors.isEmpty)
+    let record = try #require(engine.records.first)
+    let backup = try #require(record.backup)
+    let changed = directory ? target.appending(path: "new file") : output
+    try edited.write(to: changed)
+    #expect(FileObjectIdentity(at: target) == record.destinationIdentity)
+
+    let app = AppModel()
+    app.recordTransferUndo(move: false, records: [record])
+    let undo = try #require(app.undoSteps.last?.work)
+    #expect(undo.perform(undoing: true) != nil)
+    #expect(try Data(contentsOf: changed) == edited)
+    let backedUpContent = directory ? backup.url.appending(path: "content") : backup.url
+    #expect(try Data(contentsOf: backedUpContent) == original)
+}
+
+@Test(arguments: [false, true])
 func crossVolumeMoveKeepsTheSourceWhenACopiedDescendantChanges(replacing: Bool) throws {
     let root = try temporaryDirectory()
     let fm = FileManager.default

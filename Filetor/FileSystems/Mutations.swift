@@ -94,14 +94,12 @@ nonisolated struct LocalFileTreeVersion: Sendable {
     }
 
     func verify(at url: URL, renamed: Bool = false, cancelled: () -> Bool = { false }) throws {
-        var expected = entries
         var actual = try Self(at: url, cancelled: cancelled).entries
         if renamed {
             // Renaming the root changes its status timestamp, but not that of descendants.
-            expected[Data()]?.changed = nil
-            actual[Data()]?.changed = nil
+            actual[Data()]?.changed = entries[Data()]?.changed
         }
-        guard actual == expected else {
+        guard actual == entries else {
             throw NSError(domain: "Filetor.ChangedItem", code: 1, userInfo: [
                 NSLocalizedDescriptionKey: "\(url.lastPathComponent) changed during the operation."
             ])
