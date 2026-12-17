@@ -178,6 +178,27 @@ nonisolated struct FileSystems: Sendable {
         try await require(.delete, at: item.url).delete(item)
     }
 
+    private func writeTransferTarget(_ target: URL, duplicating: Bool, cancelled: @Sendable () -> Bool,
+                                     write: (URL) async throws -> FileMutationItem) async throws -> FileMutationItem {
+        let parent = target.deletingLastPathComponent()
+        let stem = target.deletingPathExtension().lastPathComponent
+        let ext = target.pathExtension
+        var suffix = 2
+        while true {
+            guard !cancelled() else { throw CancellationError() }
+            try Task.checkCancellation()
+            let name = ext.isEmpty ? "\(stem) \(suffix)" : "\(stem) \(suffix).\(ext)"
+            let candidate = duplicating ? parent.appending(path: name, directoryHint: target.hasDirectoryPath ? .isDirectory : .notDirectory) : target
+            do {
+                let written = try await write(candidate)
+                guard written.url == candidate else { throw CocoaError(.fileWriteUnknown) }
+                return written
+            } catch let error as CocoaError where duplicating && error.code == .fileWriteFileExists {
+                suffix += 1
+            }
+        }
+    }
+
     /// The local-to-local fast path uses TransferEngine for conflict UI, metadata and undo.
     /// Other providers only need to exchange one staged file at a time.
     @concurrent
@@ -195,29 +216,35 @@ nonisolated struct FileSystems: Sendable {
             throw CocoaError(.featureUnsupported)
         }
         let target = directory.appending(path: source.lastPathComponent, directoryHint: item.isDirectory ? .isDirectory : .notDirectory)
+        let duplicating = !move && FileReference(source.deletingLastPathComponent()).sameLocation(as: directory)
         if item.isDirectory {
             guard let children = try await list(source, hidden: true), children.error == nil else {
                 throw CocoaError(.fileReadUnknown)
             }
             // On a local destination, publish the complete tree in one rename.
             // A provider with create-only access may retain a partial tree.
-            let output = directory.isFileURL ? directory.appending(path: ".filetor-\(UUID().uuidString)", directoryHint: .isDirectory) : target
-            let created = try await writer.create(FileReference(output), directory: true, contentsOf: nil)
-            guard created.url == output else { throw CocoaError(.fileWriteUnknown) }
+            let stageLocally = directory.isFileURL
+            let initialTarget = stageLocally ? directory.appending(path: ".filetor-\(UUID().uuidString)", directoryHint: .isDirectory) : target
+            let created = try await writeTransferTarget(initialTarget, duplicating: duplicating && !stageLocally, cancelled: cancelled) { output in
+                try await writer.create(FileReference(output), directory: true, contentsOf: nil)
+            }
             do {
                 for child in children.items {
-                    try await transfer(child.url, into: output, move: false, cancelled: cancelled)
+                    try await transfer(child.url, into: created.url, move: false, cancelled: cancelled)
                 }
-                if directory.isFileURL {
+                if stageLocally {
                     try created.verify()
-                    try FileManager.default.moveItem(at: output, to: target)
+                    _ = try await writeTransferTarget(target, duplicating: duplicating, cancelled: cancelled) { output in
+                        try FileManager.default.moveItem(at: created.url, to: output)
+                        return FileMutationItem(output)
+                    }
                 }
             } catch {
-                if directory.isFileURL {
+                if stageLocally {
                     try? await writer.delete(created)
                     throw error
                 }
-                let message = "\(error.localizedDescription) A partial folder may remain at \(target.absoluteString)."
+                let message = "\(error.localizedDescription) A partial folder may remain at \(created.url.absoluteString)."
                 throw NSError(domain: "Filetor.Copy", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
             }
             return
@@ -229,10 +256,9 @@ nonisolated struct FileSystems: Sendable {
         let staged = temp.appending(path: "contents", directoryHint: .notDirectory)
         let snapshot = try await reader.export(item.reference, to: staged)
         guard snapshot.url == source, !move || source.isFileURL || snapshot.version != nil else { throw CocoaError(.fileReadCorruptFile) }
-        guard !cancelled() else { throw CancellationError() }
-        try Task.checkCancellation()
-        let written = try await writer.create(FileReference(target), directory: false, contentsOf: staged)
-        guard written.url == target else { throw CocoaError(.fileWriteUnknown) }
+        _ = try await writeTransferTarget(target, duplicating: duplicating, cancelled: cancelled) { output in
+            try await writer.create(FileReference(output), directory: false, contentsOf: staged)
+        }
         if move {
             guard !cancelled() else { throw CancellationError() }
             try Task.checkCancellation()

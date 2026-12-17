@@ -191,6 +191,27 @@ func temporaryDirectory() throws -> URL {
     #expect(try Data(contentsOf: hidden) == Data([1, 2]))
 }
 
+@Test func duplicatingInAProviderKeepsExistingFilesAndCopiesFolderContents() async throws {
+    let provider = MemoryProvider("duplicates")
+    let systems = FileSystems(additional: [provider])
+    let original = await provider.seed("note.txt", data: Data([1]))
+    let occupied = await provider.seed("note 2.txt", data: Data([2]))
+    let folder = await provider.seed("folder")
+    await provider.seed("folder/contents", data: Data([3]))
+
+    try await systems.transfer(original, into: provider.root, move: false)
+    try await systems.transfer(folder, into: provider.root, move: false)
+
+    let originalData = await provider.contents(original)
+    let occupiedData = await provider.contents(occupied)
+    let copy = await provider.contents(provider.root.appending(path: "note 3.txt"))
+    let folderCopy = await provider.contents(provider.root.appending(path: "folder 2/contents"))
+    #expect(originalData == Data([1]))
+    #expect(occupiedData == Data([2]))
+    #expect(copy == originalData)
+    #expect(folderCopy == Data([3]))
+}
+
 @Test func localCreateRenameUndoDeleteAndList() async throws {
     let directory = try temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
