@@ -208,13 +208,14 @@ struct FilterBar: View {
     }
 
     var body: some View {
+        let aiEnabled = aiProvider != 0 && pane.supportsRecursiveSearch
         HStack(spacing: 8) {
             HStack(spacing: 4) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField(aiProvider != 0 ? "Filter or ask AI" : "Filter selected pane", text: $pane.filter)
+                TextField(aiEnabled ? "Filter or ask AI" : "Filter selected pane", text: $pane.filter)
                     .textFieldStyle(.plain)
                     .focused($focused)
-                    .onSubmit { if aiProvider != 0, !pane.filter.isEmpty { pane.askAI(pane.filter) } }
+                    .onSubmit { if aiEnabled, !pane.filter.isEmpty { pane.askAI(pane.filter) } }
                     .onKeyPress(.escape) { close(); return .handled }
                     .background {
                         PlainTabHandler { focused && app.focusActivePane() }
@@ -229,19 +230,21 @@ struct FilterBar: View {
             .padding(.horizontal, 8)
             .padding(.vertical, 4 * scale)
             .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 8))
-            if aiProvider != 0, !pane.filter.isEmpty {
+            if aiEnabled, !pane.filter.isEmpty {
                 Button { pane.askAI(pane.filter) } label: { Image(systemName: "sparkles") }
                     .buttonStyle(.plain)
                     .foregroundStyle(Color.filetor)
                     .help("Ask AI (↩)")
             }
-            Picker("", selection: $pane.searchSubfolders) {
-                Text("This folder").tag(false)
-                Text("Subfolders").tag(true)
+            if pane.supportsRecursiveSearch {
+                Picker("", selection: $pane.searchSubfolders) {
+                    Text("This folder").tag(false)
+                    Text("Subfolders").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .fixedSize()
             Button("Done") { close() }
                 .buttonStyle(.plain)
                 .foregroundStyle(Color.filetor)
@@ -250,7 +253,7 @@ struct FilterBar: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 5)
         .onAppear { focused = true }
-        .onChange(of: app.filterBarFocus) { _, _ in focused = true }
+        .onChange(of: app.filterFocusRequest) { _, _ in focused = true }
     }
 }
 

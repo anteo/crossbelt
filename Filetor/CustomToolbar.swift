@@ -296,6 +296,9 @@ struct CustomToolbar: View {
         .onChange(of: searchFocused) { _, focused in
             if !focused { searchRevealed = false }
         }
+        .onChange(of: app.filterFocusRequest) { _, _ in
+            if expanded { searchFocused = true }
+        }
         .onChange(of: app.active.isFolderLocation) { _, isFolder in
             if !isFolder { searchFocused = false }
         }
@@ -305,8 +308,8 @@ struct CustomToolbar: View {
 
     private var searchField: some View {
         @Bindable var pane = app.active
-        let isLocal = PaneCommandRequirement.localDirectory.allows(app)
-        let aiEnabled = aiProvider != 0 && isLocal
+        let supportsRecursiveSearch = pane.supportsRecursiveSearch
+        let aiEnabled = aiProvider != 0 && supportsRecursiveSearch
 
         return HStack(spacing: 4 * s) {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
@@ -336,7 +339,7 @@ struct CustomToolbar: View {
                         .help("Ask AI (↩)")
                 }
             }
-            if isLocal {
+            if supportsRecursiveSearch {
                 Button { pane.searchSubfolders.toggle() } label: {
                     Image(systemName: pane.searchSubfolders ? "folder.fill" : "folder")
                 }

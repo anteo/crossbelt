@@ -72,9 +72,11 @@ final class PaneModel: Identifiable {
     @ObservationIgnored private var searchTask: Task<Void, Never>?
     enum FileContent: Equatable { case folder, search, tags }
 
+    var supportsRecursiveSearch: Bool { isFolderLocation && currentURL.isFileURL }
+
     var fileContent: FileContent {
         if tagFilter != nil { return .tags }
-        return currentURL.isFileURL && (aiQuery != nil || (searchSubfolders && !filter.isEmpty)) ? .search : .folder
+        return supportsRecursiveSearch && (aiQuery != nil || (searchSubfolders && !filter.isEmpty)) ? .search : .folder
     }
 
     var searchActive: Bool { fileContent == .search }
@@ -99,7 +101,7 @@ final class PaneModel: Identifiable {
 
         let aiOn = UserDefaults.standard.integer(forKey: "aiProvider") != 0
         let words = filter.split(separator: " ").count
-        if aiOn && currentURL.isFileURL && words >= 2 {
+        if aiOn && supportsRecursiveSearch && words >= 2 {
             aiDebounce = Task { [weak self] in
                 try? await Task.sleep(for: .seconds(1))
                 guard !Task.isCancelled, let self else { return }
@@ -110,7 +112,7 @@ final class PaneModel: Identifiable {
 
     func askAI(_ text: String) {
         let prompt = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !prompt.isEmpty, let directory = fileDirectory, directory.isFileURL else { return }
+        guard !prompt.isEmpty, supportsRecursiveSearch, let directory = fileDirectory else { return }
         aiDebounce?.cancel()
         aiTask?.cancel()
         aiAsking = true

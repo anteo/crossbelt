@@ -86,16 +86,17 @@ final class AppModel {
     var searchFieldVisible = false
     /// Fallback filter bar under the breadcrumbs (used when the toolbar has no Search field).
     var showFilterBar = false
-    var filterBarFocus = 0
+    var filterFocusRequest = 0
 
     func activateSearch() {
         guard let directory = active.fileDirectory, fileSystems.allows(.list, at: directory) else { return }
         showPalette = false
         showGoTo = false
-        if directory.isFileURL { showSearchPopup = true }
+        if active.supportsRecursiveSearch { showSearchPopup = true }
         else {
-            showFilterBar = true
-            filterBarFocus += 1
+            showSearchPopup = false
+            showFilterBar = !searchFieldVisible
+            filterFocusRequest += 1
         }
     }
     var showSearchPopup = false

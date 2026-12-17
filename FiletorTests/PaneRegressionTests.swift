@@ -104,6 +104,26 @@ func waitForPane(_ condition: () -> Bool) async throws -> Bool {
     #expect(!pane.isShowingFolder(URL(filePath: "/tmp", directoryHint: .isDirectory)))
 }
 
+@Test @MainActor func remoteSearchRequestsFocusInTheVisibleFilter() {
+    let remote = MemoryProvider("pane-filter")
+    let app = AppModel(fileSystems: FileSystems(additional: [remote]))
+    app.active.navigate(to: remote.root)
+    #expect(!app.active.supportsRecursiveSearch)
+    let initialFocus = app.filterFocusRequest
+
+    app.searchFieldVisible = true
+    app.activateSearch()
+    #expect(app.filterFocusRequest == initialFocus + 1)
+    #expect(!app.showFilterBar)
+    #expect(!app.showSearchPopup)
+
+    app.searchFieldVisible = false
+    app.activateSearch()
+    #expect(app.filterFocusRequest == initialFocus + 2)
+    #expect(app.showFilterBar)
+    #expect(!app.showSearchPopup)
+}
+
 @Test @MainActor func manuallyCalculatedSizesAppearInTheActiveColumnAndAreClearedOnReload() async throws {
     let root = try temporaryDirectory()
     let fm = FileManager.default
