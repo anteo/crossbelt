@@ -540,7 +540,8 @@ struct SettingsSheet: View {
                 .padding(.leading, 4)
         case .about:
             group {
-                row(aboutLine, last: false) { EmptyView() }
+                row(aboutLine) { EmptyView() }
+                row(FiletorApp.forkCredit) { EmptyView() }
                 row("github.com/\(UpdateChecker.repo)") {
                     Link("Open", destination: URL(string: "https://github.com/\(UpdateChecker.repo)")!)
                 }

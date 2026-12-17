@@ -20,6 +20,8 @@ struct WindowRoot: View {
 }
 
 @main struct FiletorApp: App {
+    static let forkCredit = "Fork maintained by Anton Argirov"
+
     init() {
         // Filetor has its own tabs; the system tab bar would draw over the toolbar.
         NSWindow.allowsAutomaticWindowTabbing = false
@@ -53,14 +55,12 @@ struct FiletorCommands: Commands {
         }
         CommandGroup(replacing: .appInfo) {
             Button("About Filetor") {
-                let link = "https://github.com/\(UpdateChecker.repo)"
+                let repo = "github.com/\(UpdateChecker.repo)"
                 let credits = NSMutableAttributedString(
-                    string: "github.com/\(UpdateChecker.repo)",
-                    attributes: [
-                        .link: URL(string: link)!,
-                        .font: NSFont.systemFont(ofSize: 11),
-                    ]
+                    string: "\(FiletorApp.forkCredit)\n\(repo)",
+                    attributes: [.font: NSFont.systemFont(ofSize: 11)]
                 )
+                credits.addAttribute(.link, value: URL(string: "https://\(repo)")!, range: credits.mutableString.range(of: repo))
                 let center = NSMutableParagraphStyle()
                 center.alignment = .center
                 credits.addAttribute(.paragraphStyle, value: center, range: NSRange(location: 0, length: credits.length))
