@@ -169,6 +169,8 @@ func waitForPane(_ condition: () -> Bool) async throws -> Bool {
 @Test @MainActor func closingAProviderLeavesItsTabsAndClearsTheirProviderHistory() throws {
     let remote = MemoryProvider("closing-provider")
     let app = AppModel(fileSystems: FileSystems())
+    let anotherWindow = AppModel(fileSystems: app.fileSystems)
+    let separateRegistry = AppModel(fileSystems: FileSystems(additional: [MemoryProvider("closing-provider")]))
     let pane = app.active
     let previous = pane.currentURL
     try #require(app.openFileSystem(remote, in: pane))
@@ -178,6 +180,10 @@ func waitForPane(_ condition: () -> Bool) async throws -> Bool {
     app.activeGroup.newTab()
     let otherTab = app.active
     #expect(otherTab.currentURL == remote.root)
+    anotherWindow.active.navigate(to: remote.root)
+    separateRegistry.active.navigate(to: remote.root)
+    #expect(anotherWindow.active.currentURL == remote.root)
+    #expect(separateRegistry.active.currentURL == remote.root)
 
     #expect(app.closeFileSystem(at: remote.root))
     #expect(!app.fileSystems.handles(remote.root))
@@ -185,6 +191,9 @@ func waitForPane(_ condition: () -> Bool) async throws -> Bool {
     #expect(FileReference(otherTab.currentURL).sameLocation(as: previous))
     #expect(!pane.canGoForward)
     #expect(!otherTab.canGoBack)
+    #expect(anotherWindow.active.currentURL.isFileURL)
+    #expect(!anotherWindow.active.canGoForward)
+    #expect(separateRegistry.active.currentURL == remote.root)
 }
 
 @Test @MainActor func manuallyCalculatedSizesAppearInTheActiveColumnAndAreClearedOnReload() async throws {

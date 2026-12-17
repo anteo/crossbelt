@@ -48,6 +48,7 @@ private actor GatedExportProvider: FileSystemProvider {
     defer { release.continuation.finish() }
     let provider = GatedExportProvider(started: started.continuation, release: release.stream)
     let app = AppModel(fileSystems: FileSystems(additional: [provider]))
+    let anotherWindow = AppModel(fileSystems: app.fileSystems)
     let manager = app.transfers
     let destination = try temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: destination) }
@@ -57,7 +58,7 @@ private actor GatedExportProvider: FileSystemProvider {
     let job = try #require(manager.jobs.first)
     for await _ in started.stream {}
     if closeProvider {
-        #expect(app.closeFileSystem(at: provider.root))
+        #expect(anotherWindow.closeFileSystem(at: provider.root))
     } else {
         manager.cancel(job)
     }

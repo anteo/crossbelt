@@ -64,6 +64,11 @@ final class PaneGroup {
 final class AppModel {
     static let dropStackSection = "Drop Stack"
 
+    private struct WindowReference {
+        weak var model: AppModel?
+    }
+    private static var windows: [WindowReference] = []
+
     let fileSystems: FileSystems
     let groups: [PaneGroup]
     var activeIndex = 0
@@ -235,6 +240,8 @@ final class AppModel {
         transfers.onFinished = { [weak self] folders in self?.refresh(in: folders) }
         transfers.onError = { [weak self] message in self?.alert = message }
         transfers.onCompleted = { [weak self] move, records, batch in self?.recordTransferUndo(move: move, records: records, batch: batch) }
+        Self.windows.removeAll { $0.model == nil }
+        Self.windows.append(WindowReference(model: self))
         // Only the first window restores the saved folders; windows opened later start fresh.
         if Self.sessionOwner == nil {
             Self.sessionOwner = self
@@ -401,6 +408,14 @@ final class AppModel {
     func closeFileSystem(at root: URL) -> Bool {
         let backingItem = fileSystems.backingItem(for: root)
         guard fileSystems.unregister(root) else { return false }
+        Self.windows.removeAll { $0.model == nil }
+        for window in Self.windows.compactMap(\.model) where window.fileSystems === fileSystems {
+            window.fileSystemDidClose(at: root, backedBy: backingItem)
+        }
+        return true
+    }
+
+    private func fileSystemDidClose(at root: URL, backedBy backingItem: URL?) {
         for job in transfers.jobs where !job.isFinished && job.items.contains(where: {
             FileReference($0.src).root == root || FileReference($0.dstDir).root == root
         }) {
@@ -409,7 +424,6 @@ final class AppModel {
         for pane in groups.flatMap(\.tabs) {
             pane.fileSystemClosed(at: root, backedBy: backingItem)
         }
-        return true
     }
 
     @discardableResult

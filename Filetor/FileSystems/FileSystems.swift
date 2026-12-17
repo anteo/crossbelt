@@ -250,7 +250,7 @@ nonisolated final class FileSystems: @unchecked Sendable {
         let ext = target.pathExtension
         var suffix = 2
         while true {
-            guard !cancelled() else { throw CancellationError() }
+            guard !cancelled(), handles(target) else { throw CancellationError() }
             try Task.checkCancellation()
             let name = ext.isEmpty ? "\(stem) \(suffix)" : "\(stem) \(suffix).\(ext)"
             let candidate = duplicating ? parent.appending(path: name, directoryHint: target.hasDirectoryPath ? .isDirectory : .notDirectory) : target
@@ -321,6 +321,7 @@ nonisolated final class FileSystems: @unchecked Sendable {
         let staged = temp.appending(path: "contents", directoryHint: .notDirectory)
         let snapshot = try await reader.export(item.reference, to: staged)
         guard snapshot.url == source, !move || source.isFileURL || snapshot.version != nil else { throw CocoaError(.fileReadCorruptFile) }
+        guard handles(source) else { throw CancellationError() }
         _ = try await writeTransferTarget(target, duplicating: duplicating, cancelled: cancelled) { output in
             try await writer.create(FileReference(output), directory: false, contentsOf: staged)
         }
