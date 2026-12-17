@@ -170,9 +170,11 @@ struct SearchPopup: View {
                                 .buttonStyle(.plain)
                                 .contextMenu {
                                     if SearchHistory.frequent(50).contains(text) {
-                                        Button("Remove from suggestions") {
-                                            SearchHistory.remove(text)
-                                            historyVersion += 1
+                                        let command = CommandCatalog["removeSearchSuggestion"]
+                                        Button(command.title) {
+                                            if command.perform(in: CommandContext(app: app, sourcePane: pane, text: text)) {
+                                                historyVersion += 1
+                                            }
                                         }
                                     }
                                 }

@@ -100,7 +100,7 @@ struct NetworkListView: View {
             } else {
                 Text("No servers found.")
             }
-            Button("Connect to Server…", action: openAddress)
+            Button(CommandCatalog["connectToServer"].title, action: openAddress)
                 .disabled(!canConnect)
         }
         .multilineTextAlignment(.center)
@@ -131,7 +131,7 @@ struct NetworkListView: View {
                     Text(selectedServer.protocolName)
                         .font(.system(size: 13 * scale))
                         .foregroundStyle(.secondary)
-                    Button("Connect") { connect(selectedServer) }
+                    Button(CommandCatalog["connectToServer"].title(in: CommandContext(app: app, server: selectedServer))) { connect(selectedServer) }
                         .disabled(!canConnect)
                 }
                 .padding(14)
@@ -201,8 +201,10 @@ struct NetworkListView: View {
                     select(server.id)
                     let menu = NSMenu()
                     menu.autoenablesItems = false
-                    let item = PaneMenuAction.item("Connect") { connect(server) }
-                    item.isEnabled = canConnect
+                    let command = CommandCatalog["connectToServer"]
+                    let context = CommandContext(app: app, sourcePane: pane, server: server)
+                    let item = PaneMenuAction.item(command.title(in: context)) { command.perform(in: context) }
+                    item.isEnabled = command.canRun(in: context)
                     menu.addItem(item)
                     return menu
                 })
@@ -220,7 +222,7 @@ struct NetworkListView: View {
 
     private func handleItemKey(_ event: NSEvent, servers: [NetworkServer], gridColumns: Int?) -> Bool {
         guard !event.modifierFlags.contains(.shift), let key = PaneNavigationKey(event) else { return false }
-        if key == .enter {
+        if CommandCatalog["connectToServer"].shortcuts.contains(where: { $0.scope == .network && $0.matches(event) }) {
             if let selectedServer { connect(selectedServer) }
             return true
         }
@@ -239,14 +241,11 @@ struct NetworkListView: View {
     }
 
     private func openAddress() {
-        app.activate(pane)
-        app.openConnect()
+        CommandCatalog["connectToServer"].perform(in: CommandContext(app: app, sourcePane: pane))
     }
 
     private func connect(_ server: NetworkServer) {
         guard canConnect, pane.location === location else { return }
-        app.activate(pane)
-        location.viewState.selectedID = server.id
-        app.connect(.server(server), in: pane)
+        CommandCatalog["connectToServer"].perform(in: CommandContext(app: app, sourcePane: pane, server: server))
     }
 }

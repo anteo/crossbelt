@@ -166,6 +166,12 @@ final class AppModel {
         showGoTo = true
     }
     var showPalette = false
+    private(set) var paletteDropStackSelection: [URL]?
+
+    func toggleCommandPalette(dropStackSelection: [URL]?) {
+        if !showPalette { paletteDropStackSelection = dropStackSelection }
+        showPalette.toggle()
+    }
     var showConnect = false
     let favorites = FavoritesStore()
     let network = NetworkBrowser()
@@ -183,6 +189,11 @@ final class AppModel {
     /// Files collected in the sidebar Drop Stack.
     var dropStack: [URL] = []
     private(set) var dropStackFocusRequest = 0
+    private(set) var dropStackSelectAllRequest = 0
+
+    func selectAllInDropStack() {
+        dropStackSelectAllRequest += 1
+    }
     /// The favorite being dragged out of the sidebar (set while the drag lasts).
     var draggingFavorite: URL?
 
@@ -474,10 +485,11 @@ final class AppModel {
 
     func handlePaneTab(_ event: NSEvent, from pane: PaneModel, isEditing: Bool = false) -> Bool {
         guard canFocusContent(of: pane) else { return false }
-        if event.isShiftTab { return !isEditing && focusDropStack(from: pane) }
+        let context = CommandContext(app: self, sourcePane: pane)
+        if event.isShiftTab { return !isEditing && CommandCatalog["focusDropStack"].perform(in: context) }
         guard event.isPlainTab, dual else { return false }
         if isEditing || event.isARepeat { return true }
-        return focusOtherPane(from: pane)
+        return CommandCatalog["switchPane"].perform(in: context)
     }
 
     func newTab() { activeGroup.newTab() }
@@ -615,8 +627,8 @@ final class AppModel {
         refreshParents(of: urls)
     }
 
-    func openTerminal() {
-        guard let directory = active.fileDirectory, directory.isFileURL else { return }
+    func openTerminal(at url: URL? = nil) {
+        guard let directory = url ?? active.fileDirectory, directory.isFileURL else { return }
         NSWorkspace.shared.open([directory],
                                 withApplicationAt: URL(fileURLWithPath: "/System/Applications/Utilities/Terminal.app"),
                                 configuration: NSWorkspace.OpenConfiguration())

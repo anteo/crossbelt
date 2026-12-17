@@ -676,8 +676,12 @@ struct FileTableView: NSViewRepresentable {
         }
 
         func tableView(_ tableView: NSTableView, sortDescriptorsDidChange oldDescriptors: [NSSortDescriptor]) {
-            guard !syncing, let d = tableView.sortDescriptors.first, let key = d.key else { return }
-            let order: SortOrder = d.ascending ? .forward : .reverse
+            guard isCurrent, !syncing, let d = tableView.sortDescriptors.first, let key = d.key else { return }
+            CommandCatalog["sortBy"].perform(in: CommandContext(app: app, sourcePane: pane, text: key, flag: d.ascending))
+        }
+
+        static func comparator(for key: String, ascending: Bool) -> KeyPathComparator<FileItem> {
+            let order: SortOrder = ascending ? .forward : .reverse
             let comparator: KeyPathComparator<FileItem>
             switch key {
             case "modified": comparator = KeyPathComparator(\FileItem.modified, order: order)
@@ -690,7 +694,7 @@ struct FileTableView: NSViewRepresentable {
             case "tags": comparator = KeyPathComparator(\FileItem.tagsText, comparator: .localizedStandard, order: order)
             default: comparator = KeyPathComparator(\FileItem.name, comparator: .localizedStandard, order: order)
             }
-            parent.pane.sortOrder = [comparator]
+            return comparator
         }
 
         // MARK: Drop onto the list (copy; hold ⌘ to move). Dropping on a folder row targets that folder.
@@ -817,7 +821,7 @@ struct FileTableView: NSViewRepresentable {
         @objc func doubleClicked() {
             lastClickRow = -1
             guard isCurrent, let table, items.indices.contains(table.clickedRow) else { return }
-            parent.pane.open([items[table.clickedRow].url])
+            CommandCatalog["open"].perform(in: CommandContext(app: app, sourcePane: pane, selection: [items[table.clickedRow]]))
         }
 
         // A slow second click on the name of an already selected item starts renaming, as in Finder.
@@ -839,7 +843,7 @@ struct FileTableView: NSViewRepresentable {
                 lastClickRow = -1
                 let item = items[row]
                 if PaneCommandRequirement.selection(.rename).allows(app, in: pane, items: [item]) {
-                    parent.app.beginRename([item.url], in: pane)
+                    CommandCatalog["rename"].perform(in: CommandContext(app: app, sourcePane: pane, selection: [item]))
                 }
             } else {
                 lastClickRow = row
@@ -876,10 +880,8 @@ struct FileTableView: NSViewRepresentable {
 
         @objc private func toggleColumn(_ sender: NSMenuItem) {
             guard let id = sender.representedObject as? String, let table else { return }
-            var visible = Self.visibleColumns()
-            if visible.contains(id) { visible.remove(id) } else { visible.insert(id) }
-            UserDefaults.standard.set(Array(visible), forKey: "fileColumns")
-            table.tableColumn(withIdentifier: NSUserInterfaceItemIdentifier(id))?.isHidden = !visible.contains(id)
+            guard CommandCatalog["fileColumn"].perform(in: CommandContext(app: app, sourcePane: pane, text: id)) else { return }
+            table.tableColumn(withIdentifier: NSUserInterfaceItemIdentifier(id))?.isHidden = !Self.visibleColumns().contains(id)
             fitName(force: true)
             announceLayout()
         }
@@ -1065,11 +1067,11 @@ final class QLTableView: PaneTableView {
     }()
 
     override func selectAll(_ sender: Any?) {
-        if !fileCommands.perform(.selectAll) { super.selectAll(sender) }
+        if !fileCommands.perform("selectAll") { super.selectAll(sender) }
     }
 
-    @objc func copy(_ sender: Any?) { fileCommands.perform(.copy) }
-    @objc func paste(_ sender: Any?) { fileCommands.perform(.paste) }
+    @objc func copy(_ sender: Any?) { fileCommands.perform("copyToClipboard") }
+    @objc func paste(_ sender: Any?) { fileCommands.perform("paste") }
 
     override func validRequestor(forSendType sendType: NSPasteboard.PasteboardType?, returnType: NSPasteboard.PasteboardType?) -> Any? {
         if fileCommands.canSendSelection(as: sendType, returnType: returnType) { return self }

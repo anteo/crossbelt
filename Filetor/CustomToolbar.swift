@@ -81,12 +81,6 @@ struct CustomToolbar: View {
     @State private var searchRevealed = false
     @FocusState private var searchFocused: Bool
 
-    private static let viewModes = [
-        (mode: 1, title: "As Icons", symbol: "square.grid.2x2"),
-        (mode: 0, title: "As List", symbol: "list.bullet"),
-        (mode: 2, title: "As Columns", symbol: "rectangle.split.3x1"),
-    ]
-
     private var model: ToolbarModel { app.toolbarModel }
     private var s: CGFloat { UIScale.value(textSize) }
     private var spacing: CGFloat { 5 * s }
@@ -94,7 +88,7 @@ struct CustomToolbar: View {
     private var controlHeight: CGFloat { 32 * s }
     private var iconWidth: CGFloat { 34 * s }
     private var buttonWidth: CGFloat { (model.showLabels ? 60 : 34) * s }
-    private var sidebarHidden: Bool { app.sidebarVisibility == .detailOnly }
+    private var commandContext: CommandContext { CommandContext.focused(app) }
 
     static func height(scale: CGFloat, showLabels: Bool) -> CGFloat {
         (showLabels ? 54 : 48) * scale
@@ -180,7 +174,7 @@ struct CustomToolbar: View {
                 HStack(alignment: .top, spacing: spacing) {
                     if model.entries.isEmpty {
                         toolbarButton("Customize", symbol: "gearshape", tip: "Customize Toolbar…") {
-                            app.showCustomize = true
+                            CommandCatalog["customizeToolbar"].perform(in: commandContext)
                         }
                     }
                     ForEach(parts.visible) { entry in
@@ -208,23 +202,23 @@ struct CustomToolbar: View {
         .background(WindowDragArea())
         .background(Color(nsColor: .windowBackgroundColor))
         .contextMenu {
-            Button("Customize Toolbar…") { app.showCustomize = true }
-            if model.entries.isEmpty {
-                Button("Restore Defaults") { model.restoreDefaults() }
-            }
-            Button(model.showLabels ? "Icon Only" : "Icon and Text") {
-                model.showLabels.toggle()
-                model.save()
-            }
+            catalogMenuButton("customizeToolbar")
+            if model.entries.isEmpty { catalogMenuButton("restoreToolbar") }
+            catalogMenuButton("toolbarLabels")
         }
     }
 
+    private func catalogMenuButton(_ id: String) -> some View {
+        let command = CommandCatalog[id]
+        return Button(command.title(in: commandContext)) { command.perform(in: commandContext) }
+            .disabled(!command.canRun(in: commandContext))
+    }
+
     private var sidebarButton: some View {
-        toolbarButton(
-            "Sidebar", symbol: "sidebar.left", tip: sidebarHidden ? "Show Sidebar" : "Hide Sidebar",
-            isOn: !sidebarHidden
-        ) {
-            app.sidebarVisibility = sidebarHidden ? .all : .detailOnly
+        let command = CommandCatalog["sidebar"]
+        return toolbarButton(command.title, symbol: "sidebar.left", tip: command.title(in: commandContext),
+                             isOn: command.state?(commandContext) == true) {
+            command.perform(in: commandContext)
         }
     }
 
@@ -232,14 +226,10 @@ struct CustomToolbar: View {
         itemLabel("Back/Forward", width: width("backfwd")) {
             capsule {
                 HStack(spacing: 0) {
-                    navButton("Back", symbol: "chevron.left", disabled: !app.active.canGoBack) {
-                        app.active.goBack()
-                    }
+                    navButton(CommandCatalog["back"], symbol: "chevron.left")
                     Rectangle().fill(Color.primary.opacity(0.13))
                         .frame(width: 1, height: 15 * s)
-                    navButton("Forward", symbol: "chevron.right", disabled: !app.active.canGoForward) {
-                        app.active.goForward()
-                    }
+                    navButton(CommandCatalog["forward"], symbol: "chevron.right")
                 }
                 .buttonStyle(NavHalfStyle())
             }
@@ -353,21 +343,28 @@ struct CustomToolbar: View {
         .frame(height: controlHeight)
     }
 
+    private func commandItem(_ command: AppCommand, anchor: ToolbarMenuAnchor.AnchorView) -> NSMenuItem {
+        let item = anchor.item(command.title(in: commandContext), enabled: command.canRun(in: commandContext)) {
+            command.perform(in: commandContext)
+        }
+        item.state = command.state?(commandContext) == true ? .on : .off
+        return item
+    }
+
     private func showOverflowMenu(_ entries: [ToolbarEntry]) {
         let menu = NSMenu()
         menu.autoenablesItems = false
         for entry in entries {
             switch entry.kind {
             case "backfwd":
-                menu.addItem(moreMenuAnchor.item("Back", enabled: app.active.canGoBack) { app.active.goBack() })
-                menu.addItem(moreMenuAnchor.item("Forward", enabled: app.active.canGoForward) { app.active.goForward() })
+                for id in ["back", "forward"] { menu.addItem(commandItem(CommandCatalog[id], anchor: moreMenuAnchor)) }
             case "view":
                 let viewItem = NSMenuItem(title: "View", action: nil, keyEquivalent: "")
                 viewItem.submenu = viewModesMenu(anchor: moreMenuAnchor)
                 menu.addItem(viewItem)
             default:
-                if let def = ToolCatalog.def(entry.kind) {
-                    menu.addItem(moreMenuAnchor.item(def.title, enabled: !isDisabled(def)) { def.run(app) })
+                if let command = ToolCatalog.command(entry.kind) {
+                    menu.addItem(commandItem(command, anchor: moreMenuAnchor))
                 }
             }
         }
@@ -375,14 +372,9 @@ struct CustomToolbar: View {
     }
 
     private func viewModesMenu(anchor: ToolbarMenuAnchor.AnchorView) -> NSMenu {
-        let pane = app.active
         let menu = NSMenu()
         menu.autoenablesItems = false
-        for mode in Self.viewModes {
-            let item = anchor.item(mode.title) { pane.viewMode = mode.mode }
-            item.state = pane.viewMode == mode.mode ? .on : .off
-            menu.addItem(item)
-        }
+        for mode in CommandCatalog.viewModes { menu.addItem(commandItem(mode, anchor: anchor)) }
         return menu
     }
 
@@ -390,12 +382,12 @@ struct CustomToolbar: View {
     private func viewSelector(compact: Bool) -> some View {
         let selectorWidth = width("view", compactView: compact)
         if compact {
-            let mode = Self.viewModes.first { $0.mode == app.active.viewMode } ?? Self.viewModes[1]
+            let mode = CommandCatalog.viewModes.first { $0.state?(commandContext) == true } ?? CommandCatalog["asList"]
             Button { viewMenuAnchor.show(viewModesMenu(anchor: viewMenuAnchor)) } label: {
                 itemLabel("View", width: selectorWidth) {
                     capsule {
                         HStack(spacing: 5 * s) {
-                            Image(systemName: mode.symbol).font(.system(size: 14 * s))
+                            Image(systemName: mode.toolbar?.symbol ?? "list.bullet").font(.system(size: 14 * s))
                             Image(systemName: "chevron.up.chevron.down").font(.system(size: 8 * s, weight: .semibold))
                         }
                         .foregroundStyle(Color.primary.opacity(0.8))
@@ -411,10 +403,10 @@ struct CustomToolbar: View {
             itemLabel("View", width: selectorWidth) {
                 capsule {
                     HStack(spacing: 1) {
-                        ForEach(Self.viewModes, id: \.mode) { item in
-                            let selected = app.active.viewMode == item.mode
-                            Button { app.active.viewMode = item.mode } label: {
-                                Image(systemName: item.symbol)
+                        ForEach(CommandCatalog.viewModes) { item in
+                            let selected = item.state?(commandContext) == true
+                            Button { item.perform(in: commandContext) } label: {
+                                Image(systemName: item.toolbar?.symbol ?? "list.bullet")
                                     .font(.system(size: 14 * s))
                                     .foregroundStyle(selected ? Color.filetor : Color.primary.opacity(0.8))
                                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -431,10 +423,6 @@ struct CustomToolbar: View {
         }
     }
 
-    private func isDisabled(_ def: ToolDef) -> Bool {
-        !def.requirement.allows(app) || (def.needsDual && !app.dual)
-    }
-
     @ViewBuilder
     private func entryView(_ entry: ToolbarEntry, compactView: Bool) -> some View {
         switch entry.kind {
@@ -447,27 +435,31 @@ struct CustomToolbar: View {
         case "space":
             Color.clear.frame(width: width(entry.kind), height: controlHeight)
         default:
-            if let def = ToolCatalog.def(entry.kind) {
-                toolbarButton(
-                    def.title, symbol: def.symbol, tip: def.tip,
-                    isOn: def.isOn?(app) ?? false,
-                    showsBadge: entry.kind == "customize" && app.updater.isAvailable
-                ) { def.run(app) }
-                    .disabled(isDisabled(def))
+            if let command = ToolCatalog.command(entry.kind), let tool = command.toolbar {
+                let title = tool.title ?? command.title
+                let tip = [tool.tip ?? command.title(in: commandContext), command.keys]
+                    .filter { !$0.isEmpty }.joined(separator: " · ")
+                toolbarButton(title, symbol: tool.symbol, tip: tip,
+                              isOn: command.state?(commandContext) == true,
+                              showsBadge: command.id == "settings" && app.updater.isAvailable) {
+                    command.perform(in: commandContext)
+                }
+                .disabled(!command.canRun(in: commandContext))
             }
         }
     }
 
-    private func navButton(_ title: String, symbol: String, disabled: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+    private func navButton(_ command: AppCommand, symbol: String) -> some View {
+        let title = command.title
+        return Button { command.perform(in: commandContext) } label: {
             Image(systemName: symbol)
                 .font(.system(size: 14 * s, weight: .medium))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .contentShape(Rectangle())
                 .accessibilityLabel(Text(title))
         }
-        .disabled(disabled)
-        .help(title)
+        .disabled(!command.canRun(in: commandContext))
+        .help([title, command.keys].filter { !$0.isEmpty }.joined(separator: " · "))
     }
 
     private func itemLabel<Content: View>(
@@ -523,7 +515,7 @@ struct CustomToolbar: View {
         let orange = Color(red: 0.976, green: 0.451, blue: 0.086)
         let progress = app.transfers.overall
 
-        return Button { app.showTransfers.toggle() } label: {
+        return Button { CommandCatalog["transfers"].perform(in: commandContext) } label: {
             itemLabel(failedOnly ? "Failed" : "\(Int(progress * 100))%", width: buttonWidth) {
                 capsule {
                     ZStack {
@@ -697,7 +689,9 @@ struct CustomizeSheet: View {
                 scale: s
             )
         }
-        let restoreDefaults = Button("Restore Defaults") { model.restoreDefaults() }
+        let restoreDefaults = Button("Restore Defaults") {
+            CommandCatalog["restoreToolbar"].perform(in: CommandContext(app: app))
+        }
             .buttonStyle(PathsButtonStyle(scale: s))
         let done = Button("Done") { dismiss() }
             .buttonStyle(PathsButtonStyle(scale: s, prominent: true))

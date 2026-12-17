@@ -259,11 +259,11 @@ struct FilterBar: View {
 
 extension NSEvent {
     var isPlainTab: Bool {
-        keyCode == 48 && modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty
+        CommandCatalog["switchPane"].shortcuts.contains { $0.matches(self) }
     }
 
     var isShiftTab: Bool {
-        keyCode == 48 && modifierFlags.intersection([.command, .option, .control, .shift]) == .shift
+        CommandCatalog["focusDropStack"].shortcuts.contains { $0.matches(self) }
     }
 }
 

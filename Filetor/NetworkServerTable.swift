@@ -60,7 +60,8 @@ struct NetworkServerTable: NSViewRepresentable {
 
         let menu = NSMenu()
         menu.autoenablesItems = false
-        let connectItem = menu.addItem(withTitle: "Connect", action: #selector(Coordinator.openSelected), keyEquivalent: "")
+        let command = CommandCatalog["connectToServer"]
+        let connectItem = menu.addItem(withTitle: command.title, action: #selector(Coordinator.openSelected), keyEquivalent: "")
         connectItem.target = c
         table.menu = menu
         c.connectItem = connectItem
@@ -108,7 +109,8 @@ struct NetworkServerTable: NSViewRepresentable {
 
         func tableView(_ tableView: NSTableView, sortDescriptorsDidChange oldDescriptors: [NSSortDescriptor]) {
             guard !syncing, let descriptor = tableView.sortDescriptors.first, let column = descriptor.key else { return }
-            parent.sort = NetworkServerSort(column: column, ascending: descriptor.ascending)
+            CommandCatalog["sortBy"].perform(in: CommandContext(app: parent.app, sourcePane: parent.pane,
+                                                              text: column, flag: descriptor.ascending))
         }
 
         func tableView(_ tableView: NSTableView, viewFor column: NSTableColumn?, row: Int) -> NSView? {
@@ -181,8 +183,7 @@ struct NetworkServerTable: NSViewRepresentable {
 
         override func keyDown(with event: NSEvent) {
             if paneFocus.handleTab(event) { return }
-            if PaneNavigationKey(event) == .enter,
-               event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty {
+            if CommandCatalog["connectToServer"].shortcuts.contains(where: { $0.scope == .network && $0.matches(event) }) {
                 openSelection?()
                 return
             }

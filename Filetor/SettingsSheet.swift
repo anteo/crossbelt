@@ -441,9 +441,10 @@ struct SettingsSheet: View {
             }
             group("Toolbar") {
                 row("Customize toolbar") {
-                    Button("Customize Toolbar…") {
+                    let command = CommandCatalog["customizeToolbar"]
+                    Button(command.title) {
                         dismiss()
-                        DispatchQueue.main.async { app.showCustomize = true }
+                        DispatchQueue.main.async { command.perform(in: CommandContext(app: app)) }
                     }
                     .buttonStyle(PathsButtonStyle(scale: s))
                 }

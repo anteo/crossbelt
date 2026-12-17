@@ -66,27 +66,8 @@ struct WindowRoot: View {
 
 struct FiletorCommands: Commands {
     @FocusedValue(\.appModel) private var focused: AppModel?
-    @AppStorage("hiddenSidebarSections") private var hiddenSidebarSections = ""
-    @AppStorage("textSize") private var textSize = 1
-
-    private var scaleIndex: Int { UIScale.clampedIndex(textSize) }
-
     var body: some Commands {
-        CommandGroup(after: .newItem) {
-            if let app = focused {
-                let folder = CommandCatalog.newFolder
-                let file = CommandCatalog.newFile
-                Button(folder.title) { folder.run(app) }
-                    .keyboardShortcut("n", modifiers: [.command, .shift])
-                    .disabled(!folder.canRun(in: app))
-                Button(file.title) { file.run(app) }
-                    .keyboardShortcut("n", modifiers: [.command, .shift, .option])
-                    .disabled(!file.canRun(in: app))
-                Divider()
-                Button("New Tab") { app.newTab() }
-                    .keyboardShortcut("t", modifiers: .command)
-            }
-        }
+        CommandGroup(after: .newItem) { menuItems(.file) }
         CommandGroup(replacing: .appInfo) {
             Button("About Filetor") {
                 let repo = "github.com/\(UpdateChecker.repo)"
@@ -105,140 +86,88 @@ struct FiletorCommands: Commands {
                 ])
             }
         }
-        CommandGroup(replacing: .undoRedo) {
-            if let app = focused {
-                Button(app.undoTitle ?? "Undo") { app.undo() }
-                    .keyboardShortcut("z", modifiers: .command)
-                Button(app.redoTitle ?? "Redo") { app.redo() }
-                    .keyboardShortcut("z", modifiers: [.command, .shift])
+        CommandGroup(replacing: .undoRedo) { menuItems(.history) }
+        CommandGroup(replacing: .appSettings) { menuItems(.settings) }
+        CommandGroup(after: .pasteboard) { menuItems(.edit) }
+        CommandGroup(after: .toolbar) { menuItems(.view) }
+        CommandMenu("Go") { menuItems(.go) }
+        CommandMenu("Tools") { menuItems(.tools) }
+        CommandGroup(replacing: .saveItem) { menuItems(.close) }
+    }
+
+    @ViewBuilder private func menuItems(_ location: CommandMenuLocation) -> some View {
+        if let app = focused {
+            let context = CommandContext.focused(app)
+            let commands = CommandCatalog.all.filter { $0.menu == location }
+            let groups = Set(commands.map(\.group)).sorted()
+            ForEach(groups, id: \.self) { group in
+                if group != groups.first { Divider() }
+                ForEach(commands.filter { $0.group == group }) { command in
+                    menuItem(command, context: context)
+                }
             }
         }
-        CommandGroup(replacing: .appSettings) {
-            if let app = focused {
-                Button("Settings…") { app.showSettings = true }
-                    .keyboardShortcut(",", modifiers: .command)
-            }
-        }
-        CommandGroup(after: .toolbar) {
-            Button("Increase Interface Size") { textSize = UIScale.clampedIndex(scaleIndex + 1) }
-                .keyboardShortcut("+", modifiers: .command)
-                .disabled(scaleIndex == UIScale.factors.count - 1)
-            Button("Decrease Interface Size") { textSize = UIScale.clampedIndex(scaleIndex - 1) }
-                .keyboardShortcut("-", modifiers: .command)
-                .disabled(scaleIndex == 0)
-            if let app = focused {
-                Button(app.showInfo ? "Hide Info Panel" : "Show Info Panel") { app.showInfo.toggle() }
-                    .keyboardShortcut("i", modifiers: [.command, .option])
-                Button(app.showShortcuts ? "Hide Keyboard Shortcuts" : "Show Keyboard Shortcuts") { app.showShortcuts.toggle() }
-                    .keyboardShortcut("k", modifiers: [.command, .option])
-                Button("Actions…") { app.showPalette.toggle() }
-                    .keyboardShortcut("k", modifiers: .command)
-                Button("Search") { app.activateSearch() }
-                    .keyboardShortcut("f", modifiers: .command)
-                    .disabled(!PaneCommandRequirement.directory(.list).allows(app))
-                Button("Go to Folder…") { app.openGoTo() }
-                    .keyboardShortcut("g", modifiers: [.command, .shift])
-                Button("Customize Toolbar…") { app.showCustomize = true }
-                Button("Restore Toolbar Defaults") { app.toolbarModel.restoreDefaults() }
-            }
-        }
-        CommandMenu("Commands") {
-            if let app = focused {
-                Menu("Open with") {
-                    ForEach(app.openApps(for: app.activeFileSelection), id: \.self) { appURL in
-                        Button(FileManager.default.displayName(atPath: appURL.path)) {
-                            app.open(app.activeFileSelection, with: appURL)
-                        }
+    }
+
+    @ViewBuilder private func menuItem(_ command: AppCommand, context: CommandContext) -> some View {
+        if command.id == "openWith" {
+            Menu(command.title) {
+                ForEach(context.app.openApps(for: context.urls), id: \.self) { application in
+                    Button(FileManager.default.displayName(atPath: application.path)) {
+                        var chosen = CommandContext.focused(context.app)
+                        chosen.targetURL = application
+                        command.perform(in: chosen)
                     }
                 }
-                .disabled(!PaneCommandRequirement.localSelection.allows(app))
-                Divider()
-                let folder = CommandCatalog.newFolder
-                let file = CommandCatalog.newFile
-                Button(folder.title) { folder.run(app) }
-                    .disabled(!folder.canRun(in: app))
-                Button(file.title) { file.run(app) }
-                    .disabled(!file.canRun(in: app))
-                Button("New Project Folder…") { app.openProjectFolder() }
-                    .disabled(!PaneCommandRequirement.destination(.createDirectory, local: true).allows(app))
-                Button("Rename…") { app.beginRename(app.activeFileSelection) }
-                    .keyboardShortcut(.f2, modifiers: [])
-                    .disabled(!PaneCommandRequirement.selection(.rename).allows(app))
-                Divider()
-                Button("Duplicate") { app.duplicate(app.activeFileSelection) }
-                    .keyboardShortcut("d", modifiers: .command)
-                    .disabled(!PaneCommandRequirement.duplicate.allows(app))
-                Button("Copy to…") { app.chooseFolderAndTransfer(app.activeFileSelection, move: false) }
-                    .disabled(!PaneCommandRequirement.chooseTransfer(move: false).allows(app))
-                Button("Move to…") { app.chooseFolderAndTransfer(app.activeFileSelection, move: true) }
-                    .disabled(!PaneCommandRequirement.chooseTransfer(move: true).allows(app))
-                Button("Move to Trash") { app.trash(app.activeFileSelection) }
-                    .keyboardShortcut(.delete, modifiers: .command)
-                    .disabled(!PaneCommandRequirement.selection(.trash).allows(app))
-                Button("Delete Immediately…") { app.deleteImmediately(app.activeFileSelection) }
-                    .keyboardShortcut(.delete, modifiers: [.command, .option])
-                    .disabled(!PaneCommandRequirement.selection(.delete).allows(app))
-                Divider()
-                Button("Copy to Other Pane") { app.transfer(app.activeFileSelection, move: false) }
-                    .keyboardShortcut(.f5, modifiers: [])
-                    .disabled(!PaneCommandRequirement.transfer(move: false).allows(app))
-                Button("Move to Other Pane") { app.transfer(app.activeFileSelection, move: true) }
-                    .keyboardShortcut(.f6, modifiers: [])
-                    .disabled(!PaneCommandRequirement.transfer(move: true).allows(app))
-                if app.isDropStackVisible(hiddenSections: hiddenSidebarSections) {
-                    Button("Add to Drop Stack") {
-                        app.addToDropStack(app.activeFileSelection.sorted { $0.path < $1.path })
-                    }
-                    .keyboardShortcut(.f9, modifiers: [])
-                    .disabled(!PaneCommandRequirement.localSelection.allows(app))
+            }
+            .disabled(!command.canRun(in: context))
+        } else if command.id == "sortBy" {
+            sortMenu(command, context: context)
+        } else if command.id == "convert" {
+            Menu("Convert Image") {
+                ForEach(CommandCatalog.conversions) { option in
+                    commandButton(option, context: context)
                 }
-                Divider()
-                Button("Get Info") { app.getInfo(app.activeFileSelection) }
-                    .keyboardShortcut("i", modifiers: .command)
-                    .disabled(!PaneCommandRequirement.localSelection.allows(app))
-                let calculateSizes = CommandCatalog.calculateFolderSizes
-                Button(calculateSizes.title) { calculateSizes.run(app) }
-                    .keyboardShortcut("s", modifiers: [.command, .shift])
-                    .disabled(!calculateSizes.canRun(in: app))
-                Button("Compress") { app.compress(app.activeFileSelection) }
-                    .disabled(!PaneCommandRequirement.archiveOutput(.createFile).allows(app))
-                Button("Decompress") { app.decompress(app.activeFileSelection) }
-                    .disabled(!PaneCommandRequirement.archiveOutput(.createDirectory).allows(app))
-                Divider()
-                Button("Rotate Left") { app.rotateImages(app.activeFileSelection, degrees: 270) }
-                    .disabled(!PaneCommandRequirement.localSelection.allows(app))
-                Button("Rotate Right") { app.rotateImages(app.activeFileSelection, degrees: 90) }
-                    .disabled(!PaneCommandRequirement.localSelection.allows(app))
-                Menu("Convert Image") {
-                    Button("PNG") { app.convertImages(app.activeFileSelection, format: "png", ext: "png") }
-                    Button("JPEG") { app.convertImages(app.activeFileSelection, format: "jpeg", ext: "jpg") }
-                    Button("HEIC") { app.convertImages(app.activeFileSelection, format: "heic", ext: "heic") }
-                    Button("TIFF") { app.convertImages(app.activeFileSelection, format: "tiff", ext: "tiff") }
-                    if FileTools.canWriteWebP {
-                        Button("WebP") { app.convertImages(app.activeFileSelection, format: "webp", ext: "webp") }
-                    }
+            }
+            .disabled(!command.canRun(in: context))
+        } else {
+            commandButton(command, context: context)
+        }
+    }
+
+    private func sortMenu(_ command: AppCommand, context: CommandContext) -> some View {
+        let network = context.pane.location as? NetworkPane
+        let current = network?.viewState.sort.column
+            ?? context.pane.sortOrder.first.map { FileTableView.Coordinator.key(for: $0) }
+        let fields: [(id: String, title: String)] = network == nil
+            ? [("name", "Name")] + FileTableView.Coordinator.optionalColumns
+            : [("name", "Name"), ("protocol", "Protocol")]
+        return Menu(command.title) {
+            ForEach(fields, id: \.id) { field in
+                Button {
+                    var chosen = CommandContext.focused(context.app)
+                    chosen.text = field.id
+                    command.perform(in: chosen)
+                } label: {
+                    if current == field.id { Label(field.title, systemImage: "checkmark") }
+                    else { Text(field.title) }
                 }
-                .disabled(!PaneCommandRequirement.localSelection.allows(app))
-                Button("Optimize…") { app.optimizeImages(app.activeFileSelection) }
-                    .disabled(!PaneCommandRequirement.localSelection.allows(app))
-                Button("Strip Metadata") { app.stripMetadata(app.activeFileSelection) }
-                    .disabled(!PaneCommandRequirement.localSelection.allows(app))
-                Divider()
-                Button("Find Duplicates…") { app.findDuplicates() }
-                    .disabled(!PaneCommandRequirement.localDirectory.allows(app))
-                Button("Large Files…") { app.findLargeFiles() }
-                    .disabled(!PaneCommandRequirement.localDirectory.allows(app))
-                Button("Compare Folders…") { app.compareFolders() }
-                    .disabled(!PaneCommandRequirement.localDirectories.allows(app))
-                Button("Synchronize…") { app.synchronize() }
-                    .disabled(!PaneCommandRequirement.localSyncDirectories.allows(app))
             }
         }
-        CommandGroup(replacing: .saveItem) {
-            if let app = focused {
-                Button("Close Tab") { app.closeTab() }
-                    .keyboardShortcut("w", modifiers: .command)
+        .disabled(!command.canRun(in: context))
+    }
+
+    private func commandButton(_ command: AppCommand, context: CommandContext) -> some View {
+        Button {
+            command.perform(in: CommandContext.focused(context.app))
+        } label: {
+            if command.state?(context) == true {
+                Label(command.title(in: context), systemImage: "checkmark")
+            } else {
+                Text(command.title(in: context))
             }
         }
+        .keyboardShortcut(command.menuShortcut)
+        .disabled(!command.canRun(in: context))
     }
 }

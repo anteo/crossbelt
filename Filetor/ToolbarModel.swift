@@ -6,18 +6,6 @@ struct ToolbarEntry: Codable, Identifiable, Hashable {
     var kind: String
 }
 
-struct ToolDef: Identifiable {
-    let id: String
-    let title: String
-    let symbol: String
-    var requirement: PaneCommandRequirement = .none
-    var needsDual = false
-    /// Longer tooltip when the title alone does not say enough.
-    var tip: String? = nil
-    var isOn: ((AppModel) -> Bool)? = nil
-    let run: (AppModel) -> Void
-}
-
 enum ToolCatalog {
     /// Items drawn by dedicated views instead of a plain button.
     static let special: [String: (title: String, symbol: String)] = [
@@ -27,78 +15,26 @@ enum ToolCatalog {
         "space": ("Space", "rectangle.dashed"),
     ]
 
-    static let buttons: [ToolDef] = [
-        ToolDef(id: "enclosing", title: "Enclosing Folder", symbol: "chevron.up",
-                run: { $0.active.goUp() }),
-        ToolDef(id: "dual", title: "Dual Browser", symbol: "rectangle.split.2x1",
-                isOn: { $0.dual }, run: { $0.dual.toggle() }),
-        ToolDef(id: "swap", title: "Swap Panes", symbol: "arrow.left.arrow.right", needsDual: true,
-                run: { $0.swapPanes() }),
-        ToolDef(id: "quickLook", title: "Quick Look", symbol: "eye", requirement: .localSelection,
-                run: { $0.toggleQuickLook() }),
-        ToolDef(id: "hidden", title: "Hidden Files", symbol: "eye.slash", requirement: .directory(.list),
-                isOn: { $0.active.showHidden }, run: { $0.active.toggleHidden() }),
-        ToolDef(id: "newFolder", title: "New Folder", symbol: "folder.badge.plus", requirement: .destination(.createDirectory),
-                run: { $0.newFolder() }),
-        ToolDef(id: "projectFolder", title: "New Project Folder", symbol: "folder.badge.gearshape", requirement: .destination(.createDirectory, local: true),
-                run: { $0.openProjectFolder() }),
-        ToolDef(id: "newFile", title: "New File", symbol: "doc.badge.plus", requirement: .destination(.createFile),
-                run: { $0.newFile() }),
-        ToolDef(id: "newTab", title: "New Tab", symbol: "plus",
-                run: { $0.newTab() }),
-        ToolDef(id: "open", title: "Open", symbol: "folder", requirement: .open,
-                run: { $0.openSelection() }),
-        ToolDef(id: "rename", title: "Rename", symbol: "pencil", requirement: .selection(.rename),
-                run: { $0.beginRename($0.activeFileSelection) }),
-        ToolDef(id: "duplicate", title: "Duplicate", symbol: "plus.square.on.square", requirement: .duplicate,
-                run: { $0.duplicate($0.activeFileSelection) }),
-        ToolDef(id: "copy", title: "Copy", symbol: "doc.on.doc", requirement: .transfer(move: false),
-                run: { $0.transfer($0.activeFileSelection, move: false) }),
-        ToolDef(id: "move", title: "Move", symbol: "arrow.right.doc.on.clipboard", requirement: .transfer(move: true),
-                run: { $0.transfer($0.activeFileSelection, move: true) }),
-        ToolDef(id: "trash", title: "Move to Trash", symbol: "trash", requirement: .selection(.trash),
-                run: { $0.trash($0.activeFileSelection) }),
-        ToolDef(id: "compress", title: "Compress", symbol: "arrow.down.right.and.arrow.up.left", requirement: .archiveOutput(.createFile),
-                run: { $0.compress($0.activeFileSelection) }),
-        ToolDef(id: "decompress", title: "Decompress", symbol: "arrow.up.left.and.arrow.down.right", requirement: .archiveOutput(.createDirectory),
-                run: { $0.decompress($0.activeFileSelection) }),
-        ToolDef(id: "convert", title: "Convert", symbol: "arrow.triangle.2.circlepath", requirement: .localSelection,
-                run: { let images = $0.activeFileSelection.filter { FileTools.isImage($0) }; $0.convertURLs = images.isEmpty ? nil : images }),
-        ToolDef(id: "optimize", title: "Optimize", symbol: "photo", requirement: .localSelection,
-                run: { $0.optimizeImages($0.activeFileSelection) }),
-        ToolDef(id: "stripMeta", title: "Strip Metadata", symbol: "eraser", requirement: .localSelection,
-                run: { $0.stripMetadata($0.activeFileSelection) }),
-        ToolDef(id: "touch", title: "Touch", symbol: "clock", requirement: .localSelection,
-                run: { $0.touch($0.activeFileSelection) }),
-        ToolDef(id: "copyPath", title: "Copy Path", symbol: "link", requirement: .fileDirectory,
-                run: { $0.copyPath() }),
-        ToolDef(id: "terminal", title: "Terminal", symbol: "apple.terminal", requirement: .localDirectory,
-                run: { $0.openTerminal() }),
-        ToolDef(id: "reload", title: "Reload", symbol: "arrow.clockwise",
-                run: { $0.reloadActivePane() }),
-        ToolDef(id: "airdrop", title: "AirDrop", symbol: "airplayaudio", requirement: .localSelection,
-                run: { $0.airDrop($0.activeFileSelection) }),
-        ToolDef(id: "info", title: "Info Panel", symbol: "info.circle",
-                isOn: { $0.showInfo }, run: { $0.showInfo.toggle() }),
-        ToolDef(id: "connect", title: "Go to", symbol: "arrow.right.circle",
-                tip: "Go to a folder or connect to a server (⇧⌘G)", run: { $0.openGoTo() }),
-        ToolDef(id: "customize", title: "Settings", symbol: "gearshape",
-                run: { $0.showSettings = true }),
-    ]
+    static func command(_ kind: String) -> AppCommand? {
+        CommandCatalog.all.first { $0.toolbar?.kind == kind }
+    }
 
-    static func def(_ id: String) -> ToolDef? { buttons.first { $0.id == id } }
-
-    static func title(_ kind: String) -> String { special[kind]?.title ?? def(kind)?.title ?? kind }
-    static func symbol(_ kind: String) -> String { special[kind]?.symbol ?? def(kind)?.symbol ?? "questionmark" }
+    static func title(_ kind: String) -> String {
+        if let title = special[kind]?.title { return title }
+        if let command = command(kind) { return command.toolbar?.title ?? command.title }
+        return kind
+    }
+    static func symbol(_ kind: String) -> String {
+        special[kind]?.symbol ?? command(kind)?.toolbar?.symbol ?? "questionmark"
+    }
 
     /// Order of the palette in the Customize sheet.
-    static let palette: [String] = [
-        "backfwd", "title", "view", "dual", "swap", "enclosing",
-        "quickLook", "hidden", "newFolder", "projectFolder", "newFile", "newTab",
-        "open", "rename", "duplicate", "copy", "move", "trash", "compress",
-        "decompress", "convert", "optimize", "stripMeta", "touch", "copyPath", "terminal", "reload",
-        "airdrop", "connect", "info", "customize", "space",
-    ]
+    static var palette: [String] {
+        ["backfwd", "title", "view"] + CommandCatalog.all.compactMap { command in
+            guard let item = command.toolbar, !CommandCatalog.viewModes.contains(where: { $0.id == command.id }) else { return nil }
+            return item.kind
+        } + ["space"]
+    }
 
     static let defaultKinds: [String] = [
         "backfwd", "title", "view", "dual", "swap", "reload", "newFolder", "terminal",

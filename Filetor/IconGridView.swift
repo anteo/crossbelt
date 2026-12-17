@@ -53,7 +53,7 @@ struct IconGridView: View, FilePaneCommandTarget {
                 select: { modifiers in
                     select(item, modifiers: modifiers, in: entries)
                 },
-                open: { pane.open([item.url]) },
+                open: { CommandCatalog["open"].perform(in: CommandContext(app: app, sourcePane: pane, selection: [item])) },
                 dragURLs: { pane.dragURLs(startingAt: item) },
                 fileDrop: FilePaneDrop(app: app, pane: pane, item: item, isCurrent: isCurrent),
                 isCurrent: isCurrent,
@@ -67,7 +67,7 @@ struct IconGridView: View, FilePaneCommandTarget {
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityAction { if isCurrent() { select(item, in: entries) } }
-        .accessibilityAction(named: Text("Open")) { if isCurrent() { pane.open([item.url]) } }
+        .accessibilityAction(named: Text("Open")) { if isCurrent() { CommandCatalog["open"].perform(in: CommandContext(app: app, sourcePane: pane, selection: [item])) } }
     }
 
     private func select(_ item: FileItem, modifiers: NSEvent.ModifierFlags = [], in entries: [FileItem]) {

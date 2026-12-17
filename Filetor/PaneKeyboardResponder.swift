@@ -65,11 +65,11 @@ struct PaneKeyboardResponder: NSViewRepresentable {
         }
 
         override func selectAll(_ sender: Any?) {
-            if !fileCommands.perform(.selectAll) { super.selectAll(sender) }
+            if !fileCommands.perform("selectAll") { super.selectAll(sender) }
         }
 
-        @objc func copy(_ sender: Any?) { fileCommands.perform(.copy) }
-        @objc func paste(_ sender: Any?) { fileCommands.perform(.paste) }
+        @objc func copy(_ sender: Any?) { fileCommands.perform("copyToClipboard") }
+        @objc func paste(_ sender: Any?) { fileCommands.perform("paste") }
 
         override func validRequestor(forSendType sendType: NSPasteboard.PasteboardType?,
                                      returnType: NSPasteboard.PasteboardType?) -> Any? {

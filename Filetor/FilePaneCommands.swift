@@ -52,10 +52,6 @@ enum PaneCommandRequirement {
 
 @MainActor
 final class FilePaneCommands: NSObject, QLPreviewPanelDataSource, QLPreviewPanelDelegate {
-    enum Action {
-        case selectAll, copy, paste, open, rename, preview
-    }
-
     var target: (() -> (any FilePaneCommandTarget)?)?
     weak var responder: NSView?
 
@@ -69,59 +65,27 @@ final class FilePaneCommands: NSObject, QLPreviewPanelDataSource, QLPreviewPanel
     }
 
     func previewFromToolbar(in pane: PaneModel) {
-        guard responder?.window != nil, target?()?.pane === pane else { return }
-        perform(.preview, focusPreviewResponder: true)
+        guard responder?.window != nil, let target = target?(), target.pane === pane else { return }
+        togglePreview(target.app, focusResponder: true)
+    }
+
+    func selectFiles() {
+        guard let target = target?() else { return }
+        target.setFileSelection(Set(target.pane.visibleFiles(ordered: false).map(\.url)))
     }
 
     @discardableResult
-    func perform(_ action: Action, focusPreviewResponder: Bool = false) -> Bool {
+    func perform(_ id: String) -> Bool {
         guard let target = target?(), target.pane.fileDirectory != nil,
               target.app.canFocusContent(of: target.pane) else { return false }
-        let files = selectedFiles
-        let urls = files.map(\.url)
-        switch action {
-        case .selectAll:
-            target.setFileSelection(Set(target.pane.visibleFiles(ordered: false).map(\.url)))
-        case .copy:
-            return writeSelection(to: .general)
-        case .paste:
-            return FilePaneDrop(app: target.app, pane: target.pane)?.receive(from: .general, move: false) ?? false
-        case .open:
-            guard PaneCommandRequirement.open.allows(target.app, in: target.pane, items: files) else { return false }
-            target.pane.open(Set(urls))
-        case .rename:
-            guard PaneCommandRequirement.selection(.rename).allows(target.app, in: target.pane, items: files) else { return false }
-            target.app.beginRename(Set(urls), in: target.pane)
-        case .preview:
-            togglePreview(target.app, focusResponder: focusPreviewResponder)
-        }
-        return true
+        let context = CommandContext(app: target.app, sourcePane: target.pane, responder: self)
+        return CommandCatalog[id].perform(in: context)
     }
 
     func handleKey(_ event: NSEvent) -> Bool {
-        let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
-        if modifiers == .command {
-            if PaneNavigationKey(event) == .down { return perform(.open) }
-            let character = event.charactersIgnoringModifiers?.lowercased() ?? ""
-            switch character {
-            case "a": return perform(.selectAll)
-            case "c": return perform(.copy)
-            case "v": return perform(.paste)
-            default: break
-            }
-            // Preserve the usual shortcuts with non-Latin layouts without stealing remapped Latin keys.
-            guard character.unicodeScalars.contains(where: { !$0.isASCII }) else { return false }
-            switch event.keyCode {
-            case 0: return perform(.selectAll)
-            case 8: return perform(.copy)
-            case 9: return perform(.paste)
-            default: return false
-            }
-        }
-        guard modifiers.isEmpty else { return false }
-        if PaneNavigationKey(event) == .enter { return perform(.rename) }
-        if event.keyCode == 49 { return perform(.preview) }
-        return false
+        guard let command = CommandCatalog.command(for: event, scope: .pane),
+              command.id != "switchPane", command.id != "focusDropStack" else { return false }
+        return perform(command.id)
     }
 
     func canSendSelection(as type: NSPasteboard.PasteboardType?, returnType: NSPasteboard.PasteboardType?) -> Bool {
@@ -136,8 +100,7 @@ final class FilePaneCommands: NSObject, QLPreviewPanelDataSource, QLPreviewPanel
         let files = selectedFiles
         let urls = files.map(\.url)
         guard target.pane.fileSystems.allowsTransfer(urls, to: nil, move: false, knownItems: files) else { return false }
-        pasteboard.clearContents()
-        return pasteboard.writeObjects(urls.map(PaneFilePasteboard.writer))
+        return PaneFilePasteboard.write(urls, to: pasteboard)
     }
 
     var canPreview: Bool { target?() != nil }
@@ -158,7 +121,7 @@ final class FilePaneCommands: NSObject, QLPreviewPanelDataSource, QLPreviewPanel
         panel.reloadData()
     }
 
-    private func togglePreview(_ app: AppModel, focusResponder: Bool) {
+    func togglePreview(_ app: AppModel, focusResponder: Bool) {
         if app.spacePreview != nil {
             app.spacePreview = nil
             return
@@ -196,6 +159,12 @@ final class FilePaneCommands: NSObject, QLPreviewPanelDataSource, QLPreviewPanel
 enum PaneFilePasteboard {
     private static let providerItem = NSPasteboard.PasteboardType("com.anteo.Filetor.provider-item")
     static let types: [NSPasteboard.PasteboardType] = [.fileURL, providerItem]
+
+    @discardableResult
+    static func write(_ urls: [URL], to pasteboard: NSPasteboard) -> Bool {
+        pasteboard.clearContents()
+        return pasteboard.writeObjects(urls.map { writer($0) })
+    }
 
     static func writer(_ url: URL) -> any NSPasteboardWriting {
         if url.isFileURL { return url as NSURL }
@@ -245,9 +214,9 @@ struct FilePaneDrop {
     @discardableResult
     func receive(from pasteboard: NSPasteboard, move: Bool) -> Bool {
         let urls = PaneFilePasteboard.read(from: pasteboard)
-        guard isCurrent(), app.allowsTransfer(urls, to: directory, move: move) else { return false }
-        app.dropTransfer(urls, into: directory, move: move)
-        return true
+        guard isCurrent() else { return false }
+        let context = CommandContext(app: app, drop: .init(urls: urls, directory: directory))
+        return CommandCatalog[move ? "moveToPane" : "copyToPane"].perform(in: context)
     }
 }
 

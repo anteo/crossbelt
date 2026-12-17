@@ -12,10 +12,8 @@ struct DropStackList: NSViewRepresentable {
     let maximumHeight: CGFloat
     let focusRequest: Int
     let selectAllRequest: Int
-    let onTab: () -> Bool
-    let onTransfer: (_ urls: [URL], _ move: Bool) -> Void
+    let app: AppModel
     let onFocusChange: (Bool) -> Void
-    let onRemove: (Set<URL>) -> Void
 
     private static let visibleRowLimit = 8
     private var rowHeight: CGFloat { 24 * scale }
@@ -23,7 +21,9 @@ struct DropStackList: NSViewRepresentable {
 
     final class StackTable: NSTableView {
         var onDelete: (() -> Void)?
+        var commandSelection: (() -> [URL])?
         var onTab: (() -> Bool)?
+        var selectStack: (() -> Void)?
         var onFocusChange: ((Bool) -> Void)?
 
         override func becomeFirstResponder() -> Bool {
@@ -45,9 +45,15 @@ struct DropStackList: NSViewRepresentable {
             }
         }
 
+        override func selectAll(_ sender: Any?) {
+            if let selectStack { selectStack() }
+            else { super.selectAll(sender) }
+        }
+
         override func keyDown(with event: NSEvent) {
-            if event.isPlainTab, event.isARepeat || onTab?() == true { return }
-            if event.keyCode == 51 || event.keyCode == 117 {
+            if CommandCatalog["focusActivePane"].shortcuts.contains(where: { $0.matches(event) }),
+               event.isARepeat || onTab?() == true { return }
+            if CommandCatalog["removeFromDropStack"].shortcuts.contains(where: { $0.matches(event) }) {
                 onDelete?()
                 return
             }
@@ -76,12 +82,21 @@ struct DropStackList: NSViewRepresentable {
         col.resizingMask = .autoresizingMask
         table.addTableColumn(col)
         table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
+        table.commandSelection = { [weak c] in c?.selectedURLs ?? [] }
         table.onDelete = { [weak c] in c?.removeSelected() }
-        table.onTab = { [weak c] in c?.parent.onTab() ?? false }
+        table.onTab = { [weak c] in
+            guard let c else { return false }
+            return CommandCatalog["focusActivePane"].perform(in: CommandContext(app: c.parent.app, dropStack: c.selectedURLs))
+        }
+        table.selectStack = { [weak c] in
+            guard let c else { return }
+            CommandCatalog["selectAll"].perform(in: CommandContext(app: c.parent.app, dropStack: c.selectedURLs))
+        }
         table.onFocusChange = { [weak c] focused in c?.parent.onFocusChange(focused) }
 
         let menu = NSMenu()
-        menu.addItem(withTitle: "Remove from Drop Stack", action: #selector(Coordinator.removeSelectedAction), keyEquivalent: "").target = c
+        menu.addItem(withTitle: CommandCatalog["removeFromDropStack"].title,
+                     action: #selector(Coordinator.removeSelectedAction), keyEquivalent: "").target = c
         table.menu = menu
 
         let scroll = NSScrollView()
@@ -148,17 +163,14 @@ struct DropStackList: NSViewRepresentable {
         }
 
         func startMonitoringTransferKeys() {
-            // Handle the stack shortcuts before the Commands menu handles F5/F6 for the panes.
+            // Handle repeat suppression in the stack before the menu receives the same bindings.
             transferKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
                 guard let self, let table = self.table, let window = table.window,
                       event.window === window, window.firstResponder === table,
-                      event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
-                      let character = event.charactersIgnoringModifiers?.unicodeScalars.first else { return event }
-                let key = Int(character.value)
-                guard key == NSF5FunctionKey || key == NSF6FunctionKey else { return event }
+                      let command = CommandCatalog.command(for: event, scope: .menu),
+                      command.id == "copyToPane" || command.id == "moveToPane" else { return event }
                 if !event.isARepeat {
-                    let selection = selectedURLs
-                    if !selection.isEmpty { parent.onTransfer(selection, key == NSF6FunctionKey) }
+                    command.perform(in: CommandContext(app: parent.app, dropStack: selectedURLs))
                 }
                 return nil
             }
@@ -208,7 +220,7 @@ struct DropStackList: NSViewRepresentable {
             remove.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: "Remove")?
                 .withSymbolConfiguration(.init(pointSize: 9 * s, weight: .semibold))
             remove.contentTintColor = NSColor.secondaryLabelColor
-            remove.toolTip = "Remove from Drop Stack"
+            remove.toolTip = CommandCatalog["removeFromDropStack"].title
             remove.target = self
             remove.action = #selector(removeOne(_:))
             remove.translatesAutoresizingMaskIntoConstraints = false
@@ -235,17 +247,16 @@ struct DropStackList: NSViewRepresentable {
 
         @objc func removeOne(_ sender: NSButton) {
             guard let row = table?.row(for: sender), urls.indices.contains(row) else { return }
-            parent.onRemove([urls[row]])
+            CommandCatalog["removeFromDropStack"].perform(in: CommandContext(app: parent.app, dropStack: [urls[row]]))
         }
 
-        private var selectedURLs: [URL] {
+        var selectedURLs: [URL] {
             guard let table else { return [] }
             return table.selectedRowIndexes.compactMap { urls.indices.contains($0) ? urls[$0] : nil }
         }
 
         func removeSelected() {
-            let picked = Set(selectedURLs)
-            if !picked.isEmpty { parent.onRemove(picked) }
+            CommandCatalog["removeFromDropStack"].perform(in: CommandContext(app: parent.app, dropStack: selectedURLs))
         }
 
         @objc func removeSelectedAction() { removeSelected() }

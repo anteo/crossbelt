@@ -1,0 +1,55 @@
+import Foundation
+import Testing
+@testable import Filetor
+
+@Test @MainActor func theCatalogKeepsDistinctActionsAndAllShortcutAliases() {
+    let commands = CommandCatalog.all
+    #expect(Set(commands.map(\.id)).count == commands.count)
+    let toolbarKinds = commands.compactMap { $0.toolbar?.kind }
+    #expect(Set(toolbarKinds).count == toolbarKinds.count)
+
+    #expect(CommandCatalog["back"].shortcuts.map(\.text) == ["⌘ ←", "⌘ ["])
+    #expect(CommandCatalog["rename"].shortcuts.map(\.text) == ["F2", "Return"])
+    #expect(CommandCatalog["connectToServer"].shortcuts.first?.scope == .network)
+    #expect(CommandCatalog["copyToClipboard"].keys == "⌘ C")
+    #expect(CommandCatalog["copyToPane"].keys == "F5")
+    #expect(commands.filter { $0.shortcuts.contains { $0.text == "F5" } }.map(\.id) == ["copyToPane"])
+    #expect(Shortcuts.groups.flatMap(\.entries).filter { $0.keys == "F5" }.count == 1)
+    #expect(ToolCatalog.command("copy")?.id == "copyToPane")
+    #expect(ToolCatalog.command("info")?.id == "toggleInfoPanel")
+    #expect(ToolCatalog.command("connect")?.id == "goToFolder")
+}
+
+@Test @MainActor func copyToPaneUsesTheFocusedSourceAndTheMatchingDestination() async throws {
+    let root = try temporaryDirectory()
+    let fm = FileManager.default
+    defer { try? fm.removeItem(at: root) }
+    let left = root.appending(path: "left", directoryHint: .isDirectory)
+    let right = root.appending(path: "right", directoryHint: .isDirectory)
+    try fm.createDirectory(at: left, withIntermediateDirectories: false)
+    try fm.createDirectory(at: right, withIntermediateDirectories: false)
+    let paneFile = left.appending(path: "selected.txt")
+    let stackFile = root.appending(path: "collected.txt")
+    try Data([1]).write(to: paneFile)
+    try Data([2]).write(to: stackFile)
+
+    let app = AppModel()
+    app.dual = true
+    app.groups[0].current.navigate(to: left)
+    app.groups[1].current.navigate(to: right)
+    let selected = FileItem(reference: FileReference(paneFile), isDirectory: false)
+    let paneContext = CommandContext(app: app, sourcePane: app.active, selection: [selected])
+    let stackContext = CommandContext(app: app, dropStack: [stackFile])
+    let command = CommandCatalog["copyToPane"]
+
+    #expect(paneContext.transferDirectory == right)
+    #expect(stackContext.transferDirectory == left)
+    try #require(command.perform(in: paneContext))
+    try #require(command.perform(in: stackContext))
+    let jobs = app.transfers.jobs
+    try #require(jobs.count == 2)
+    let finished = try await waitForPane { jobs.allSatisfy(\.isFinished) }
+    try #require(finished)
+    #expect(try Data(contentsOf: right.appending(path: paneFile.lastPathComponent)) == Data([1]))
+    #expect(try Data(contentsOf: left.appending(path: stackFile.lastPathComponent)) == Data([2]))
+}

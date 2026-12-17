@@ -7,76 +7,16 @@ struct ShortcutGroup: Identifiable {
     var id: String { title }
 }
 
-/// All shortcuts shown in the panel. Keep this list in sync when a shortcut is added or changed.
+/// The same bindings used by the menus and keyboard responders.
 @MainActor enum Shortcuts {
-    static let groups: [ShortcutGroup] = [
-        ShortcutGroup(title: "Navigation", entries: [
-            ("Back", "⌘ ←"),
-            ("Forward", "⌘ →"),
-            ("Back (alternative)", "⌘ ["),
-            ("Forward (alternative)", "⌘ ]"),
-            ("Enclosing Folder", "⌘ ↑"),
-            ("Open Selection", "⌘ ↓"),
-            ("Switch Pane", "Tab"),
-            ("Focus Drop Stack", "⇧ Tab"),
-            ("Reload", "⌥ ⌘ R"),
-            ("Show or Hide Hidden Files", "⇧ ⌘ ."),
-            ("Search", "⌘ F"),
-        ]),
-        ShortcutGroup(title: "Files", entries: [
-            ("Select All", "⌘ A"),
-            ("Open", "⌘ ↓"),
-            (CommandCatalog.newFolder.title, CommandCatalog.newFolder.keys),
-            (CommandCatalog.newFile.title, CommandCatalog.newFile.keys),
-            ("New Project Folder", "—"),
-            ("Rename", "F2"),
-            ("Rename (selected file)", "Return"),
-            ("Duplicate", "⌘ D"),
-            ("Copy", "⌘ C"),
-            ("Paste", "⌘ V"),
-            ("Move to Trash", "⌘ ⌫"),
-            ("Delete Immediately", "⌥ ⌘ ⌫"),
-            ("Undo", "⌘ Z"),
-            ("Redo", "⇧ ⌘ Z"),
-            ("Quick Look", "Space"),
-            ("Copy to Other Pane", "F5"),
-            ("Move to Other Pane", "F6"),
-            ("Add to Drop Stack", "F9"),
-            ("Copy from Drop Stack", "F5"),
-            ("Move from Drop Stack", "F6"),
-        ]),
-        ShortcutGroup(title: "Tools", entries: [
-            ("Get Info", "⌘ I"),
-            (CommandCatalog.calculateFolderSizes.title, CommandCatalog.calculateFolderSizes.keys),
-            ("Share (right-click)", "—"),
-            ("Compress", "—"),
-            ("Decompress", "—"),
-            ("Rotate Left", "—"),
-            ("Rotate Right", "—"),
-            ("Convert Image", "—"),
-            ("Optimize", "—"),
-            ("Strip Metadata", "—"),
-            ("Find Duplicates", "—"),
-            ("Large Files", "—"),
-            ("Compare Folders", "—"),
-            ("Synchronize", "—"),
-        ]),
-        ShortcutGroup(title: "View", entries: [
-            ("Increase Interface Size", "⌘ +"),
-            ("Decrease Interface Size", "⌘ −"),
-            ("Show or Hide Info Panel", "⌥ ⌘ I"),
-            ("Actions", "⌘ K"),
-            ("Keyboard Shortcuts", "⌥ ⌘ K"),
-            ("Customize Toolbar", "—"),
-            ("Restore Toolbar Defaults", "—"),
-        ]),
-        ShortcutGroup(title: "Window", entries: [
-            ("New Tab", "⌘ T"),
-            ("Close Tab", "⌘ W"),
-            ("New Window", "⌘ N"),
-            ("Settings", "⌘ ,"),
-        ]),
-    ]
+    static var groups: [ShortcutGroup] {
+        CommandSection.allCases.map { section in
+            let commands = CommandCatalog.all.filter { $0.section == section && $0.inShortcuts }
+            return ShortcutGroup(title: section.rawValue, entries: commands.map {
+                ($0.title, $0.keys.isEmpty ? "—" : $0.keys)
+            })
+        }
+    }
 }
 
 /// Bottom panel listing the shortcuts in tabs (⌥⌘K).

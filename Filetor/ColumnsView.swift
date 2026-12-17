@@ -79,7 +79,7 @@ struct ColumnsView: View, FilePaneCommandTarget {
                         select: { modifiers in
                             select(item, in: index, modifiers: modifiers, ordered: items)
                         },
-                        open: { pane.open([item.url]) },
+                        open: { CommandCatalog["open"].perform(in: CommandContext(app: app, sourcePane: pane, selection: [item])) },
                         dragURLs: { pane.dragURLs(startingAt: item) },
                         fileDrop: FilePaneDrop(app: app, pane: pane, item: item, column: writeDirectory, isCurrent: isCurrentView),
                         isCurrent: isCurrentView,
@@ -93,7 +93,7 @@ struct ColumnsView: View, FilePaneCommandTarget {
                 .accessibilityElement(children: .combine)
                 .accessibilityAddTraits(activelySelected ? .isSelected : [])
                 .accessibilityAction { if isCurrentView() { select(item, in: index, ordered: items) } }
-                .accessibilityAction(named: Text("Open")) { if isCurrentView() { pane.open([item.url]) } }
+                .accessibilityAction(named: Text("Open")) { if isCurrentView() { CommandCatalog["open"].perform(in: CommandContext(app: app, sourcePane: pane, selection: [item])) } }
                 .paneMarqueeItem(item.url)
             }
         }

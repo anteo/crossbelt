@@ -64,7 +64,7 @@ struct PaneHeaderBar<Icon: View, Title: View, Status: View, Actions: View>: View
             }
             .buttonStyle(.plain)
             .focusEffectDisabled()
-            .help("New Tab")
+            .help(CommandCatalog["newTab"].title)
             .accessibilityLabel("New Tab")
         }
     }
@@ -107,39 +107,30 @@ struct FolderPaneHeader: View {
 
     /// Right-click menu of a crumb (folder or disk in the path).
     @ViewBuilder private func crumbMenu(_ url: URL, ejectable: Bool) -> some View {
-        let ownGroup = app.groups.first { g in g.tabs.contains { $0 === pane } }
-        let otherGroup = app.groups.first { $0 !== ownGroup }
-        let canOpen = pane.fileSystems.allows(.list, at: url)
-        Button("Open") { pane.navigate(to: url) }
-            .disabled(!canOpen)
-        if app.dual, let otherGroup {
-            Button("Open in Other Pane") { otherGroup.current.navigate(to: url) }
-                .disabled(!canOpen)
-        }
-        if let ownGroup {
-            Button("Open in New Tab") { ownGroup.newTab(at: url) }
-                .disabled(!canOpen)
-        }
+        let file = FileItem(reference: FileReference(url), isDirectory: true)
+        let context = CommandContext(app: app, sourcePane: pane, selection: [file], targetURL: url)
+        crumbAction("open", in: context)
+        if app.dual { crumbAction("openInOtherPane", in: context) }
+        crumbAction("openInNewTab", in: context)
         Divider()
-        Button("Copy Path") {
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(url.isFileURL ? url.path : url.absoluteString, forType: .string)
-        }
+        crumbAction("copyPath", in: context)
         if url.isFileURL {
-            Button("Get Info") { app.getInfo([url]) }
-            Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
-            Button("Open in Terminal") {
-                NSWorkspace.shared.open([url],
-                                        withApplicationAt: URL(fileURLWithPath: "/System/Applications/Utilities/Terminal.app"),
-                                        configuration: NSWorkspace.OpenConfiguration())
-            }
+            crumbAction("getInfo", in: context)
+            crumbAction("revealInFinder", in: context)
+            crumbAction("terminal", in: context)
             Divider()
-            Button("Add to Favorites") { app.favorites.insert([url], before: nil) }
+            crumbAction("favorites", in: context)
         }
         if ejectable {
             Divider()
-            Button("Eject") { app.eject(url) }
+            crumbAction("eject", in: context)
         }
+    }
+
+    private func crumbAction(_ id: String, in context: CommandContext) -> some View {
+        let command = CommandCatalog[id]
+        return Button(command.title(in: context)) { command.perform(in: context) }
+            .disabled(!command.canRun(in: context))
     }
 
     var body: some View {

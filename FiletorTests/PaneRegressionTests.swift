@@ -24,10 +24,10 @@ func waitForPane(_ condition: () -> Bool) async throws -> Bool {
     try #require(loaded)
 
     let command = try #require(CommandCatalog.all.first { $0.id == "newFile" })
-    #expect(command.canRun(in: app))
+    #expect(command.canRun(in: CommandContext(app: app)))
     let menu = FileContextMenu.make(app: app, pane: pane, items: [])
     #expect(Array(menu.items.prefix(2).map(\.title)) == ["New Folder", "New File"])
-    command.run(app)
+    command.perform(in: CommandContext(app: app))
 
     let editing = try await waitForPane { app.renameRequest(in: pane) != nil }
     try #require(editing)

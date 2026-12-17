@@ -1,88 +1,5 @@
 import SwiftUI
 
-/// One command in the palette.
-struct AppCommand: Identifiable {
-    let id: String
-    let title: String
-    var keys = ""
-    var requirement: PaneCommandRequirement = .none
-    var isEnabled: @MainActor (AppModel) -> Bool = { _ in true }
-    let run: @MainActor (AppModel) -> Void
-
-    func canRun(in app: AppModel) -> Bool { requirement.allows(app) && isEnabled(app) }
-}
-
-/// Commands offered by the palette (⌘K). Add new commands here.
-@MainActor enum CommandCatalog {
-    @MainActor private static func hasImage(_ app: AppModel) -> Bool { app.activeFileSelection.contains { FileTools.isImage($0) } }
-    @MainActor private static func hasArchive(_ app: AppModel) -> Bool { app.activeFileSelection.contains { FileTools.isArchive($0) } }
-
-    static let newFolder = AppCommand(id: "newFolder", title: "New Folder", keys: "⇧ ⌘ N",
-                                      requirement: .destination(.createDirectory)) { $0.newFolder() }
-    static let newFile = AppCommand(id: "newFile", title: "New File", keys: "⌥ ⇧ ⌘ N",
-                                    requirement: .destination(.createFile)) { $0.newFile() }
-
-    static let calculateFolderSizes = AppCommand(
-        id: "calculateFolderSizes", title: "Calculate Folder Sizes", keys: "⇧ ⌘ S",
-        requirement: .localSelection,
-        isEnabled: { $0.active.selectedFiles(ordered: false).contains(where: \.isDirectory) }
-    ) { app in
-        app.active.calculateFolderSizes(for: app.active.selectedFiles())
-    }
-
-    static let all: [AppCommand] = [
-        newFolder,
-        newFile,
-        AppCommand(id: "projectFolder", title: "New Project Folder…", requirement: .destination(.createDirectory, local: true)) { $0.openProjectFolder() },
-        AppCommand(id: "archiveProject", title: "Archive Project…", requirement: .localSelection) { app in
-            let selected = app.active.selectedFiles(ordered: false)
-            if selected.count == 1, let folder = selected.first, folder.isDirectory {
-                app.archiveFolder = folder.url
-            }
-        },
-        AppCommand(id: "savedSearch", title: "New Saved Search…", requirement: .localDirectory) { $0.openNewSavedSearch() },
-        AppCommand(id: "rename", title: "Rename…", keys: "F2", requirement: .selection(.rename)) { $0.beginRename($0.activeFileSelection) },
-        AppCommand(id: "duplicate", title: "Duplicate", keys: "⌘ D", requirement: .duplicate) { $0.duplicate($0.activeFileSelection) },
-        AppCommand(id: "copyTo", title: "Copy to…", requirement: .chooseTransfer(move: false)) { $0.chooseFolderAndTransfer($0.activeFileSelection, move: false) },
-        AppCommand(id: "moveTo", title: "Move to…", requirement: .chooseTransfer(move: true)) { $0.chooseFolderAndTransfer($0.activeFileSelection, move: true) },
-        AppCommand(id: "trash", title: "Move to Trash", keys: "⌘ ⌫", requirement: .selection(.trash)) { $0.trash($0.activeFileSelection) },
-        AppCommand(id: "deleteNow", title: "Delete Immediately…", keys: "⌥ ⌘ ⌫", requirement: .selection(.delete)) { $0.deleteImmediately($0.activeFileSelection) },
-        AppCommand(id: "copyOther", title: "Copy to Other Pane", keys: "F5", requirement: .transfer(move: false)) { $0.transfer($0.activeFileSelection, move: false) },
-        AppCommand(id: "moveOther", title: "Move to Other Pane", keys: "F6", requirement: .transfer(move: true)) { $0.transfer($0.activeFileSelection, move: true) },
-        AppCommand(id: "info", title: "Get Info", keys: "⌘ I", requirement: .localSelection) { $0.getInfo($0.activeFileSelection) },
-        calculateFolderSizes,
-        AppCommand(id: "compress", title: "Compress", requirement: .archiveOutput(.createFile)) { $0.compress($0.activeFileSelection) },
-        AppCommand(id: "decompress", title: "Decompress", requirement: .archiveOutput(.createDirectory), isEnabled: hasArchive) { $0.decompress($0.activeFileSelection) },
-        AppCommand(id: "rotL", title: "Rotate Left", requirement: .localSelection, isEnabled: hasImage) { $0.rotateImages($0.activeFileSelection, degrees: 270) },
-        AppCommand(id: "rotR", title: "Rotate Right", requirement: .localSelection, isEnabled: hasImage) { $0.rotateImages($0.activeFileSelection, degrees: 90) },
-        AppCommand(id: "toPNG", title: "Convert Image to PNG", requirement: .localSelection, isEnabled: hasImage) { $0.convertImages($0.activeFileSelection, format: "png", ext: "png") },
-        AppCommand(id: "toJPEG", title: "Convert Image to JPEG", requirement: .localSelection, isEnabled: hasImage) { $0.convertImages($0.activeFileSelection, format: "jpeg", ext: "jpg") },
-        AppCommand(id: "toHEIC", title: "Convert Image to HEIC", requirement: .localSelection, isEnabled: hasImage) { $0.convertImages($0.activeFileSelection, format: "heic", ext: "heic") },
-        AppCommand(id: "optimize", title: "Optimize Images…", requirement: .localSelection, isEnabled: hasImage) { $0.optimizeImages($0.activeFileSelection) },
-        AppCommand(id: "stripMeta", title: "Strip Metadata", requirement: .localSelection, isEnabled: hasImage) { $0.stripMetadata($0.activeFileSelection) },
-        AppCommand(id: "toWebP", title: "Convert Image to WebP", requirement: .localSelection, isEnabled: { hasImage($0) && FileTools.canWriteWebP }) { $0.convertImages($0.activeFileSelection, format: "webp", ext: "webp") },
-        AppCommand(id: "toTIFF", title: "Convert Image to TIFF", requirement: .localSelection, isEnabled: hasImage) { $0.convertImages($0.activeFileSelection, format: "tiff", ext: "tiff") },
-        AppCommand(id: "dupes", title: "Find Duplicates…", requirement: .localDirectory) { $0.findDuplicates() },
-        AppCommand(id: "largeFiles", title: "Large Files…", requirement: .localDirectory) { $0.findLargeFiles() },
-        AppCommand(id: "compare", title: "Compare Folders…", requirement: .localDirectories) { $0.compareFolders() },
-        AppCommand(id: "sync", title: "Synchronize…", requirement: .localSyncDirectories) { $0.synchronize() },
-        AppCommand(id: "connect", title: "Connect to Server…") { $0.openConnect() },
-        AppCommand(id: "copyPath", title: "Copy Path", requirement: .fileDirectory) { $0.copyPath() },
-        AppCommand(id: "swap", title: "Swap Panes") { $0.swapPanes() },
-        AppCommand(id: "reload", title: "Reload", keys: "⌥ ⌘ R") { $0.reloadActivePane() },
-        AppCommand(id: "hidden", title: "Show or Hide Hidden Files", keys: "⇧ ⌘ .", requirement: .directory(.list)) { $0.active.toggleHidden() },
-        AppCommand(id: "search", title: "Search", keys: "⌘ F", requirement: .directory(.list)) { $0.activateSearch() },
-        AppCommand(id: "goTo", title: "Go to Folder…", keys: "⇧ ⌘ G") { $0.openGoTo() },
-        AppCommand(id: "newTab", title: "New Tab", keys: "⌘ T") { $0.newTab() },
-        AppCommand(id: "closeTab", title: "Close Tab", keys: "⌘ W") { $0.closeTab() },
-        AppCommand(id: "infoPanel", title: "Show or Hide Info Panel", keys: "⌥ ⌘ I") { $0.showInfo.toggle() },
-        AppCommand(id: "shortcuts", title: "Keyboard Shortcuts", keys: "⌥ ⌘ K") { $0.showShortcuts.toggle() },
-        AppCommand(id: "customize", title: "Customize Toolbar…") { $0.showCustomize = true },
-        AppCommand(id: "restoreToolbar", title: "Restore Toolbar Defaults") { $0.toolbarModel.restoreDefaults() },
-        AppCommand(id: "settings", title: "Settings…", keys: "⌘ ,") { $0.showSettings = true },
-    ]
-}
-
 /// Popup with a search field listing all commands (⌘K).
 struct CommandPalette: View {
     let app: AppModel
@@ -96,21 +13,27 @@ struct CommandPalette: View {
 
     private var s: CGFloat { UIScale.value(textSize) }
 
-    private var results: [(cmd: AppCommand, enabled: Bool)] {
+    private struct Result {
+        let cmd: AppCommand
+        let title: String
+        let enabled: Bool
+        var text: String? = nil
+    }
+
+    private var results: [Result] {
+        let context = CommandContext(app: app, dropStack: app.paletteDropStackSelection)
         let q = query.trimmingCharacters(in: .whitespaces)
-        let matches = CommandCatalog.all.filter { q.isEmpty || $0.title.localizedCaseInsensitiveContains(q) }
-        let pairs = matches.map { (cmd: $0, enabled: $0.canRun(in: app)) }
-        let prefix = pairs.filter { q.isEmpty || $0.cmd.title.lowercased().hasPrefix(q.lowercased()) }
-        let rest = pairs.filter { !(q.isEmpty || $0.cmd.title.lowercased().hasPrefix(q.lowercased())) }
-        let ordered = prefix + rest
+        let matches = CommandCatalog.all.filter { command in
+            command.inPalette && (q.isEmpty || command.title.localizedCaseInsensitiveContains(q)
+                                  || command.title(in: context).localizedCaseInsensitiveContains(q))
+        }
+        let rows = matches.map { Result(cmd: $0, title: $0.title(in: context), enabled: $0.canRun(in: context)) }
+        let prefix: (Result) -> Bool = { q.isEmpty || $0.title.lowercased().hasPrefix(q.lowercased()) }
+        let ordered = rows.filter(prefix) + rows.filter { !prefix($0) }
         var list = ordered.filter(\.enabled) + ordered.filter { !$0.enabled }
-        // A sentence can be sent to the AI as a search. It comes first when no command matches, otherwise last.
-        if aiProvider != 0, PaneCommandRequirement.localDirectory.allows(app), q.split(separator: " ").count >= 2 {
-            let ask = AppCommand(id: "askAI", title: "Search with AI: \(q)", requirement: .localDirectory) { app in
-                app.active.filter = q
-                app.active.askAI(q)
-            }
-            if matches.isEmpty { list = [(cmd: ask, enabled: true)] } else { list.append((cmd: ask, enabled: true)) }
+        let ask = CommandCatalog["askAI"]
+        if aiProvider != 0, ask.canRun(in: context), q.split(separator: " ").count >= 2 {
+            list.append(Result(cmd: ask, title: "Search with AI: \(q)", enabled: true, text: q))
         }
         return list
     }
@@ -118,10 +41,11 @@ struct CommandPalette: View {
     private func run(_ i: Int) {
         let list = results
         guard list.indices.contains(i), list[i].enabled else { return }
-        let cmd = list[i].cmd
+        let result = list[i]
+        let context = CommandContext(app: app, text: result.text, dropStack: app.paletteDropStackSelection)
         app.showPalette = false
         DispatchQueue.main.async {
-            if cmd.canRun(in: app) { cmd.run(app) }
+            result.cmd.perform(in: context)
         }
     }
 
@@ -150,7 +74,7 @@ struct CommandPalette: View {
                     ScrollView {
                         VStack(spacing: 0) {
                             ForEach(Array(list.enumerated()), id: \.element.cmd.id) { i, r in
-                                row(r.cmd, enabled: r.enabled, selected: i == index)
+                                row(r, selected: i == index)
                                     .id(r.cmd.id)
                                     .onTapGesture { run(i) }
                             }
@@ -198,9 +122,11 @@ struct CommandPalette: View {
         }
     }
 
-    private func row(_ cmd: AppCommand, enabled: Bool, selected: Bool) -> some View {
-        HStack(spacing: 0) {
-            Text(cmd.title)
+    private func row(_ result: Result, selected: Bool) -> some View {
+        let cmd = result.cmd
+        let enabled = result.enabled
+        return HStack(spacing: 0) {
+            Text(result.title)
                 .font(.system(size: 14 * s))
                 .foregroundStyle(enabled ? Color.primary : Color.primary.opacity(0.35))
             Spacer(minLength: 12)

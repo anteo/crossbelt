@@ -12,6 +12,20 @@ struct ContentView: View {
         NSApp.appearance = value == 0 ? NSAppearance(named: .aqua) : (value == 1 ? NSAppearance(named: .darkAqua) : nil)
     }
 
+    private var windowShortcutAliases: some View {
+        let context = CommandContext(app: app)
+        return ForEach(CommandCatalog.all) { command in
+            ForEach(command.shortcuts.filter { $0.scope == .window }, id: \.text) { binding in
+                Button(command.title) { command.perform(in: CommandContext(app: app)) }
+                    .keyboardShortcut(binding.keyboardShortcut)
+                    .disabled(!command.canRun(in: context))
+            }
+        }
+        .opacity(0)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
     var body: some View {
         @Bindable var model = app
         let pane = app.active
@@ -102,33 +116,7 @@ struct ContentView: View {
         .navigationTitle(pane.title)
         .toolbar(removing: .sidebarToggle)
         .background(NativeToolbarRemover(trigger: "\(app.sidebarVisibility)"))
-        .background {
-            // Keyboard shortcuts (the toolbar buttons are drawn by CustomToolbar).
-            Group {
-                Button("Back") { app.active.goBack() }.keyboardShortcut(.leftArrow, modifiers: .command)
-                Button("Forward") { app.active.goForward() }.keyboardShortcut(.rightArrow, modifiers: .command)
-                Button("Back ") { app.active.goBack() }.keyboardShortcut("[", modifiers: .command)
-                Button("Forward ") { app.active.goForward() }.keyboardShortcut("]", modifiers: .command)
-                Button("Enclosing") { app.active.goUp() }.keyboardShortcut(.upArrow, modifiers: .command)
-                Button("Hidden") { app.active.toggleHidden() }
-                    .keyboardShortcut(".", modifiers: [.command, .shift])
-                    .disabled(!PaneCommandRequirement.directory(.list).allows(app))
-                Button("Reload") { app.reloadActivePane() }.keyboardShortcut("r", modifiers: [.command, .option])
-                if app.showTransfers {
-                    Button("Close Transfers") { app.showTransfers = false }.keyboardShortcut(.escape, modifiers: [])
-                } else if app.showPalette {
-                    Button("Close Palette") { app.dismissFileOverlay(\.showPalette) }.keyboardShortcut(.escape, modifiers: [])
-                } else if app.showGoTo {
-                    Button("Close Go to Folder") { app.dismissFileOverlay(\.showGoTo) }.keyboardShortcut(.escape, modifiers: [])
-                } else if app.showSearchPopup {
-                    Button("Close Search") { app.dismissFileOverlay(\.showSearchPopup) }.keyboardShortcut(.escape, modifiers: [])
-                } else if app.showShortcuts {
-                    Button("Close Shortcuts") { app.showShortcuts = false }.keyboardShortcut(.escape, modifiers: [])
-                }
-            }
-            .opacity(0)
-            .allowsHitTesting(false)
-        }
+        .background { windowShortcutAliases }
         .sheet(item: Binding<FileOperationPrompt?>(
             get: {
                 if let failure = app.undoFailure { return .history(failure.attemptID) }
@@ -212,13 +200,13 @@ struct PaneContainer: View {
         let group = app.groups[index]
         let pane = group.current
         VStack(alignment: .leading, spacing: 0) {
-            if group.tabs.count > 1 { TabStrip(group: group) }
+            if group.tabs.count > 1 { TabStrip(app: app, group: group) }
             FileListView(
                 pane: pane,
                 app: app,
                 isActive: app.dual && app.activeIndex == index,
                 isBesideSidebar: index == 0 && app.sidebarVisibility != .detailOnly,
-                onNewTab: { group.newTab() }
+                onNewTab: { CommandCatalog["newTab"].perform(in: CommandContext(app: app, sourcePane: group.current)) }
             )
             .id(pane.id)
         }
@@ -230,6 +218,7 @@ struct PaneContainer: View {
 }
 
 struct TabStrip: View {
+    let app: AppModel
     let group: PaneGroup
     @AppStorage("textSize") private var textSize = 1
 
@@ -240,11 +229,11 @@ struct TabStrip: View {
                 HStack(spacing: 6) {
                     Text(name).lineLimit(1)
                     if group.tabs.count > 1 {
-                        Button { group.close(at: i) } label: {
+                        Button { CommandCatalog["closeTab"].perform(in: CommandContext(app: app, sourcePane: group.current, tab: tab)) } label: {
                             Image(systemName: "xmark").font(.caption2)
                         }
                         .buttonStyle(.plain)
-                        .help("Close Tab")
+                        .help(CommandCatalog["closeTab"].title)
                     }
                 }
                 .padding(.horizontal, 8)
@@ -253,13 +242,15 @@ struct TabStrip: View {
                 .background(i == group.selected ? Color.primary.opacity(0.12) : Color.clear,
                             in: RoundedRectangle(cornerRadius: 6))
                 .contentShape(Rectangle())
-                .onTapGesture { group.selected = i }
+                .onTapGesture { CommandCatalog["selectTab"].perform(in: CommandContext(app: app, sourcePane: group.current, tab: tab)) }
             }
-            Button { group.newTab() } label: { Image(systemName: "plus") }
+            Button { CommandCatalog["newTab"].perform(in: CommandContext(app: app, sourcePane: group.current)) } label: {
+                Image(systemName: "plus")
+            }
                 .buttonStyle(.plain)
                 .focusEffectDisabled()
                 .padding(.horizontal, 6)
-                .help("New Tab")
+                .help(CommandCatalog["newTab"].title)
             Spacer()
         }
         .font(.system(size: 12 * UIScale.value(textSize)))

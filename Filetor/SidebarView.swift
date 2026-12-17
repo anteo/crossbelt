@@ -51,9 +51,7 @@ struct SidebarView: View {
     private var hiddenSections: Set<String> { Set(hiddenRaw.split(separator: ",").map(String.init)) }
 
     private func setHidden(_ title: String, _ hidden: Bool) {
-        var set = hiddenSections
-        if hidden { set.insert(title) } else { set.remove(title) }
-        hiddenRaw = set.sorted().joined(separator: ",")
+        CommandCatalog["sidebarSection"].perform(in: CommandContext(app: app, text: title, flag: hidden))
     }
 
     /// Right-click anywhere in the sidebar: tick the sections to show.
@@ -64,10 +62,8 @@ struct SidebarView: View {
                 set: { setHidden(item.id, !$0) }))
         }
         Divider()
-        Button("Sidebar Settings…") {
-            app.settingsPage = SettingsPage.window
-            app.showSettings = true
-        }
+        let command = CommandCatalog["sidebarSettings"]
+        Button(command.title) { command.perform(in: CommandContext(app: app)) }
     }
 
     /// Saved section order; unknown names are dropped and missing ones appended.
@@ -229,7 +225,7 @@ struct SidebarView: View {
                 .lineLimit(1)
             Spacer(minLength: 0)
             if e.ejectable, let p = e.place {
-                Button { app.eject(p.url) } label: {
+                Button { CommandCatalog["eject"].perform(in: CommandContext(app: app, targetURL: p.url)) } label: {
                     Image(systemName: "eject.fill")
                         .font(.system(size: 10 * s))
                         .foregroundStyle(Color.primary.opacity(0.5))
@@ -244,11 +240,9 @@ struct SidebarView: View {
         .contentShape(Rectangle())
         .onTapGesture {
             if let p = e.place {
-                app.active.navigate(to: p.url)
+                CommandCatalog["open"].perform(in: CommandContext(app: app, targetURL: p.url))
             } else {
-                if !(app.active.location is NetworkPane) {
-                    app.active.openLocation(NetworkPane(browser: app.network))
-                }
+                CommandCatalog["browseNetwork"].perform(in: CommandContext(app: app))
             }
         }
         .onDrag {
@@ -399,7 +393,7 @@ struct SidebarView: View {
                         .lineLimit(1)
                     Spacer(minLength: 0)
                     if ejectURLs.contains(p.url) {
-                        Button { app.eject(p.url) } label: {
+                        Button { CommandCatalog["eject"].perform(in: CommandContext(app: app, targetURL: p.url)) } label: {
                             Image(systemName: "eject.fill")
                                 .font(.system(size: 10 * s))
                                 .foregroundStyle(Color.primary.opacity(0.5))
@@ -413,7 +407,7 @@ struct SidebarView: View {
                 .background(RoundedRectangle(cornerRadius: 7).fill(on ? Color.primary.opacity(0.09) : Color.clear))
                 .contentShape(Rectangle())
                 .onTapGesture {
-                    app.active.navigate(to: p.url)
+                    CommandCatalog["open"].perform(in: CommandContext(app: app, targetURL: p.url))
                 }
                 .modifier(FavoriteRowModifier(enabled: isFavorites, url: p.url, app: app, dragging: $draggingFavorite,
                                               card: dragCard(p.name), onDragStart: watchDragEnd))
@@ -449,7 +443,7 @@ struct SidebarView: View {
                 .padding(.horizontal, 8)
                 .padding(.vertical, 5 * s)
                 .contentShape(Rectangle())
-                .onTapGesture { app.openNewSavedSearch() }
+                .onTapGesture { CommandCatalog["savedSearch"].perform(in: CommandContext(app: app)) }
                 ForEach(store.items) { search in
                     let on = app.active.savedSearchID == search.id
                     HStack(spacing: 8 * s) {
@@ -468,18 +462,13 @@ struct SidebarView: View {
                     .background(RoundedRectangle(cornerRadius: 7).fill(on ? Color.primary.opacity(0.09) : Color.clear))
                     .contentShape(Rectangle())
                     .onTapGesture {
-                        if on {
-                            app.active.clearTag()
-                            app.active.load()
-                        } else {
-                            app.active.showSaved(search)
-                        }
+                        CommandCatalog["showSavedSearch"].perform(in: CommandContext(app: app, savedSearch: search))
                     }
                     .contextMenu {
-                        Button("Edit…") { app.savedSearchDialog = search }
-                        Button("Remove from Sidebar") {
-                            if on { app.active.clearTag(); app.active.load() }
-                            store.remove(search.id)
+                        let context = CommandContext(app: app, savedSearch: search)
+                        ForEach(["editSavedSearch", "removeSavedSearch"], id: \.self) { id in
+                            let command = CommandCatalog[id]
+                            Button(command.title) { command.perform(in: context) }
                         }
                     }
                 }
@@ -508,17 +497,12 @@ struct SidebarView: View {
                     .background(RoundedRectangle(cornerRadius: 7).fill(on ? Color.primary.opacity(0.09) : Color.clear))
                     .contentShape(Rectangle())
                     .onTapGesture {
-                        if on {
-                            // Second click on the selected tag leaves the tag view.
-                            app.active.clearTag()
-                            app.active.load()
-                        } else {
-                            app.active.showTag(tag.name)
-                        }
+                        CommandCatalog["browseTag"].perform(in: CommandContext(app: app, text: tag.name))
                     }
                     .contextMenu {
                         if tag.color == nil {
-                            Button("Remove from Sidebar") { store.remove(tag.name) }
+                            let command = CommandCatalog["removeSidebarTag"]
+                            Button(command.title) { command.perform(in: CommandContext(app: app, text: tag.name)) }
                         }
                     }
                 }
@@ -528,7 +512,6 @@ struct SidebarView: View {
 
     @State private var dropTargeted = false
     @State private var dropStackFocused = false
-    @State private var dropStackSelectAllRequest = 0
 
     private func dropStack(maximumListHeight: CGFloat) -> some View {
         let urls = app.dropStack
@@ -537,10 +520,8 @@ struct SidebarView: View {
             urls: urls, scale: s, themedFolders: themedFolders, tint: FolderTint(folderColor),
             selectionColor: AccentStore.shared.customColor,
             maximumHeight: maximumListHeight, focusRequest: app.dropStackFocusRequest,
-            selectAllRequest: dropStackSelectAllRequest, onTab: app.focusActivePane,
-            onTransfer: app.transferIntoActivePane,
-            onFocusChange: { dropStackFocused = $0 },
-            onRemove: { removed in app.dropStack.removeAll { removed.contains($0) } }
+            selectAllRequest: app.dropStackSelectAllRequest,
+            app: app, onFocusChange: { dropStackFocused = $0 }
         )
 
         return VStack(spacing: 8 * s) {
@@ -605,8 +586,9 @@ struct SidebarView: View {
 
     private var dropStackActions: some View {
         HStack(spacing: 6) {
-            Button("Select All") { dropStackSelectAllRequest += 1 }
-            Button("Clear") { app.dropStack.removeAll() }
+            let select = CommandCatalog["selectAll"]
+            Button(select.title) { select.perform(in: CommandContext(app: app, dropStack: app.dropStack)) }
+            Button("Clear") { CommandCatalog["clearDropStack"].perform(in: CommandContext(app: app)) }
         }
         .buttonStyle(.plain)
     }
@@ -636,7 +618,8 @@ struct FavoriteRowModifier<Card: View>: ViewModifier {
                 }
                 .onDrop(of: [.fileURL, .text], delegate: FavoriteRowDropDelegate(url: url, dragging: $dragging, app: app))
                 .contextMenu {
-                    Button("Remove from Favorites") { app.favorites.remove(url) }
+                    let command = CommandCatalog["removeFavorite"]
+                    Button(command.title) { command.perform(in: CommandContext(app: app, targetURL: url)) }
                 }
         } else {
             content
