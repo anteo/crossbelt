@@ -64,7 +64,11 @@ struct FiletorCommands: Commands {
                 let center = NSMutableParagraphStyle()
                 center.alignment = .center
                 credits.addAttribute(.paragraphStyle, value: center, range: NSRange(location: 0, length: credits.length))
-                NSApp.orderFrontStandardAboutPanel(options: [.credits: credits])
+                NSApp.orderFrontStandardAboutPanel(options: [
+                    .applicationVersion: UpdateChecker.installedVersionLabel,
+                    .version: "",
+                    .credits: credits,
+                ])
             }
         }
         CommandGroup(replacing: .undoRedo) {

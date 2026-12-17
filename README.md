@@ -133,7 +133,7 @@ Type what you need in the search field, for example "VectorCraft and Illustrator
 
 ## Download
 
-Download the latest `Filetor.zip` from [Releases](https://github.com/davidpraznik/Filetor/releases), unzip it and move Filetor to Applications.
+Download the latest `Filetor.zip` from [Releases](https://github.com/anteo/filetor/releases/latest), unzip it and move Filetor to Applications.
 
 ### Opening a downloaded build
 

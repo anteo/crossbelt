@@ -39,7 +39,7 @@ def require_ancestor(base, head, message):
 
 
 def release_notes(source, version, tag):
-    pattern = "v*-build.*"
+    pattern = "v[0-9]*.[0-9]*.[0-9]*+[0-9]*"
     if output("git", "tag", "--merged", source, "--list", pattern):
         previous = output("git", "describe", "--tags", "--abbrev=0", "--match", pattern, source)
     else:
@@ -90,13 +90,13 @@ def release():
     version = setting(project, "MARKETING_VERSION", r"[0-9]+\.[0-9]+\.[0-9]+")
     previous_build = int(setting(project, "CURRENT_PROJECT_VERSION", r"[0-9]+"))
     subject = output("git", "log", "-1", "--format=%s", head)
-    resuming = subject == f"chore(release): prepare Filetor {version} build {previous_build}"
-    tag_prefix = f"v{version}-build."
+    resuming = subject == f"chore(release): prepare Filetor {version}+{previous_build}"
+    tag_prefix = f"v{version}+"
     used_builds = output("git", "tag", "--list", f"{tag_prefix}*").splitlines()
     used_numbers = [int(tag[len(tag_prefix):]) for tag in used_builds if tag[len(tag_prefix):].isdigit()]
     build = previous_build if resuming else max([previous_build, *used_numbers]) + 1
-    title = f"Filetor {version} (build {build})"
-    tag = f"{tag_prefix}{build}"
+    title = f"{version}+{build}"
+    tag = f"v{title}"
     existing_tag = output("git", "tag", "--list", tag)
     if existing_tag and (not resuming or output("git", "rev-parse", f"{tag}^{{commit}}") != head):
         raise SystemExit(f"{tag} already points to another release. Update local before retrying.")
@@ -124,7 +124,7 @@ def release():
         updated = BUILD_SETTING.sub(rf"\g<1>{build}\2", project)
         PROJECT.write_text(updated, encoding="utf-8")
         try:
-            run("git", "commit", "--only", "-m", f"chore(release): prepare Filetor {version} build {build}", "--", str(PROJECT))
+            run("git", "commit", "--only", "-m", f"chore(release): prepare Filetor {title}", "--", str(PROJECT))
         except (subprocess.CalledProcessError, KeyboardInterrupt):
             if output("git", "rev-parse", "HEAD") == head and PROJECT.read_text(encoding="utf-8") == updated:
                 PROJECT.write_text(project, encoding="utf-8")
@@ -140,7 +140,7 @@ def release():
             "--title", title, "--notes-file", "-", input=notes)
     upload_options = ["--clobber"] if existing_release else []
     run("gh", "release", "upload", tag, str(ARCHIVE), "--repo", REPO, *upload_options)
-    run("gh", "release", "edit", tag, "--repo", REPO, "--draft=false")
+    run("gh", "release", "edit", tag, "--repo", REPO, "--draft=false", "--latest")
 
 
 if __name__ == "__main__":

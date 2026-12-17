@@ -269,12 +269,9 @@ struct SettingsSheet: View {
         .frame(width: width)
     }
 
-    /// "Filetor 0.1.1 · © 2026 David Praznik", read from the app's Info (Xcode target > Info).
     private var aboutLine: String {
-        let info = Bundle.main.infoDictionary ?? [:]
-        let version = info["CFBundleShortVersionString"] as? String ?? "?"
-        let copyright = info["NSHumanReadableCopyright"] as? String ?? ""
-        return "Filetor \(version)" + (copyright.isEmpty ? "" : " · \(copyright)")
+        let copyright = Bundle.main.infoDictionary?["NSHumanReadableCopyright"] as? String ?? ""
+        return "Filetor \(app.updater.installed)" + (copyright.isEmpty ? "" : " · \(copyright)")
     }
 
     // MARK: Pages

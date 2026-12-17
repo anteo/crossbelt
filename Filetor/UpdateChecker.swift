@@ -10,7 +10,43 @@ final class UpdateChecker {
         case failed(String)
     }
 
-    static let repo = "davidpraznik/Filetor"
+    private struct Version {
+        let major: Int
+        let minor: Int
+        let patch: Int
+        let build: Int
+
+        init?(_ value: String) {
+            let fields = value.split(separator: "+", omittingEmptySubsequences: false)
+            guard fields.count == 2, let build = Int(fields[1]), build > 0 else { return nil }
+            let components = fields[0].split(separator: ".", omittingEmptySubsequences: false)
+            guard components.count == 3,
+                  let major = Int(components[0]), major >= 0,
+                  let minor = Int(components[1]), minor >= 0,
+                  let patch = Int(components[2]), patch >= 0 else { return nil }
+            self.major = major
+            self.minor = minor
+            self.patch = patch
+            self.build = build
+            guard label == value else { return nil }
+        }
+
+        var label: String { "\(major).\(minor).\(patch)+\(build)" }
+
+        func isNewer(than other: Version) -> Bool {
+            (major, minor, patch, build) > (other.major, other.minor, other.patch, other.build)
+        }
+    }
+
+    static let repo = "anteo/filetor"
+    private static let installedVersion: Version? = {
+        let info = Bundle.main.infoDictionary
+        guard let version = info?["CFBundleShortVersionString"] as? String,
+              let build = info?["CFBundleVersion"] as? String else { return nil }
+        return Version("\(version)+\(build)")
+    }()
+    static var installedVersionLabel: String { installedVersion?.label ?? "?" }
+
     var state: State = .idle
     /// Set once per new version by an automatic check. Drives the "update available" dialog.
     var promptVersion: String?
@@ -23,9 +59,7 @@ final class UpdateChecker {
         return false
     }
 
-    var installed: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0"
-    }
+    var installed: String { Self.installedVersionLabel }
 
     @MainActor
     func check(automatic: Bool = false) async {
@@ -45,6 +79,10 @@ final class UpdateChecker {
         // A background re-check keeps showing a known update instead of flickering to "Checking…".
         let previous = state
         if !isAvailable { state = .checking }
+        guard let installed = Self.installedVersion else {
+            state = .failed("Could not read the installed version.")
+            return
+        }
         guard let api = URL(string: "https://api.github.com/repos/\(Self.repo)/releases/latest") else { return }
         do {
             var req = URLRequest(url: api)
@@ -55,17 +93,17 @@ final class UpdateChecker {
                 return
             }
             guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let tag = json["tag_name"] as? String else {
+                  let tag = json["tag_name"] as? String, tag.hasPrefix("v"),
+                  let latest = Version(String(tag.dropFirst())) else {
                 state = isAvailable ? previous : .failed("Could not read the latest release.")
                 return
             }
-            let latest = tag.hasPrefix("v") ? String(tag.dropFirst()) : tag
             let page = (json["html_url"] as? String).flatMap(URL.init(string:)) ?? URL(string: "https://github.com/\(Self.repo)/releases")!
-            if latest.compare(installed, options: .numeric) == .orderedDescending {
-                state = .available(version: latest, url: page)
-                if automatic, UserDefaults.standard.string(forKey: "lastPromptedUpdate") != latest {
-                    UserDefaults.standard.set(latest, forKey: "lastPromptedUpdate")
-                    promptVersion = latest
+            if latest.isNewer(than: installed) {
+                state = .available(version: latest.label, url: page)
+                if automatic, UserDefaults.standard.string(forKey: "lastPromptedUpdate") != latest.label {
+                    UserDefaults.standard.set(latest.label, forKey: "lastPromptedUpdate")
+                    promptVersion = latest.label
                 }
             } else {
                 state = .upToDate
