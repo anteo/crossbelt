@@ -139,7 +139,8 @@ struct FileTableView: NSViewRepresentable {
             // Reloading while a name is being edited would end the edit, so it waits until the edit is over.
             if c.renaming {
                 c.needsReload = true
-            } else if !settingsChanged, renameRequest == nil, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+            } else if pane.treeActive, !settingsChanged, renameRequest == nil,
+                      !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
                       let change = Coordinator.blockChange(from: oldItems, to: items) {
                 // A folder was opened or closed in place: its rows slide in or out instead of the list jumping.
                 c.animate(change)
@@ -937,6 +938,12 @@ class PaneTableView: NSTableView, PaneContentResponder {
         if heightChanged { rowHeight = height }
         if stripesChanged { usesAlternatingRowBackgroundColors = striped }
         if heightChanged || stripesChanged { needsDisplay = true }
+    }
+
+    override func reloadData() {
+        super.reloadData()
+        // A shorter list exposes part of the background that used to be covered by rows.
+        if usesAlternatingRowBackgroundColors { needsDisplay = true }
     }
 
     @discardableResult
