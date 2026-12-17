@@ -44,7 +44,7 @@ struct FolderTint: Equatable {
 }
 
 /// Folders that get a coloured glass icon with a symbol. The theme is chosen by the folder name.
-enum FolderTheme: CaseIterable {
+nonisolated enum FolderTheme: CaseIterable, Sendable {
     case documents, downloads, desktop, pictures, music, movies, designs, code, publicShare, applications
     /// Any other folder: the same glass folder, without a symbol.
     case plain
@@ -73,7 +73,7 @@ enum FolderTheme: CaseIterable {
     }
 
     /// Light colour (glass tint) and dark colour (back of the folder).
-    fileprivate func colors(tint: FolderTint) -> (light: NSColor, dark: NSColor) {
+    @MainActor fileprivate func colors(tint: FolderTint) -> (light: NSColor, dark: NSColor) {
         func c(_ hex: Int) -> NSColor {
             NSColor(deviceRed: CGFloat((hex >> 16) & 255) / 255, green: CGFloat((hex >> 8) & 255) / 255, blue: CGFloat(hex & 255) / 255, alpha: 1)
         }
@@ -98,10 +98,11 @@ enum FolderTheme: CaseIterable {
 enum ThemedFolderIcon {
     private static let cache = NSCache<NSString, NSImage>()
 
-    private static let linkCache = NSCache<NSString, NSNumber>()
+    // NSCache supports access from multiple threads.
+    nonisolated(unsafe) private static let linkCache = NSCache<NSString, NSNumber>()
 
     /// Whether an alias or symbolic link points to a folder.
-    static func linksToFolder(_ url: URL) -> Bool {
+    nonisolated static func linksToFolder(_ url: URL) -> Bool {
         let key = url.path as NSString
         if let hit = linkCache.object(forKey: key) { return hit.boolValue }
         var target: URL?
@@ -116,7 +117,7 @@ enum ThemedFolderIcon {
     }
 
     /// The glass look for an item, or nil for files and apps. Aliases of folders get the arrow badge.
-    static func style(for item: FileItem) -> (theme: FolderTheme, link: Bool)? {
+    nonisolated static func style(for item: FileItem) -> (theme: FolderTheme, link: Bool)? {
         if item.isPackage { return nil }
         if item.isLink, linksToFolder(item.url) { return (FolderTheme(folderName: item.name) ?? .plain, true) }
         if item.isDirectory { return (FolderTheme(folderName: item.name) ?? .plain, false) }

@@ -10,6 +10,9 @@ final class PaneModel: Identifiable {
     var iconSelectionCursor = FileSelectionCursor()
     private var folder: FolderContents
     var currentURL: URL { folder.url }
+    private(set) var pathRoot = FolderPathRoot.placeholder(for: URL(filePath: "/", directoryHint: .isDirectory))
+    @ObservationIgnored private var pathRootCandidate: URL?
+    @ObservationIgnored private var pathRootTask: Task<Void, Never>?
     var items: [FileItem] { folder.items }
     var errorMessage: String? { folder.error }
     var isAwaitingFolder: Bool { folder.signature == nil && folder.error == nil }
@@ -265,6 +268,7 @@ final class PaneModel: Identifiable {
         folderLocation = folders
         location = folders
         folder = FolderContents(url: url ?? FileManager.default.homeDirectoryForCurrentUser)
+        updatePathRoot()
         load()
     }
 
@@ -332,6 +336,7 @@ final class PaneModel: Identifiable {
     private func replaceFolder(with url: URL) {
         navigationGeneration += 1
         folder = FolderContents(url: url)
+        updatePathRoot()
         selection.removeAll()
         children.removeAll()
         loading.removeAll()
@@ -341,6 +346,19 @@ final class PaneModel: Identifiable {
         searchResults.removeAll()
         foldersScanned = 0
         resetFileViewState()
+    }
+
+    private func updatePathRoot() {
+        let candidate = FolderPathRoot.candidate(for: currentURL)
+        guard candidate != pathRootCandidate else { return }
+        pathRootCandidate = candidate
+        pathRootTask?.cancel()
+        pathRoot = FolderPathRoot.placeholder(for: candidate)
+        pathRootTask = Task { [weak self] in
+            let root = await Task.detached(priority: .utility) { FolderPathRoot.read(candidate) }.value
+            guard !Task.isCancelled, let self else { return }
+            self.pathRoot = root
+        }
     }
 
     private func reveal(_ url: URL) {

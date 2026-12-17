@@ -11,7 +11,9 @@ class PaneLocation {
     var canGoForward: Bool { !forwardStack.isEmpty }
 
     func title(in pane: PaneModel) -> String {
-        pane.tagFilter ?? CloudLocation.title(for: pane.currentURL)
+        if let tag = pane.tagFilter { return tag }
+        return pane.currentURL.standardizedFileURL.path == pane.pathRoot.url.standardizedFileURL.path
+            ? pane.pathRoot.name : pane.currentURL.lastPathComponent
     }
 
     func canGoUp(in pane: PaneModel) -> Bool { pane.currentURL.path != "/" }

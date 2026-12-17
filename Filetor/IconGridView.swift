@@ -183,14 +183,31 @@ enum PaneIconGridLayout {
 
 /// Loads file-specific icons outside view construction. Large icons can also show Quick Look previews.
 struct PaneFileIcon: View {
-    let item: FileItem
+    private let item: FileItem?
+    private let url: URL
     let side: CGFloat
-    var preview = false
-    var large = false
+    private let preview: Bool
+    private let large: Bool
 
     @AppStorage("themedFolders") private var themedFolders = false
     @AppStorage("folderColor") private var folderColor = "multi"
     @State private var image: NSImage?
+
+    init(item: FileItem, side: CGFloat, preview: Bool = false, large: Bool = false) {
+        self.item = item
+        url = item.url
+        self.side = side
+        self.preview = preview
+        self.large = large
+    }
+
+    init(folder: URL, side: CGFloat) {
+        item = nil
+        url = folder
+        self.side = side
+        preview = false
+        large = false
+    }
 
     var body: some View {
         let tint = FolderTint(folderColor)
@@ -198,26 +215,32 @@ struct PaneFileIcon: View {
             if let image {
                 Image(nsImage: image).resizable().interpolation(.high)
             } else {
-                Image(systemName: item.isDirectory ? "folder" : "doc")
+                Image(systemName: item?.isDirectory == false ? "doc" : "folder")
                     .font(.system(size: side * 0.65))
                     .foregroundStyle(.secondary)
             }
         }
         .frame(width: side, height: side)
         .accessibilityHidden(true)
-        .task(id: IconRequest(url: item.url, side: side, preview: preview, themed: themedFolders, tint: tint)) {
+        .task(id: IconRequest(url: url, side: side, preview: preview, themed: themedFolders, tint: tint)) {
             await load(tint: tint)
         }
     }
 
     private func load(tint: FolderTint) async {
-        if themedFolders, let style = ThemedFolderIcon.style(for: item) {
-            image = ThemedFolderIcon.image(style.theme, side: side, glyph: large ? true : nil,
-                                          link: style.link, tint: tint)
-            return
+        if themedFolders {
+            let style = await Task.detached(priority: .utility) { [item, url] in
+                ThemedFolderIcon.style(for: item ?? FileItem(url: url))
+            }.value
+            guard !Task.isCancelled else { return }
+            if let style {
+                let glyph: Bool? = item == nil ? false : large ? true : nil
+                image = ThemedFolderIcon.image(style.theme, side: side, glyph: glyph, link: style.link, tint: tint)
+                return
+            }
         }
 
-        let url = item.url
+        let url = self.url
         let backing = NSScreen.main?.backingScaleFactor ?? 2
         let pixels = side * backing
         let bitmap = await Task.detached(priority: .utility) { () -> CGImage? in
@@ -229,7 +252,7 @@ struct PaneFileIcon: View {
         guard !Task.isCancelled else { return }
         image = bitmap.map { NSImage(cgImage: $0, size: NSSize(width: side, height: side)) }
 
-        guard preview, !item.isDirectory else { return }
+        guard preview, item?.isDirectory == false else { return }
         let step = (side / 16).rounded(.up) * 16
         let request = QLThumbnailGenerator.Request(fileAt: url, size: CGSize(width: step, height: step),
                                                    scale: backing, representationTypes: .thumbnail)

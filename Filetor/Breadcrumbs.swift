@@ -77,20 +77,10 @@ struct FolderPaneHeader: View {
     let status: String?
     let scale: CGFloat
     let onNewTab: () -> Void
-    @AppStorage("themedFolders") private var themedFolders = false
-    @AppStorage("folderColor") private var folderColor = "multi"
     @State private var contentWidth: CGFloat = 0
     @State private var viewWidth: CGFloat = 0
 
     private var s: CGFloat { scale }
-
-    private func crumbIcon(_ url: URL) -> NSImage {
-        _ = folderColor
-        if themedFolders, let style = ThemedFolderIcon.style(for: FileItem(url: url)) {
-            return ThemedFolderIcon.image(style.theme, side: 15 * s, glyph: false, link: style.link)
-        }
-        return NSWorkspace.shared.icon(forFile: url.path)
-    }
 
     /// Shows the end of a long path, or the start when everything fits. Runs again whenever the pane is resized,
     /// so an offset from an earlier, narrower layout never sticks.
@@ -102,28 +92,6 @@ struct FolderPaneHeader: View {
                 proxy.scrollTo("end", anchor: .trailing)
             }
         }
-    }
-
-    /// Mounted volume (under /Volumes) the pane is in, if any. Its crumbs start at the volume, not at the boot disk.
-    private var volumeRoot: URL? {
-        let parts = pane.currentURL.standardizedFileURL.pathComponents
-        guard parts.count >= 3, parts[1] == "Volumes" else { return nil }
-        let v = URL(filePath: "/Volumes/" + parts[2])
-        // The boot disk shows up as a symlink in /Volumes; treat it as the normal root.
-        if (try? v.resourceValues(forKeys: [.isSymbolicLinkKey]))?.isSymbolicLink == true { return nil }
-        return v
-    }
-
-    private var root: (url: URL, name: String, icon: String, ejectable: Bool) {
-        if let cloud = CloudLocation.containing(pane.currentURL) {
-            return (cloud.url, cloud.name, cloud.icon, false)
-        }
-        if let volume = volumeRoot {
-            let local = (try? volume.resourceValues(forKeys: [.volumeIsLocalKey]))?.volumeIsLocal ?? true
-            let icon = local ? "externaldrive" : "externaldrive.connected.to.line.below"
-            return (volume, volume.lastPathComponent, icon, true)
-        }
-        return (URL(filePath: "/"), FileManager.default.displayName(atPath: "/"), "internaldrive", false)
     }
 
     private func crumbs(from base: URL) -> [URL] {
@@ -169,7 +137,7 @@ struct FolderPaneHeader: View {
     }
 
     var body: some View {
-        let location = root
+        let location = pane.pathRoot
         PaneHeaderBar(scale: scale, onNewTab: onNewTab) {
             Button { pane.navigate(to: location.url) } label: {
                 Image(systemName: location.icon)
@@ -213,10 +181,7 @@ struct FolderPaneHeader: View {
                             Button { pane.navigate(to: url) } label: {
                                 HStack(spacing: 5 * s) {
                                     if index > 0 {
-                                        Image(nsImage: crumbIcon(url))
-                                            .resizable()
-                                            .interpolation(.high)
-                                            .frame(width: 15 * s, height: 15 * s)
+                                        PaneFileIcon(folder: url, side: 15 * s)
                                     }
                                     Text(index == 0 ? name : url.lastPathComponent)
                                         .lineLimit(1)
@@ -250,6 +215,44 @@ struct FolderPaneHeader: View {
     }
 }
 
+nonisolated struct FolderPathRoot: Sendable {
+    let url: URL
+    let name: String
+    let icon: String
+    let ejectable: Bool
+
+    private static let systemURL = URL(filePath: "/", directoryHint: .isDirectory)
+
+    static func candidate(for url: URL) -> URL {
+        if let provider = CloudLocation.rootCandidate(for: url) { return provider }
+        let parts = url.standardizedFileURL.pathComponents
+        if parts.count >= 3, parts[1] == "Volumes" {
+            return URL(filePath: "/Volumes/" + parts[2], directoryHint: .isDirectory)
+        }
+        return systemURL
+    }
+
+    static func placeholder(for candidate: URL) -> Self {
+        if candidate == systemURL { return Self(url: systemURL, name: "/", icon: "internaldrive", ejectable: false) }
+        let icon = candidate.path.hasPrefix("/Volumes/") ? "externaldrive" : "cloud"
+        return Self(url: candidate, name: candidate.lastPathComponent, icon: icon, ejectable: false)
+    }
+
+    static func read(_ candidate: URL) -> Self {
+        if candidate.path.hasPrefix("/Volumes/") {
+            let values = try? candidate.resourceValues(forKeys: [.isSymbolicLinkKey, .volumeIsLocalKey])
+            // The boot volume can appear under /Volumes as a link to the system root.
+            if values?.isSymbolicLink != true {
+                let icon = values?.volumeIsLocal == false ? "externaldrive.connected.to.line.below" : "externaldrive"
+                return Self(url: candidate, name: candidate.lastPathComponent, icon: icon, ejectable: true)
+            }
+        } else if candidate != systemURL,
+                  let cloud = CloudLocation.all().first(where: { $0.url.standardizedFileURL.path == candidate.path }) {
+            return Self(url: cloud.url, name: cloud.name, icon: cloud.icon, ejectable: false)
+        }
+        return Self(url: systemURL, name: FileManager.default.displayName(atPath: "/"), icon: "internaldrive", ejectable: false)
+    }
+}
 
 /// iCloud Drive and cloud provider folders with friendly names. One provider with one account is just "Google Drive";
 /// with several accounts the account is added, e.g. "Google Drive (name@example.com)".
@@ -258,17 +261,18 @@ nonisolated struct CloudLocation: Sendable {
     let icon: String
     let url: URL
 
+    private static let home = FileManager.default.homeDirectoryForCurrentUser
+    private static let iCloud = home.appending(path: "Library/Mobile Documents/com~apple~CloudDocs", directoryHint: .isDirectory)
+    private static let storage = home.appending(path: "Library/CloudStorage", directoryHint: .isDirectory)
+
     func canListContents() -> Bool {
         (try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil)) != nil
     }
 
     static func all() -> [CloudLocation] {
         let fm = FileManager.default
-        let home = fm.homeDirectoryForCurrentUser
         var out: [CloudLocation] = []
-        let icloud = home.appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs")
-        if fm.fileExists(atPath: icloud.path) { out.append(CloudLocation(name: "iCloud Drive", icon: "icloud", url: icloud)) }
-        let storage = home.appendingPathComponent("Library/CloudStorage")
+        if fm.fileExists(atPath: iCloud.path) { out.append(CloudLocation(name: "iCloud Drive", icon: "icloud", url: iCloud)) }
         let dirs = (try? fm.contentsOfDirectory(at: storage, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
         for url in dirs.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
             let n = url.lastPathComponent
@@ -285,20 +289,11 @@ nonisolated struct CloudLocation: Sendable {
         return out
     }
 
-    /// The provider folder that contains the given location, if any.
-    static func containing(_ location: URL) -> CloudLocation? {
+    static func rootCandidate(for location: URL) -> URL? {
         let path = location.standardizedFileURL.path
-        guard path.contains("/Library/CloudStorage/") || path.contains("/Library/Mobile Documents/com~apple~CloudDocs") else { return nil }
-        return all().first { path == $0.url.standardizedFileURL.path || path.hasPrefix($0.url.standardizedFileURL.path + "/") }
-    }
-
-    /// Title of a folder: the provider name for a cloud provider's own folder, otherwise the folder name.
-    static func title(for url: URL) -> String {
-        let last = url.lastPathComponent
-        guard last.hasPrefix("GoogleDrive-") || last.hasPrefix("OneDrive-") || last.hasPrefix("Dropbox") || last == "com~apple~CloudDocs",
-              let c = containing(url), c.url.standardizedFileURL.path == url.standardizedFileURL.path else {
-            return (last.isEmpty || last == "/") ? FileManager.default.displayName(atPath: "/") : last
-        }
-        return c.name
+        if path == iCloud.path || path.hasPrefix(iCloud.path + "/") { return iCloud }
+        let prefix = storage.path + "/"
+        guard path.hasPrefix(prefix), let provider = path.dropFirst(prefix.count).split(separator: "/").first else { return nil }
+        return storage.appending(path: String(provider), directoryHint: .isDirectory)
     }
 }
