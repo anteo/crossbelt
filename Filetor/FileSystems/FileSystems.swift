@@ -24,6 +24,14 @@ nonisolated struct FileReference: Hashable, Sendable {
         return path.count > 1 && path.hasSuffix("/") ? String(path.dropLast()) : path
     }
 
+    var directoryURL: URL {
+        guard !url.isFileURL, !url.hasDirectoryPath, var parts = URLComponents(url: url, resolvingAgainstBaseURL: true) else { return url }
+        parts.percentEncodedPath += "/"
+        return parts.url ?? url
+    }
+
+    var parentDirectory: URL { FileReference(url.deletingLastPathComponent()).directoryURL }
+
     func sameLocation(as other: URL) -> Bool {
         guard let root, root == FileReference(other).root else { return false }
         return path == FileReference(other).path

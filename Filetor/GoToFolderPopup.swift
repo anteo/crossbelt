@@ -43,16 +43,10 @@ nonisolated enum GoToInput {
         return nil
     }
 
-    static func directoryURL(_ url: URL) -> URL {
-        guard !url.isFileURL, !url.hasDirectoryPath, var parts = URLComponents(url: url, resolvingAgainstBaseURL: true) else { return url }
-        parts.percentEncodedPath += "/"
-        return parts.url ?? url
-    }
-
     static func entry(at url: URL, using fileSystems: FileSystems) async -> FileItem? {
         if let item = try? await fileSystems.item(at: url) { return item }
         guard !url.isFileURL, !url.hasDirectoryPath, !Task.isCancelled else { return nil }
-        return try? await fileSystems.item(at: directoryURL(url))
+        return try? await fileSystems.item(at: FileReference(url).directoryURL)
     }
 }
 
@@ -134,7 +128,7 @@ struct GoToFolderPopup: View {
     private var split: (dir: URL, prefix: String) {
         guard let url = input.location else { return (app.active.currentURL, "") }
         if url.hasDirectoryPath { return (url, "") }
-        return (GoToInput.directoryURL(url.deletingLastPathComponent()), url.lastPathComponent)
+        return (FileReference(url).parentDirectory, url.lastPathComponent)
     }
 
     private var directoryQuery: DirectoryQuery? {
@@ -278,7 +272,7 @@ struct GoToFolderPopup: View {
             }
             pane.navigate(to: result.url)
         } else {
-            pane.navigate(to: GoToInput.directoryURL(result.url.deletingLastPathComponent()), selecting: result.url)
+            pane.navigate(to: FileReference(result.url).parentDirectory, selecting: result.url)
         }
         close()
     }

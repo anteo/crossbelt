@@ -143,7 +143,27 @@ func waitForPane(_ condition: () -> Bool) async throws -> Bool {
     #expect(systems.unregister(remote.root))
     #expect(!systems.handles(remote.root))
     #expect(!app.openFileSystem(MemoryProvider("connected-provider"), in: pane))
+    pane.goForward()
     #expect(pane.currentURL == previous)
+}
+
+@Test @MainActor func goingUpFromAContainerReturnsToItsBackingFile() async throws {
+    let remote = MemoryProvider("container-storage")
+    let folder = await remote.seed("documents")
+    let archiveFile = await remote.seed("documents/archive", data: Data([1]))
+    let container = MemoryProvider("opened-container", permissions: [.list, .read, .copy])
+    let systems = FileSystems(additional: [remote])
+    let app = AppModel(fileSystems: systems)
+    let pane = app.active
+
+    try #require(app.openFileSystem(container, backedBy: archiveFile, in: pane))
+    #expect(pane.canGoUp)
+    pane.goUp()
+    #expect(pane.currentURL == folder)
+    let revealed = try await waitForPane { pane.selection == [archiveFile] }
+    #expect(revealed)
+    pane.navigate(to: remote.root)
+    #expect(!pane.canGoUp)
 }
 
 @Test @MainActor func manuallyCalculatedSizesAppearInTheActiveColumnAndAreClearedOnReload() async throws {

@@ -16,7 +16,7 @@ class PaneLocation {
             ? pane.pathRoot.name : pane.currentURL.lastPathComponent
     }
 
-    func canGoUp(in pane: PaneModel) -> Bool { pane.currentURL.path != "/" }
+    func canGoUp(in pane: PaneModel) -> Bool { enclosingFolder(in: pane) != nil }
 
     func recordNavigation(from url: URL) {
         backStack.append(url)
@@ -24,21 +24,35 @@ class PaneLocation {
     }
 
     func goBack(in pane: PaneModel) {
-        guard let previous = backStack.popLast() else { return }
-        forwardStack.append(pane.currentURL)
-        pane.restoreFolder(to: previous)
+        while let previous = backStack.popLast() {
+            guard pane.fileSystems.handles(previous) else { continue }
+            forwardStack.append(pane.currentURL)
+            pane.restoreFolder(to: previous)
+            return
+        }
     }
 
     func goForward(in pane: PaneModel) {
-        guard let next = forwardStack.popLast() else { return }
-        backStack.append(pane.currentURL)
-        pane.restoreFolder(to: next)
+        while let next = forwardStack.popLast() {
+            guard pane.fileSystems.handles(next) else { continue }
+            backStack.append(pane.currentURL)
+            pane.restoreFolder(to: next)
+            return
+        }
     }
 
     func goUp(in pane: PaneModel) {
-        guard canGoUp(in: pane) else { return }
-        let child = pane.currentURL
-        pane.navigate(to: child.deletingLastPathComponent(), selecting: child)
+        guard let (folder, child) = enclosingFolder(in: pane) else { return }
+        pane.navigate(to: folder, selecting: child)
+    }
+
+    private func enclosingFolder(in pane: PaneModel) -> (URL, URL)? {
+        let current = FileReference(pane.currentURL)
+        let child = current.path == "/" ? pane.fileSystems.backingItem(for: current.url) : current.url
+        guard let child else { return nil }
+        let parent = FileReference(child).parentDirectory
+        guard pane.fileSystems.allows(.list, at: parent) else { return nil }
+        return (parent, child)
     }
 
     func reload(in pane: PaneModel) { pane.reloadDisplayedContent() }
