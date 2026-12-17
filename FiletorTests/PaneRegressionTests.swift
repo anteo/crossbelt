@@ -22,6 +22,8 @@ func waitForPane(_ condition: () -> Bool) async throws -> Bool {
     pane.viewMode = 0
     pane.navigate(to: root)
     other.navigate(to: root)
+    let bothPanesLoaded = try await waitForPane { !pane.isAwaitingFolder && !other.isAwaitingFolder }
+    try #require(bothPanesLoaded)
     app.newFolder()
 
     let editorRequested = try await waitForPane { app.renameRequest(in: pane) != nil }
@@ -70,7 +72,11 @@ func waitForPane(_ condition: () -> Bool) async throws -> Bool {
     let right = Task { await other.watchDirectory(rightWatch) }
     defer { left.cancel(); right.cancel() }
     let bothPanesRefreshed = try await waitForPane { pane.items.map(\.name) == ["666"] && other.items.map(\.name) == ["666"] }
-    #expect(bothPanesRefreshed)
+    try #require(bothPanesRefreshed)
+    let renamedFolder = try #require(pane.items.first?.url)
+    #expect(pane.selection == [renamedFolder])
+    #expect(pane.folderToReveal == renamedFolder)
+    #expect(other.selection.isEmpty)
 }
 
 @Test @MainActor func dropDestinationsFollowTheWorkingColumnAndAnExplicitFolder() throws {

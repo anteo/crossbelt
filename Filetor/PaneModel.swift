@@ -20,6 +20,12 @@ final class PaneModel: Identifiable {
     var isOpening: Bool { isAwaitingFolder && folder.showsProgress }
     private(set) var navigationGeneration = 0
     var selection = Set<URL>()
+    private struct RenameSelection {
+        let request: PaneRenameRequest
+        let destination: FileReference
+        var succeeded = false
+    }
+    @ObservationIgnored private var renameSelection: RenameSelection?
     private var enclosingFolderSelection: URL?
     var folderToReveal: URL? {
         guard let enclosingFolderSelection, selection.contains(enclosingFolderSelection) else { return nil }
@@ -297,6 +303,7 @@ final class PaneModel: Identifiable {
     private func resetFileViewState() {
         columns.reset()
         iconSelectionCursor.reset()
+        renameSelection = nil
     }
 
     var isFolderLocation: Bool { location === folderLocation }
@@ -498,6 +505,22 @@ final class PaneModel: Identifiable {
         let parent = url.deletingLastPathComponent()
         guard let fileDirectory, FileReference(parent).sameLocation(as: fileDirectory) else { return }
         selection = [url]
+    }
+
+    func trackRenameSelection(_ request: PaneRenameRequest, newName: String) {
+        guard request.belongs(to: self), fileContent == .folder, selection.contains(request.url) else { return }
+        let parent = FileReference(request.url).parentDirectory
+        let destination = parent.appending(path: newName, directoryHint: request.url.hasDirectoryPath ? .isDirectory : .notDirectory)
+        renameSelection = RenameSelection(request: request, destination: FileReference(destination))
+    }
+
+    func finishRenameSelection(_ request: PaneRenameRequest, succeeded: Bool) {
+        guard renameSelection?.request == request else { return }
+        if succeeded, request.belongs(to: self), fileContent == .folder, selection.contains(request.url) {
+            renameSelection?.succeeded = true
+        } else {
+            renameSelection = nil
+        }
     }
 
     // MARK: Tags
@@ -841,12 +864,38 @@ final class PaneModel: Identifiable {
         startFolderSizes()
     }
 
-    private func retainSelection(in directory: URL, items: [FileItem]) {
-        guard !selection.isEmpty else { return }
+    func retainSelection(in directory: URL, items: [FileItem], onlyThisDirectory: Bool = false) {
+        guard !selection.isEmpty else {
+            renameSelection = nil
+            return
+        }
         let parent = FileReference(directory)
-        let present = Set(items.map { $0.reference.path })
-        let surviving = selection.filter { url in
-            !parent.sameLocation(as: url.deletingLastPathComponent()) || present.contains(FileReference(url).path)
+        var surviving: Set<URL>
+        if onlyThisDirectory {
+            surviving = selection.intersection(items.map(\.url))
+        } else {
+            let present = Set(items.map { $0.reference.path })
+            surviving = selection.filter { url in
+                !parent.sameLocation(as: url.deletingLastPathComponent()) || present.contains(FileReference(url).path)
+            }
+        }
+        if let pending = renameSelection, parent.sameLocation(as: pending.request.url.deletingLastPathComponent()) {
+            let original = pending.request.url
+            if !pending.request.belongs(to: self) || !selection.contains(original) {
+                renameSelection = nil
+            } else if pending.succeeded, let item = items.first(where: { pending.destination.sameLocation(as: $0.url) }) {
+                surviving.remove(original)
+                surviving.insert(item.url)
+                enclosingFolderSelection = item.url
+                if viewMode == 1 { iconSelectionCursor.reset(to: item.url) }
+                if viewMode == 2 { columns.selectionCursor.reset(to: item.url) }
+                renameSelection = nil
+            } else if pending.succeeded, !surviving.contains(original) {
+                renameSelection = nil
+            } else {
+                // A background read can see the rename before its completion reaches the pane.
+                surviving.insert(original)
+            }
         }
         if surviving != selection { selection = surviving }
     }

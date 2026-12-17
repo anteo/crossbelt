@@ -243,8 +243,7 @@ final class FileColumnState {
         listings[request] = listing
         reconcileBranch(in: request.url, items: listing.items, pane: pane)
         if directory(at: pane.currentURL) == request.url {
-            let surviving = pane.selection.intersection(listing.items.map(\.url))
-            if surviving != pane.selection { pane.selection = surviving }
+            pane.retainSelection(in: request.url, items: listing.items, onlyThisDirectory: true)
         }
     }
 

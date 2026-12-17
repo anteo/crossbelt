@@ -859,16 +859,26 @@ final class AppModel {
 
     @ObservationIgnored private var renameRunning = false
 
-    func applyBatchRename(_ pairs: [(URL, String)]) {
+    func applyBatchRename(_ pairs: [(URL, String)], inlineRequest: PaneRenameRequest? = nil) {
         guard pairs.contains(where: { $0.0.lastPathComponent != $0.1 }) else { return }
         guard !renameRunning else { alert = "A rename is already in progress."; return }
+        let pane = active
+        if let inlineRequest, let (_, name) = pairs.first {
+            pane.trackRenameSelection(inlineRequest, newName: name)
+        }
         renameRunning = true
-        Task {
+        Task { [weak pane] in
+            let succeeded: Bool
             do {
                 if let undo = try await fileSystems.rename(pairs) {
                     pushUndo("Rename", retryOnFailure: true, work: undo)
                 }
-            } catch { alert = "Rename failed: \(error.localizedDescription)" }
+                succeeded = true
+            } catch {
+                succeeded = false
+                alert = "Rename failed: \(error.localizedDescription)"
+            }
+            if let inlineRequest { pane?.finishRenameSelection(inlineRequest, succeeded: succeeded) }
             renameRunning = false
             if pairs.count == 1 { refreshParents(of: pairs.map(\.0)) }
             else { refresh() }
@@ -881,7 +891,7 @@ final class AppModel {
         let url = request.url
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, name != url.lastPathComponent else { return }
-        applyBatchRename([(url, name)])
+        applyBatchRename([(url, name)], inlineRequest: request)
     }
 
     /// Files dropped onto a pane or folder (from the other pane, Drop Stack, Finder).
