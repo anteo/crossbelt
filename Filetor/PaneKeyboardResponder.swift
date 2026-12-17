@@ -17,7 +17,13 @@ struct PaneKeyboardResponder: NSViewRepresentable {
 
     func updateNSView(_ view: KeyView, context: Context) {
         view.handle = handle
-        view.fileCommands.target = { fileCommandTarget }
+        let generation = pane.navigationGeneration
+        let mode = pane.viewMode
+        view.fileCommands.target = {
+            guard pane.isCurrentFileView(generation, mode: mode) else { return nil }
+            return fileCommandTarget
+        }
+        view.fileCommands.registerPreview(for: pane)
         view.fileCommands.reloadPreview()
         view.paneFocus.update(app: app, pane: pane, view: view)
     }

@@ -35,7 +35,7 @@ enum ToolCatalog {
         ToolDef(id: "swap", title: "Swap Panes", symbol: "arrow.left.arrow.right", needsDual: true,
                 run: { $0.swapPanes() }),
         ToolDef(id: "quickLook", title: "Quick Look", symbol: "eye", requirement: .fileSelection,
-                run: { $0.quickLook($0.activeFileSelection) }),
+                run: { $0.toggleQuickLook() }),
         ToolDef(id: "hidden", title: "Hidden Files", symbol: "eye.slash", requirement: .fileDirectory,
                 isOn: { $0.active.showHidden }, run: { $0.active.toggleHidden() }),
         ToolDef(id: "newFolder", title: "New Folder", symbol: "folder.badge.plus", requirement: .fileDirectory,

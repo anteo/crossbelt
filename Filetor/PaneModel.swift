@@ -172,6 +172,7 @@ final class PaneModel: Identifiable {
         return visibleFiles.filter { selection.contains($0.url) }
     }
     var contentFocusRequest = 0
+    @ObservationIgnored weak var previewCommands: FilePaneCommands?
     var showHidden = UserDefaults.standard.bool(forKey: "showHidden") {
         didSet {
             if showHidden != oldValue {

@@ -465,14 +465,9 @@ final class AppModel {
         transfers.start(items: items, move: false)
     }
 
-    func quickLook(_ urls: Set<URL>) {
-        guard !urls.isEmpty else { return }
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: "/usr/bin/qlmanage")
-        p.arguments = ["-p"] + urls.map(\.path).sorted()
-        p.standardOutput = FileHandle.nullDevice
-        p.standardError = FileHandle.nullDevice
-        try? p.run()
+    func toggleQuickLook() {
+        let pane = active
+        pane.previewCommands?.previewFromToolbar(in: pane)
     }
 
     func touch(_ urls: Set<URL>) {

@@ -36,8 +36,18 @@ final class FilePaneCommands: NSObject, QLPreviewPanelDataSource, QLPreviewPanel
         target?()?.pane.selectedFiles() ?? []
     }
 
+    func registerPreview(for pane: PaneModel) {
+        guard target?()?.pane === pane else { return }
+        pane.previewCommands = self
+    }
+
+    func previewFromToolbar(in pane: PaneModel) {
+        guard responder?.window != nil, target?()?.pane === pane else { return }
+        perform(.preview, focusPreviewResponder: true)
+    }
+
     @discardableResult
-    func perform(_ action: Action) -> Bool {
+    func perform(_ action: Action, focusPreviewResponder: Bool = false) -> Bool {
         guard let target = target?(), let drop = FilePaneDrop(app: target.app, pane: target.pane),
               target.app.canFocusContent(of: target.pane) else { return false }
         switch action {
@@ -52,7 +62,7 @@ final class FilePaneCommands: NSObject, QLPreviewPanelDataSource, QLPreviewPanel
         case .rename:
             target.app.beginRename(Set(selectedFiles.map(\.url)), in: target.pane)
         case .preview:
-            togglePreview(target.app)
+            togglePreview(target.app, focusResponder: focusPreviewResponder)
         }
         return true
     }
@@ -115,7 +125,7 @@ final class FilePaneCommands: NSObject, QLPreviewPanelDataSource, QLPreviewPanel
         panel.reloadData()
     }
 
-    private func togglePreview(_ app: AppModel) {
+    private func togglePreview(_ app: AppModel, focusResponder: Bool) {
         if app.spacePreview != nil {
             app.spacePreview = nil
             return
@@ -128,6 +138,10 @@ final class FilePaneCommands: NSObject, QLPreviewPanelDataSource, QLPreviewPanel
         if files.count == 1, let file = files.first, file.expandable || ArchiveKind.isArchive(file.url) {
             app.spacePreview = file.url
         } else if !files.isEmpty {
+            if focusResponder {
+                // Quick Look finds its data source through the file view's responder chain.
+                guard let responder, responder.window?.makeFirstResponder(responder) == true else { return }
+            }
             QLPreviewPanel.shared().makeKeyAndOrderFront(nil)
         }
     }

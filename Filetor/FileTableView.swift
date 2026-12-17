@@ -165,6 +165,7 @@ struct FileTableView: NSViewRepresentable {
                 table.scrollRowToVisible(row)
             }
         }
+        (table as? QLTableView)?.fileCommands.registerPreview(for: pane)
         table.paneFocus.update(app: app, pane: pane, view: table)
     }
 
