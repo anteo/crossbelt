@@ -10,8 +10,14 @@ struct ColumnsView: View, FilePaneCommandTarget {
 
     private typealias FolderRequest = FileColumnState.FolderRequest
     private var columns: FileColumnState { pane.columns }
-    private var roots: [URL] { columns.roots(at: pane.currentURL) }
-    private var commandDirectory: URL { columns.directory(at: pane.currentURL) }
+    private var showsFolders: Bool { pane.fileContent == .folder }
+    private var commandDirectory: URL { pane.fileDirectory ?? pane.currentURL }
+    private var roots: [URL] { showsFolders ? columns.roots(at: pane.currentURL) : [commandDirectory] }
+    private var activeColumn: Int { showsFolders ? columns.activeColumn : 0 }
+
+    private func items(in column: Int) -> [FileItem] {
+        showsFolders ? columns.items(in: column, of: pane) : pane.visibleFiles()
+    }
 
     func setFileSelection(_ urls: Set<URL>) {
         pane.selection = urls
@@ -21,12 +27,12 @@ struct ColumnsView: View, FilePaneCommandTarget {
     var body: some View {
         let folders = roots
         let generation = pane.navigationGeneration
-        let listings = folders.indices.map { columns.items(in: $0, of: pane) }
+        let listings = folders.indices.map { items(in: $0) }
         let directory = commandDirectory
         let drop = FilePaneDrop(app: app, directory: directory) {
             pane.isCurrentFileView(generation, mode: 2) && pane.fileDirectory == directory
         }
-        PaneColumns(count: folders.count, scale: scale, revealIndex: columns.activeColumn,
+        PaneColumns(count: folders.count, scale: scale, revealIndex: activeColumn,
                     fileDrop: drop, pane: pane,
                     onEmptyClick: { clearSelection() }) { index in
             let request = FolderRequest(url: folders[index], showHidden: pane.showHidden)
@@ -49,16 +55,16 @@ struct ColumnsView: View, FilePaneCommandTarget {
             return pane.isCurrentFileView(generation, mode: 2)
                 && currentRoots.indices.contains(index) && currentRoots[index] == directory
         }
-        let isCurrent = index == columns.activeColumn
+        let isCurrent = index == activeColumn
         let position = isCurrent ? columns.selectionCursor.position : columns.picked[index]
         let scrollTarget = position ?? (index == 0 ? pane.folderToReveal : nil)
         return PaneColumnList(scrollTarget: scrollTarget, onEmptyClick: { clearSelection(in: index) },
                               fileDrop: FilePaneDrop(app: app, directory: directory, isCurrent: isCurrentView), pane: pane) {
             ForEach(items) { item in
                 let activelySelected = isCurrent && pane.selection.contains(item.url)
-                let onPath = (!isCurrent || pane.selection.isEmpty) && columns.picked[index] == item.url
+                let onPath = showsFolders && (!isCurrent || pane.selection.isEmpty) && columns.picked[index] == item.url
                 PaneColumnRow(name: item.name, scale: scale, selected: activelySelected || onPath,
-                              showsDisclosure: item.isDirectory, selectionIsActive: activelySelected && app.active === pane) {
+                              showsDisclosure: showsFolders && item.isDirectory, selectionIsActive: activelySelected && app.active === pane) {
                     PaneFileIcon(item: item, side: 17 * scale)
                 }
                 .id(item.id)
@@ -72,7 +78,7 @@ struct ColumnsView: View, FilePaneCommandTarget {
                         fileDrop: FilePaneDrop(app: app, directory: item.isDirectory ? item.url : directory, isCurrent: isCurrentView),
                         isCurrent: isCurrentView,
                         makeMenu: {
-                            if columns.activeColumn == index && pane.selection.contains(item.url) { focus() }
+                            if activeColumn == index && pane.selection.contains(item.url) { focus() }
                             else { select(item, in: index, ordered: items) }
                             return FileContextMenu.make(app: app, pane: pane, items: pane.selectedFiles())
                         }
@@ -86,7 +92,7 @@ struct ColumnsView: View, FilePaneCommandTarget {
         }
         .overlay {
             let error = index == 0 ? pane.errorMessage : columns.listings[request]?.error
-            if let error {
+            if showsFolders, let error {
                 ContentUnavailableView("Cannot open folder", systemImage: "lock", description: Text(error))
                     .allowsHitTesting(false)
             }
@@ -95,11 +101,12 @@ struct ColumnsView: View, FilePaneCommandTarget {
 
     private func clearSelection(in column: Int? = nil) {
         focus()
+        pane.selection.removeAll()
+        columns.selectionCursor.reset()
+        guard showsFolders else { return }
         if let column {
             columns.activeColumn = column
         }
-        pane.selection.removeAll()
-        columns.selectionCursor.reset()
         columns.picked = columns.picked.filter { index, url in columns.chain.indices.contains(index) && columns.chain[index] == url }
     }
 
@@ -111,25 +118,28 @@ struct ColumnsView: View, FilePaneCommandTarget {
             return
         }
 
-        let selection = column == columns.activeColumn
+        let selection = column == activeColumn
             ? Set(pane.selectedFiles(in: items).map(\.url))
             : columns.picked[column].map { Set([$0]) } ?? []
-        if column != columns.activeColumn { columns.selectionCursor.reset(to: columns.picked[column]) }
+        if column != activeColumn { columns.selectionCursor.reset(to: columns.picked[column]) }
         if selectsRange {
             guard let range = columns.selectionCursor.extend(to: item.url, in: selection, ordered: items) else { return }
             applyRange(range, in: column)
         } else {
             pane.selection = columns.selectionCursor.toggle(item.url, in: selection, ordered: items)
-            columns.trimBranch(after: column)
-            columns.picked[column] = columns.selectionCursor.position
+            if showsFolders {
+                columns.trimBranch(after: column)
+                columns.picked[column] = columns.selectionCursor.position
+            }
         }
-        columns.activeColumn = column
+        if showsFolders { columns.activeColumn = column }
     }
 
     private func applyRange(_ range: Set<URL>, in column: Int) {
+        pane.selection = range
+        guard showsFolders else { return }
         if range.count > 1 || columns.selectionCursor.position != columns.picked[column] { columns.trimBranch(after: column) }
         columns.picked[column] = columns.selectionCursor.position
-        pane.selection = range
     }
 
     private func focus() {
@@ -137,16 +147,17 @@ struct ColumnsView: View, FilePaneCommandTarget {
     }
 
     private func choose(_ item: FileItem, in column: Int) {
+        pane.selection = [item.url]
+        columns.selectionCursor.reset(to: item.url)
+        guard showsFolders else { return }
         columns.trimBranch(after: column, opening: item.isDirectory ? item.url : nil)
         columns.picked[column] = item.url
         columns.activeColumn = column
-        pane.selection = [item.url]
-        columns.selectionCursor.reset(to: item.url)
     }
 
     private func handleKey(_ event: NSEvent) -> Bool {
         guard let key = PaneNavigationKey(event) else { return false }
-        let column = min(columns.activeColumn, roots.count - 1)
+        let column = min(activeColumn, roots.count - 1)
         let extending = event.modifierFlags.contains(.shift)
         if extending && key != .down && key != .up { return false }
         switch key {
@@ -157,7 +168,7 @@ struct ColumnsView: View, FilePaneCommandTarget {
             pane.selection = parent.map { Set([$0]) } ?? []
             columns.selectionCursor.reset(to: parent)
         case .right:
-            guard pane.selectedFiles(ordered: false).count <= 1, let selected = columns.picked[column] else { return false }
+            guard showsFolders, pane.selectedFiles(ordered: false).count <= 1, let selected = columns.picked[column] else { return false }
             if !roots.indices.contains(column + 1) {
                 guard let folder = columns.items(in: column, of: pane).first(where: { $0.url == selected && $0.isDirectory }) else { return false }
                 choose(folder, in: column)
@@ -173,11 +184,13 @@ struct ColumnsView: View, FilePaneCommandTarget {
                 columns.selectionCursor.reset()
             }
         case .down, .up:
-            let entries = columns.items(in: column, of: pane)
+            let entries = items(in: column)
             let step = key == .down ? 1 : -1
             guard let selected = columns.selectionCursor.move(in: entries, by: step, extending: extending, selection: pane.selection),
                   let position = columns.selectionCursor.position else { return true }
-            if extending {
+            if !showsFolders {
+                pane.selection = selected
+            } else if extending {
                 applyRange(selected, in: column)
             } else if (selected != pane.selection || position != columns.picked[column]),
                       let item = entries.first(where: { $0.url == position }) {
@@ -281,13 +294,12 @@ final class FileColumnState {
         guard folders.indices.contains(column) else { return [] }
         let sorted: [FileItem]
         if column == 0 {
-            if pane.tagFilter != nil || pane.searchActive { return pane.visibleRootFiles(ordered: ordered) }
             sorted = ordered ? Self.columnOrder(pane.items) : pane.items
         } else {
             sorted = listings[FolderRequest(url: folders[column], showHidden: pane.showHidden)]?.items ?? []
         }
         let filter = pane.filter
-        guard column == activeColumn, !filter.isEmpty, pane.tagFilter == nil, !pane.searchActive else { return sorted }
+        guard column == activeColumn, !filter.isEmpty else { return sorted }
         return sorted.filter { $0.name.localizedCaseInsensitiveContains(filter) }
     }
 

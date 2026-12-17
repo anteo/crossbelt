@@ -73,7 +73,7 @@ struct FileListView: View {
 
     private var table: some View {
         tableContent.overlay {
-            if pane.isOpening {
+            if pane.fileContent == .folder, pane.isOpening {
                 VStack(spacing: 8) {
                     ProgressView().controlSize(.small)
                     Text("Opening folder…")
@@ -117,10 +117,10 @@ struct FileListView: View {
             themed: themedFolders,
             tint: FolderTint(folderColor),
             loading: pane.loading,
-            showFolder: pane.searchActive || pane.tagFilter != nil
+            showFolder: pane.fileContent != .folder
         )
         .overlay {
-            if let msg = pane.errorMessage {
+            if pane.fileContent == .folder, let msg = pane.errorMessage {
                 ContentUnavailableView("Cannot open folder", systemImage: "lock", description: Text(msg))
             }
         }
@@ -134,7 +134,7 @@ struct FileListView: View {
     }
 
     private var statusText: String {
-        if pane.viewMode == 2, pane.tagFilter == nil, !pane.searchActive, pane.columns.isLoading(in: pane) {
+        if pane.viewMode == 2, pane.fileContent == .folder, pane.columns.isLoading(in: pane) {
             return "Loading…"
         }
         let items = pane.visibleFiles(ordered: false)
@@ -145,7 +145,7 @@ struct FileListView: View {
             return (pane.tagSearching ? "Searching, " : "") + results + (selectionStatus(selected).map { ", " + $0 } ?? "")
         }
         if pane.searchActive {
-            let n = pane.searchResults.count
+            let n = items.count
             let results = n == 1 ? "1 result" : "\(n.formatted()) results"
             let folders = pane.foldersScanned.formatted()
             let progress = pane.searching ? "\(results), searching (\(folders) folders)" : "\(results) in \(folders) folders"

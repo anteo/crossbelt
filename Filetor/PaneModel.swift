@@ -59,6 +59,7 @@ final class PaneModel: Identifiable {
     var searchResults: [FileItem] = []
     var searching = false
     var foldersScanned = 0
+    private var searchDirectory: URL?
     /// Name of the tag whose files are shown (a Spotlight search over the whole Mac), nil in a normal folder.
     var tagFilter: String?
     /// Set when the list shows a saved search (tagFilter then holds its name).
@@ -68,7 +69,14 @@ final class PaneModel: Identifiable {
     @ObservationIgnored private var tagTask: Task<Void, Never>?
     var title: String { location.title(in: self) }
     @ObservationIgnored private var searchTask: Task<Void, Never>?
-    var searchActive: Bool { tagFilter == nil && (aiQuery != nil || (searchSubfolders && !filter.isEmpty)) }
+    enum FileContent: Equatable { case folder, search, tags }
+
+    var fileContent: FileContent {
+        if tagFilter != nil { return .tags }
+        return aiQuery != nil || (searchSubfolders && !filter.isEmpty) ? .search : .folder
+    }
+
+    var searchActive: Bool { fileContent == .search }
     /// A search the AI turned from a sentence into filters. Searches all subfolders of the current folder.
     var aiQuery: AIQuery? { didSet { restartSearch() } }
     var aiAsking = false
@@ -82,6 +90,12 @@ final class PaneModel: Identifiable {
     /// Typing a sentence (two or more words) asks the AI after a short pause. A single word only filters by name.
     private func filterChanged() {
         aiDebounce?.cancel()
+        aiTask?.cancel()
+        aiAsking = false
+        aiMessage = nil
+        if aiQuery != nil { aiQuery = nil }
+        else if searchSubfolders { restartSearch() }
+
         let aiOn = UserDefaults.standard.integer(forKey: "aiProvider") != 0
         let words = filter.split(separator: " ").count
         if aiOn && words >= 2 {
@@ -90,34 +104,31 @@ final class PaneModel: Identifiable {
                 guard !Task.isCancelled, let self else { return }
                 self.askAI(self.filter)
             }
-        } else {
-            aiTask?.cancel()
-            aiAsking = false
-            aiMessage = nil
-            if aiQuery != nil { aiQuery = nil }
-            else if searchSubfolders { restartSearch() }
         }
     }
 
     func askAI(_ text: String) {
         let prompt = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !prompt.isEmpty else { return }
+        guard !prompt.isEmpty, let directory = fileDirectory else { return }
         aiDebounce?.cancel()
         aiTask?.cancel()
         aiAsking = true
         aiMessage = nil
         lastAsked = prompt
+        let generation = navigationGeneration
         aiTask = Task { [weak self] in
             let result = await AIStore.interpret(prompt)
             guard !Task.isCancelled, let self else { return }
+            self.aiAsking = false
+            guard self.navigationGeneration == generation else { return }
             switch result {
             case .success(let query):
                 SearchHistory.record(prompt)
+                self.searchDirectory = directory
                 self.aiQuery = query
             case .failure(let failure):
                 self.aiMessage = failure.message
             }
-            self.aiAsking = false
         }
     }
 
@@ -133,14 +144,20 @@ final class PaneModel: Identifiable {
     var viewMode = 0 {
         didSet { if viewMode != oldValue { resetFileViewState() } }
     }
+    private var browsingDirectory: URL { viewMode == 2 ? columns.directory(at: currentURL) : currentURL }
+
     var fileDirectory: URL? {
         guard isFolderLocation else { return nil }
-        return viewMode == 2 ? columns.directory(at: currentURL) : currentURL
+        switch fileContent {
+        case .folder: return browsingDirectory
+        case .search: return searchDirectory ?? browsingDirectory
+        case .tags: return currentURL
+        }
     }
 
     func visibleFiles(ordered: Bool = true) -> [FileItem] {
         guard isFolderLocation else { return [] }
-        return viewMode == 2
+        return viewMode == 2 && fileContent == .folder
             ? columns.items(in: columns.activeColumn, of: self, ordered: ordered)
             : visibleRootFiles(ordered: ordered)
     }
@@ -167,13 +184,12 @@ final class PaneModel: Identifiable {
     var canGoForward: Bool { location.canGoForward }
     var canGoUp: Bool { location.canGoUp(in: self) }
 
-    func visibleRootFiles(ordered shouldSort: Bool) -> [FileItem] {
+    private func visibleRootFiles(ordered shouldSort: Bool) -> [FileItem] {
         let visible: [FileItem]
-        if tagFilter != nil {
-            visible = filter.isEmpty ? tagResults : tagResults.filter { $0.name.localizedCaseInsensitiveContains(filter) }
-        } else {
-            visible = searchActive ? searchResults
-                : filter.isEmpty ? items : items.filter { $0.name.localizedCaseInsensitiveContains(filter) }
+        switch fileContent {
+        case .folder: visible = filter.isEmpty ? items : items.filter { $0.name.localizedCaseInsensitiveContains(filter) }
+        case .search: visible = searchResults
+        case .tags: visible = filter.isEmpty ? tagResults : tagResults.filter { $0.name.localizedCaseInsensitiveContains(filter) }
         }
         let top = shouldSort ? ordered(visible) : visible
         return treeActive && !expanded.isEmpty ? flatten(top, ordered: shouldSort) : top
@@ -310,6 +326,7 @@ final class PaneModel: Identifiable {
             if target == currentURL { load(selecting: child); return }
         }
         guard target != currentURL else {
+            if searchActive { clearAI() }
             if let child { reveal(child) }
             return
         }
@@ -342,6 +359,7 @@ final class PaneModel: Identifiable {
         childRequests.removeAll()
         sizeTask?.cancel()
         stopSearch()
+        searchDirectory = nil
         searchResults.removeAll()
         foldersScanned = 0
         resetFileViewState()
@@ -604,9 +622,20 @@ final class PaneModel: Identifiable {
         searchTask?.cancel()
         searchResults = []
         foldersScanned = 0
-        guard searchActive else { searching = false; return }
+        guard isFolderLocation, searchActive else {
+            if searchDirectory != nil {
+                navigationGeneration += 1
+                columns.selectionCursor.reset()
+            }
+            searchDirectory = nil
+            searching = false
+            return
+        }
+        navigationGeneration += 1
+        columns.selectionCursor.reset()
         searching = true
-        let root = currentURL.standardizedFileURL
+        let root = (searchDirectory ?? browsingDirectory).standardizedFileURL
+        searchDirectory = root
         let query = filter
         let ai = aiQuery
         let hidden = showHidden
