@@ -166,6 +166,27 @@ func waitForPane(_ condition: () -> Bool) async throws -> Bool {
     #expect(!pane.canGoUp)
 }
 
+@Test @MainActor func closingAProviderLeavesItsTabsAndClearsTheirProviderHistory() throws {
+    let remote = MemoryProvider("closing-provider")
+    let app = AppModel(fileSystems: FileSystems())
+    let pane = app.active
+    let previous = pane.currentURL
+    try #require(app.openFileSystem(remote, in: pane))
+    pane.goBack()
+    #expect(pane.canGoForward)
+    pane.goForward()
+    app.activeGroup.newTab()
+    let otherTab = app.active
+    #expect(otherTab.currentURL == remote.root)
+
+    #expect(app.closeFileSystem(at: remote.root))
+    #expect(!app.fileSystems.handles(remote.root))
+    #expect(pane.currentURL == previous)
+    #expect(FileReference(otherTab.currentURL).sameLocation(as: previous))
+    #expect(!pane.canGoForward)
+    #expect(!otherTab.canGoBack)
+}
+
 @Test @MainActor func manuallyCalculatedSizesAppearInTheActiveColumnAndAreClearedOnReload() async throws {
     let root = try temporaryDirectory()
     let fm = FileManager.default

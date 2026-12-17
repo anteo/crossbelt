@@ -23,6 +23,11 @@ class PaneLocation {
         forwardStack.removeAll()
     }
 
+    func forgetFileSystem(at root: URL) {
+        backStack.removeAll { FileReference($0).root == root }
+        forwardStack.removeAll { FileReference($0).root == root }
+    }
+
     func goBack(in pane: PaneModel) {
         while let previous = backStack.popLast() {
             guard pane.fileSystems.handles(previous) else { continue }

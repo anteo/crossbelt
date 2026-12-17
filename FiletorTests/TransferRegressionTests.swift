@@ -41,12 +41,14 @@ private actor GatedExportProvider: FileSystemProvider {
     }
 }
 
-@Test @MainActor func cancellingATransferReachesAnInFlightProviderRead() async throws {
+@Test(arguments: [false, true])
+@MainActor func stoppingATransferCancelsAnInFlightProviderRead(closeProvider: Bool) async throws {
     let started = AsyncStream<Void>.makeStream()
     let release = AsyncStream<Void>.makeStream()
     defer { release.continuation.finish() }
     let provider = GatedExportProvider(started: started.continuation, release: release.stream)
-    let manager = TransferManager(fileSystems: FileSystems(additional: [provider]))
+    let app = AppModel(fileSystems: FileSystems(additional: [provider]))
+    let manager = app.transfers
     let destination = try temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: destination) }
     let source = provider.root.appending(path: "document")
@@ -54,7 +56,11 @@ private actor GatedExportProvider: FileSystemProvider {
     manager.start(items: [(src: source, dstDir: destination)], move: false)
     let job = try #require(manager.jobs.first)
     for await _ in started.stream {}
-    manager.cancel(job)
+    if closeProvider {
+        #expect(app.closeFileSystem(at: provider.root))
+    } else {
+        manager.cancel(job)
+    }
 
     let finished = try await waitForPane { job.isFinished }
     try #require(finished)

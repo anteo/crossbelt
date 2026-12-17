@@ -344,6 +344,21 @@ final class PaneModel: Identifiable {
     func goUp() { location.goUp(in: self) }
     func reloadCurrentLocation() { location.reload(in: self) }
 
+    func fileSystemClosed(at root: URL, backedBy backingItem: URL?) {
+        if FileReference(currentURL).root == root {
+            if isFolderLocation, let backingItem,
+               fileSystems.allows(.list, at: FileReference(backingItem).parentDirectory) {
+                navigate(to: FileReference(backingItem).parentDirectory, selecting: backingItem)
+            } else if isFolderLocation {
+                goBack()
+            }
+            if FileReference(currentURL).root == root {
+                restoreFolder(to: FileManager.default.homeDirectoryForCurrentUser)
+            }
+        }
+        folderLocation.forgetFileSystem(at: root)
+    }
+
     func restoreFolder(to url: URL) {
         clearTag()
         replaceFolder(with: url)

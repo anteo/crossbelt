@@ -398,6 +398,21 @@ final class AppModel {
     }
 
     @discardableResult
+    func closeFileSystem(at root: URL) -> Bool {
+        let backingItem = fileSystems.backingItem(for: root)
+        guard fileSystems.unregister(root) else { return false }
+        for job in transfers.jobs where !job.isFinished && job.items.contains(where: {
+            FileReference($0.src).root == root || FileReference($0.dstDir).root == root
+        }) {
+            transfers.cancel(job)
+        }
+        for pane in groups.flatMap(\.tabs) {
+            pane.fileSystemClosed(at: root, backedBy: backingItem)
+        }
+        return true
+    }
+
+    @discardableResult
     func connect(_ destination: NetworkBrowser.Destination, in pane: PaneModel, fromGoTo: Bool = false) -> Bool {
         guard !fromGoTo || showGoTo else { return false }
         let session = fromGoTo ? goToSession : nil
