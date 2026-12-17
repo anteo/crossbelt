@@ -406,15 +406,27 @@ final class AppModel {
     func newFile() {
         let pane = active
         guard let directory = pane.fileDirectory else { return }
-        let url = FileTools.unique(directory.appending(path: "untitled"))
-        if FileManager.default.createFile(atPath: url.path, contents: nil) {
-            let steps = Self.createdSteps(url)
-            pushUndo("New File", retryOnFailure: true, undo: steps.undo, redo: steps.redo)
-            pane.addCreated(url)
-            beginRename([url], in: pane)
-            refresh(in: [directory.standardizedFileURL.path])
-        } else {
-            alert = "Could not create the file."
+        let generation = pane.navigationGeneration
+        Task { [weak self, weak pane] in
+            let result = await Task.detached(priority: .userInitiated) { () -> Result<FileMutationItem, Error> in
+                let url = FileTools.unique(directory.appending(path: "untitled", directoryHint: .notDirectory))
+                do {
+                    try Data().write(to: url, options: .withoutOverwriting)
+                    return .success(FileMutationItem(url))
+                } catch { return .failure(error) }
+            }.value
+            guard let self else { return }
+            switch result {
+            case .success(let item):
+                let steps = Self.createdSteps(item)
+                self.pushUndo("New File", retryOnFailure: true, undo: steps.undo, redo: steps.redo)
+                self.refresh(in: [directory.standardizedFileURL.path])
+                guard let pane, pane.navigationGeneration == generation, pane.fileDirectory == directory else { return }
+                pane.addCreated(item.url)
+                if self.active === pane { self.beginRename([item.url], in: pane) }
+            case .failure(let error):
+                self.alert = "Could not create the file: \(error.localizedDescription)"
+            }
         }
     }
 
@@ -559,7 +571,7 @@ final class AppModel {
         // The disk work runs off the main thread: an external disk that is waking up can take seconds,
         // and the window must stay usable meanwhile.
         Task { [weak self, weak pane] in
-            let result = await Task.detached(priority: .userInitiated) { () -> Result<URL, Error> in
+            let result = await Task.detached(priority: .userInitiated) { () -> Result<FileMutationItem, Error> in
                 let fm = FileManager.default
                 var name = "Untitled Folder"
                 var n = 2
@@ -570,29 +582,34 @@ final class AppModel {
                 let url = dir.appending(path: name, directoryHint: .isDirectory)
                 do {
                     try fm.createDirectory(at: url, withIntermediateDirectories: false)
-                    return .success(url)
+                    return .success(FileMutationItem(url))
                 } catch {
                     return .failure(error)
                 }
             }.value
-            guard let self, let pane else { return }
+            guard let self else { return }
             switch result {
             case .failure(let error):
                 self.alert = error.localizedDescription
-            case .success(let url):
-                let steps = Self.createdSteps(url)
+            case .success(let item):
+                let steps = Self.createdSteps(item)
                 self.pushUndo("New Folder", retryOnFailure: true, undo: steps.undo, redo: steps.redo)
                 self.refresh(in: [dir.standardizedFileURL.path])
-                guard pane.navigationGeneration == generation, pane.fileDirectory == dir else { return }
-                pane.addCreated(url)
-                if self.active === pane { self.beginRename([url], in: pane) }
+                guard let pane, pane.navigationGeneration == generation, pane.fileDirectory == dir else { return }
+                pane.addCreated(item.url)
+                if self.active === pane { self.beginRename([item.url], in: pane) }
             }
         }
     }
 
     /// Undo of a created item sends it to the Trash; redo takes it back out.
     static func createdSteps(_ url: URL) -> (undo: () -> String?, redo: () -> String?) {
-        var identity = FileObjectIdentity(at: url)
+        createdSteps(FileMutationItem(url))
+    }
+
+    private static func createdSteps(_ item: FileMutationItem) -> (undo: () -> String?, redo: () -> String?) {
+        let url = item.url
+        var identity = item.identity
         var trashed: URL?
         let undo: () -> String? = {
             do {
@@ -801,12 +818,12 @@ final class AppModel {
         if let renameRequest, !renameRequest.belongs(to: active) { self.renameRequest = nil }
     }
 
-    @ObservationIgnored private var batchRenameRunning = false
+    @ObservationIgnored private var renameRunning = false
 
     func applyBatchRename(_ pairs: [(URL, String)]) {
         guard pairs.contains(where: { $0.0.lastPathComponent != $0.1 }) else { return }
-        guard !batchRenameRunning else { alert = "A batch rename is already in progress."; return }
-        batchRenameRunning = true
+        guard !renameRunning else { alert = "A rename is already in progress."; return }
+        renameRunning = true
         Task {
             let result = await Task.detached(priority: .userInitiated) { () -> (plan: BatchRenamePlan?, error: String?) in
                 do {
@@ -817,12 +834,13 @@ final class AppModel {
                     return (nil, error.localizedDescription)
                 }
             }.value
-            batchRenameRunning = false
+            renameRunning = false
             if let plan = result.plan {
                 pushUndo("Rename", retryOnFailure: true, undo: { plan.perform(undo: true) }, redo: { plan.perform() })
             }
             if let error = result.error { alert = "Rename failed: \(error)" }
-            refresh()
+            if pairs.count == 1 { refreshParents(of: pairs.map(\.0)) }
+            else { refresh() }
         }
     }
 
@@ -832,37 +850,7 @@ final class AppModel {
         let url = request.url
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, name != url.lastPathComponent else { return }
-        guard !name.contains("/") else { alert = "A name cannot contain \"/\"."; return }
-        let dest = url.deletingLastPathComponent().appending(path: name)
-        if FileManager.default.fileExists(atPath: dest.path) {
-            alert = "\"\(name)\" already exists."
-            return
-        }
-        do {
-            let identity = FileObjectIdentity(at: url)
-            try FileObjectIdentity.require(identity, at: url)
-            try FileManager.default.moveItem(at: url, to: dest)
-            pushUndo("Rename", retryOnFailure: true, undo: {
-                if FileManager.default.fileExists(atPath: url.path) { return "\"\(url.lastPathComponent)\" already exists." }
-                do {
-                    try FileObjectIdentity.require(identity, at: dest)
-                    try FileManager.default.moveItem(at: dest, to: url)
-                    return nil
-                }
-                catch { return error.localizedDescription }
-            }, redo: {
-                if FileManager.default.fileExists(atPath: dest.path) { return "\"\(dest.lastPathComponent)\" already exists." }
-                do {
-                    try FileObjectIdentity.require(identity, at: url)
-                    try FileManager.default.moveItem(at: url, to: dest)
-                    return nil
-                }
-                catch { return error.localizedDescription }
-            })
-            refreshParents(of: [url])
-        } catch {
-            alert = error.localizedDescription
-        }
+        applyBatchRename([(url, name)])
     }
 
     /// Files dropped onto a pane or folder (from the other pane, Drop Stack, Finder).
