@@ -21,7 +21,6 @@ enum PaneCommandRequirement {
     var app: AppModel { get }
     var pane: PaneModel { get }
     var visibleFiles: [FileItem] { get }
-    var commandDirectory: URL { get }
 
     func setFileSelection(_ urls: Set<URL>)
 }
@@ -43,7 +42,7 @@ final class FilePaneCommands: NSObject, QLPreviewPanelDataSource, QLPreviewPanel
 
     @discardableResult
     func perform(_ action: Action) -> Bool {
-        guard let target = target?(), target.pane.isFolderLocation,
+        guard let target = target?(), let directory = target.pane.fileDirectory,
               target.app.canFocusContent(of: target.pane) else { return false }
         switch action {
         case .selectAll:
@@ -51,7 +50,7 @@ final class FilePaneCommands: NSObject, QLPreviewPanelDataSource, QLPreviewPanel
         case .copy:
             writeSelection(to: .general)
         case .paste:
-            FilePaneDrop(app: target.app, directory: target.commandDirectory).receive(from: .general, move: false)
+            FilePaneDrop(app: target.app, directory: directory).receive(from: .general, move: false)
         case .open:
             target.pane.open(Set(selectedFiles.map(\.url)))
         case .rename:

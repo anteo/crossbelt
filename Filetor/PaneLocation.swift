@@ -44,6 +44,7 @@ class PaneLocation {
 
 final class NetworkPane: PaneLocation {
     let browser: NetworkBrowser
+    let viewState = NetworkPaneState()
 
     init(browser: NetworkBrowser) {
         self.browser = browser
@@ -65,4 +66,10 @@ final class NetworkPane: PaneLocation {
             pane.navigate(to: url)
         }
     }
+}
+
+@Observable
+final class NetworkPaneState {
+    var selectedID: NetworkServer.ID?
+    var sort = NetworkServerSort()
 }

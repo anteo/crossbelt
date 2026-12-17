@@ -15,7 +15,6 @@ struct FileListView: View {
     @AppStorage("themedFolders") private var themedFolders = false
     @AppStorage("folderColor") private var folderColor = "multi"
     @State private var freeSpace: (url: URL, text: String)?
-    @State private var columnStatus: ColumnStatus?
     var isActive = false
     var isBesideSidebar = false
     var onNewTab: () -> Void = {}
@@ -30,7 +29,6 @@ struct FileListView: View {
         if let location = pane.location as? NetworkPane {
             NetworkListView(pane: pane, location: location, app: app, scale: scale, iconSize: gridIconSide, striped: striped,
                             isActive: isActive, nameLeadingInset: nameLeadingInset, onNewTab: onNewTab)
-                .id(pane.id)
         } else {
             filePane
         }
@@ -40,7 +38,7 @@ struct FileListView: View {
         let _ = foldersFirst   // re-sort the lists as soon as the setting changes
         @Bindable var model = app
         let freeSpaceURL = statusBar && pane.tagFilter == nil && !pane.searchActive
-            ? pane.currentURL : nil
+            ? pane.fileDirectory : nil
         return PaneLayout(scale: scale, isActive: isActive, dual: app.dual) {
             PaneHeader(
                 pane: pane, app: app, status: statusBar || pane.searchActive ? statusText : nil,
@@ -94,7 +92,7 @@ struct FileListView: View {
                 showExtensions: showExtensions, iconPreviews: iconPreviews
             )
         } else if pane.viewMode == 2 {
-            ColumnsView(pane: pane, app: app, scale: scale) { columnStatus = $0 }
+            ColumnsView(pane: pane, app: app, scale: scale)
         } else {
             listTable
         }
@@ -154,8 +152,8 @@ struct FileListView: View {
         let items: [FileItem]
         let total: Int
         if pane.viewMode == 2 {
-            guard let columnStatus, columnStatus.paneID == pane.id, columnStatus.root == pane.currentURL,
-                  let columnTotal = columnStatus.total else { return "Loading…" }
+            let columnStatus = pane.columns.status(in: pane)
+            guard let columnTotal = columnStatus.total else { return "Loading…" }
             items = columnStatus.selectedItems
             total = columnTotal
         } else {
@@ -165,7 +163,7 @@ struct FileListView: View {
         let count = total == 1 ? "1 item" : "\(total.formatted()) items"
         let selection = pane.viewMode == 2 ? Set(items.map(\.url)) : pane.selection
         let status = selectionStatus(in: items, total: total, selection: selection) ?? count
-        if let freeSpace, freeSpace.url == pane.currentURL, !freeSpace.text.isEmpty {
+        if let freeSpace, freeSpace.url == pane.fileDirectory, !freeSpace.text.isEmpty {
             return status + ", " + freeSpace.text
         }
         return status

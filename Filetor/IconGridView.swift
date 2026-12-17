@@ -11,25 +11,23 @@ struct IconGridView: View, FilePaneCommandTarget {
     let showExtensions: Bool
     let iconPreviews: Bool
 
-    @State private var selectionCursor = FileSelectionCursor()
     @State private var focusRequest = 0
 
     var visibleFiles: [FileItem] { pane.sortedItems }
-    var commandDirectory: URL { pane.currentURL }
 
     func setFileSelection(_ urls: Set<URL>) {
         pane.selection = urls
-        if let position = selectionCursor.position, !urls.contains(position) { selectionCursor.reset() }
+        if let position = pane.iconSelectionCursor.position, !urls.contains(position) { pane.iconSelectionCursor.reset() }
     }
 
     var body: some View {
         let entries = visibleFiles
         PaneIconGrid(app: app, pane: pane, iconSize: gridIconSize, scale: scale,
-                     scrollTarget: selectionCursor.position ?? pane.folderToReveal,
+                     scrollTarget: pane.iconSelectionCursor.position ?? pane.folderToReveal,
                      focusRequest: focusRequest, fileCommandTarget: self) {
             focus()
             pane.selection = []
-            selectionCursor.reset()
+            pane.iconSelectionCursor.reset()
         } handleKey: { event, columns in
             handleKey(event, entries: entries, columns: columns)
         } content: {
@@ -37,7 +35,6 @@ struct IconGridView: View, FilePaneCommandTarget {
                 tile(item, entries: entries).id(item.id)
             }
         }
-        .onChange(of: pane.currentURL) { _, _ in selectionCursor.reset() }
     }
 
     private func tile(_ item: FileItem, entries: [FileItem]) -> some View {
@@ -63,7 +60,7 @@ struct IconGridView: View, FilePaneCommandTarget {
                 },
                 open: { pane.open([item.url]) },
                 dragURLs: { pane.dragURLs(startingAt: item.url) },
-                fileDrop: FilePaneDrop(app: app, directory: item.isDirectory ? item.url : commandDirectory),
+                fileDrop: FilePaneDrop(app: app, directory: item.isDirectory ? item.url : pane.currentURL),
                 makeMenu: {
                     if pane.selection.contains(item.url) { focus() }
                     else { select(item, in: entries) }
@@ -81,14 +78,14 @@ struct IconGridView: View, FilePaneCommandTarget {
     private func select(_ item: FileItem, modifiers: NSEvent.ModifierFlags = [], in entries: [FileItem]) {
         focus()
         if modifiers.contains(.shift) {
-            if let range = selectionCursor.extend(to: item.url, in: pane.selection, ordered: entries) {
+            if let range = pane.iconSelectionCursor.extend(to: item.url, in: pane.selection, ordered: entries) {
                 pane.selection = range
             }
         } else if modifiers.contains(.command) {
-            pane.selection = selectionCursor.toggle(item.url, in: pane.selection, ordered: entries)
+            pane.selection = pane.iconSelectionCursor.toggle(item.url, in: pane.selection, ordered: entries)
         } else {
             pane.selection = [item.url]
-            selectionCursor.reset(to: item.url)
+            pane.iconSelectionCursor.reset(to: item.url)
         }
     }
 
@@ -99,8 +96,8 @@ struct IconGridView: View, FilePaneCommandTarget {
 
     private func handleKey(_ event: NSEvent, entries: [FileItem], columns: Int) -> Bool {
         guard let offset = PaneNavigationKey(event)?.gridOffset(columns: columns) else { return false }
-        if let selected = selectionCursor.move(in: entries, by: offset,
-                                               extending: event.modifierFlags.contains(.shift), selection: pane.selection) {
+        if let selected = pane.iconSelectionCursor.move(in: entries, by: offset,
+                                                        extending: event.modifierFlags.contains(.shift), selection: pane.selection) {
             pane.selection = selected
         }
         return true
@@ -130,7 +127,8 @@ struct PaneIconGrid<ID: Hashable, Content: View>: View {
                         .padding(PaneIconGridLayout.padding)
                         .frame(minHeight: viewport.size.height, alignment: .top)
                         .background {
-                            PaneContentBackground(fileDrop: fileCommandTarget.map { FilePaneDrop(app: app, directory: $0.commandDirectory) },
+                            let directory = fileCommandTarget.flatMap { $0.pane.fileDirectory }
+                            PaneContentBackground(fileDrop: directory.map { FilePaneDrop(app: app, directory: $0) },
                                                   pane: pane, onClick: onEmptyClick)
                         }
                 }

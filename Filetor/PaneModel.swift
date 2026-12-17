@@ -6,8 +6,10 @@ final class PaneModel: Identifiable {
     let id = UUID()
     private let folderLocation: PaneLocation
     private(set) var location: PaneLocation
+    let columns = FileColumnState()
+    var iconSelectionCursor = FileSelectionCursor()
     var currentURL: URL = FileManager.default.homeDirectoryForCurrentUser {
-        didSet { if currentURL != oldValue { columnDirectory = nil } }
+        didSet { if currentURL != oldValue { resetFileViewState() } }
     }
     var items: [FileItem] = []
     var selection = Set<URL>()
@@ -122,17 +124,18 @@ final class PaneModel: Identifiable {
         aiQuery = nil
         filter = ""
     }
-    /// 0 = list, 1 = icons, 2 = columns (columns not built yet, shows the list)
+    /// 0 = list, 1 = icons, 2 = columns.
     var viewMode = 0 {
-        didSet { if viewMode != oldValue { columnDirectory = nil } }
+        didSet { if viewMode != oldValue { resetFileViewState() } }
     }
-    var columnDirectory: URL?
     var fileDirectory: URL? {
         guard isFolderLocation else { return nil }
-        return viewMode == 2 ? columnDirectory ?? currentURL : currentURL
+        return viewMode == 2 ? columns.directory(at: currentURL) : currentURL
     }
     var fileAreaFocusRequest = 0
-    var showHidden = UserDefaults.standard.bool(forKey: "showHidden")
+    var showHidden = UserDefaults.standard.bool(forKey: "showHidden") {
+        didSet { if showHidden != oldValue { columns.children.removeAll() } }
+    }
 
     var canGoBack: Bool { location.canGoBack }
     var canGoForward: Bool { location.canGoForward }
@@ -243,8 +246,13 @@ final class PaneModel: Identifiable {
 
     func openLocation(_ location: PaneLocation) {
         selection.removeAll()
-        columnDirectory = nil
+        resetFileViewState()
         self.location = location
+    }
+
+    private func resetFileViewState() {
+        columns.reset()
+        iconSelectionCursor.reset()
     }
 
     var isFolderLocation: Bool { location === folderLocation }

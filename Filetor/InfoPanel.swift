@@ -13,14 +13,18 @@ struct InfoPanel: View {
     private var s: CGFloat { UIScale.value(textSize) }
 
     var body: some View {
-        let pane = app.active
-        let urls = pane.selection.sorted { $0.path < $1.path }
+        if let directory = app.active.fileDirectory {
+            details(directory, selection: app.activeFileSelection.sorted { $0.path < $1.path })
+        }
+    }
+
+    private func details(_ directory: URL, selection urls: [URL]) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14 * s) {
                 if urls.count > 1 {
                     multiple(urls)
                 } else {
-                    single(urls.first ?? pane.currentURL, isFolderView: urls.isEmpty)
+                    single(urls.first ?? directory, isFolderView: urls.isEmpty)
                 }
             }
             .padding(16)
@@ -37,17 +41,18 @@ struct InfoPanel: View {
                     scale: NSScreen.main?.backingScaleFactor ?? 2,
                     representationTypes: .thumbnail
                 )
-                if let rep = try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: request) {
+                if let rep = try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: request), !Task.isCancelled {
                     thumbnail = rep.nsImage
                 }
             }
         }
-        .task(id: urls + [pane.currentURL]) {
+        .task(id: urls + [directory]) {
             totalSize = nil
-            let list = urls.isEmpty ? [pane.currentURL] : urls
-            totalSize = await Task.detached(priority: .userInitiated) {
+            let list = urls.isEmpty ? [directory] : urls
+            let size = await Task.detached(priority: .userInitiated) {
                 list.map { FileTools.size(of: $0) }.reduce(0, +)
             }.value
+            if !Task.isCancelled { totalSize = size }
         }
     }
 

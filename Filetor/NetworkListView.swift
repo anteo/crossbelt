@@ -14,18 +14,17 @@ struct NetworkListView: View {
     let onNewTab: () -> Void
 
     @AppStorage("networkSearch") private var networkSearch = true
-    @State private var selectedID: NetworkServer.ID?
-    @State private var sort = NetworkServerSort()
     @State private var focusRequest = 0
 
     private var browser: NetworkBrowser { location.browser }
     private var servers: [NetworkServer] { browser.servers }
+    private var selectedID: NetworkServer.ID? { location.viewState.selectedID }
     private var selectedServer: NetworkServer? { servers.first { $0.id == selectedID } }
     private var canConnect: Bool { browser.connecting == nil }
     private var searching: Bool { networkSearch && !browser.searched }
 
     var body: some View {
-        let ordered = sort.order(servers)
+        let ordered = location.viewState.sort.order(servers)
         PaneLayout(scale: scale, isActive: isActive, dual: app.dual) {
             header
         } content: {
@@ -36,8 +35,8 @@ struct NetworkListView: View {
                     if ordered.isEmpty && !searching { emptyState }
                 }
         }
-        .onChange(of: servers.map(\.id)) { _, ids in
-            if let selectedID, !ids.contains(selectedID) { self.selectedID = nil }
+        .onChange(of: servers.map(\.id), initial: true) { _, ids in
+            if let selectedID, !ids.contains(selectedID) { location.viewState.selectedID = nil }
         }
     }
 
@@ -121,9 +120,10 @@ struct NetworkListView: View {
     }
 
     private func table(_ ordered: [NetworkServer]) -> some View {
-        NetworkServerTable(
+        @Bindable var viewState = location.viewState
+        return NetworkServerTable(
             servers: ordered, nameLeadingInset: nameLeadingInset, scale: scale, striped: striped, canConnect: canConnect,
-            selectedID: $selectedID, sort: $sort, focusRequest: pane.fileAreaFocusRequest,
+            selectedID: $viewState.selectedID, sort: $viewState.sort, focusRequest: pane.fileAreaFocusRequest,
             canTakeFocus: canTakeFocus, activatePane: activatePane,
             handleTab: { app.handlePaneTab($0, from: pane) }, connect: connect
         )
@@ -235,7 +235,7 @@ struct NetworkListView: View {
 
     private func select(_ id: NetworkServer.ID?) {
         activatePane()
-        selectedID = id
+        location.viewState.selectedID = id
         focusRequest += 1
     }
 
@@ -247,7 +247,7 @@ struct NetworkListView: View {
         }
         if gridColumns == nil && key == .left {
             guard selectedID != nil else { return false }
-            selectedID = nil
+            location.viewState.selectedID = nil
             return true
         }
         guard gridColumns != nil || key != .right, let offset = key.gridOffset(columns: gridColumns ?? 1) else { return false }
@@ -255,7 +255,7 @@ struct NetworkListView: View {
         let index = servers.firstIndex { $0.id == selectedID }
         let next = index.map { min(max($0 + offset, 0), servers.count - 1) }
             ?? (offset > 0 ? 0 : servers.count - 1)
-        selectedID = servers[next].id
+        location.viewState.selectedID = servers[next].id
         return true
     }
 
@@ -275,7 +275,7 @@ struct NetworkListView: View {
     private func connect(_ server: NetworkServer) {
         guard canConnect else { return }
         activatePane()
-        selectedID = server.id
+        location.viewState.selectedID = server.id
         location.connect(server, in: pane)
     }
 }
