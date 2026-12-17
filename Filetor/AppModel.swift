@@ -10,6 +10,7 @@ struct SyncBatchState {
 
 struct UndoStep {
     let title: String
+    let retryOnFailure: Bool
     let undo: () -> String?
     let redo: () -> String?
 }
@@ -142,7 +143,8 @@ final class AppModel {
     }
     var alert: String?
     /// Items waiting for the "Delete Immediately?" confirmation.
-    var pendingDelete: [URL]?
+    var pendingDelete: [FileMutationItem]?
+    @ObservationIgnored private var deletionPreparation: Task<Void, Never>?
     /// Images in the Optimize dialog.
     var optimizeURLs: [URL]?
     /// New Project Folder dialog.
@@ -171,8 +173,9 @@ final class AppModel {
     var undoTitle: String? { undoSteps.last.map { "Undo " + $0.title } }
     var redoTitle: String? { redoSteps.last.map { "Redo " + $0.title } }
 
-    func pushUndo(_ title: String, undo: @escaping () -> String?, redo: @escaping () -> String?) {
-        undoSteps.append(UndoStep(title: title, undo: undo, redo: redo))
+    func pushUndo(_ title: String, retryOnFailure: Bool = false,
+                  undo: @escaping () -> String?, redo: @escaping () -> String?) {
+        undoSteps.append(UndoStep(title: title, retryOnFailure: retryOnFailure, undo: undo, redo: redo))
         if undoSteps.count > 50 { undoSteps.removeFirst() }
         redoSteps.removeAll()
     }
@@ -186,7 +189,10 @@ final class AppModel {
             return
         }
         guard let step = undoSteps.popLast() else { NSSound.beep(); return }
-        if let error = step.undo() { alert = error } else { redoSteps.append(step) }
+        if let error = step.undo() {
+            if step.retryOnFailure { undoSteps.append(step) }
+            alert = error
+        } else { redoSteps.append(step) }
         refresh()
     }
 
@@ -197,7 +203,10 @@ final class AppModel {
             return
         }
         guard let step = redoSteps.popLast() else { NSSound.beep(); return }
-        if let error = step.redo() { alert = error } else { undoSteps.append(step) }
+        if let error = step.redo() {
+            if step.retryOnFailure { redoSteps.append(step) }
+            alert = error
+        } else { undoSteps.append(step) }
         refresh()
     }
 
@@ -400,7 +409,7 @@ final class AppModel {
         let url = FileTools.unique(directory.appending(path: "untitled"))
         if FileManager.default.createFile(atPath: url.path, contents: nil) {
             let steps = Self.createdSteps(url)
-            pushUndo("New File", undo: steps.undo, redo: steps.redo)
+            pushUndo("New File", retryOnFailure: true, undo: steps.undo, redo: steps.redo)
             pane.addCreated(url)
             beginRename([url], in: pane)
             refresh(in: [directory.standardizedFileURL.path])
@@ -572,7 +581,7 @@ final class AppModel {
                 self.alert = error.localizedDescription
             case .success(let url):
                 let steps = Self.createdSteps(url)
-                self.pushUndo("New Folder", undo: steps.undo, redo: steps.redo)
+                self.pushUndo("New Folder", retryOnFailure: true, undo: steps.undo, redo: steps.redo)
                 self.refresh(in: [dir.standardizedFileURL.path])
                 guard pane.navigationGeneration == generation, pane.fileDirectory == dir else { return }
                 pane.addCreated(url)
@@ -583,18 +592,26 @@ final class AppModel {
 
     /// Undo of a created item sends it to the Trash; redo takes it back out.
     static func createdSteps(_ url: URL) -> (undo: () -> String?, redo: () -> String?) {
+        var identity = FileObjectIdentity(at: url)
         var trashed: URL?
         let undo: () -> String? = {
             do {
+                try FileObjectIdentity.require(identity, at: url)
                 var result: NSURL?
                 try FileManager.default.trashItem(at: url, resultingItemURL: &result)
                 trashed = result as URL?
+                identity = trashed.flatMap { FileObjectIdentity(at: $0) }
                 return nil
             } catch { return error.localizedDescription }
         }
         let redo: () -> String? = {
             guard let t = trashed else { return "Nothing to redo." }
-            do { try FileManager.default.moveItem(at: t, to: url); return nil }
+            do {
+                try FileObjectIdentity.require(identity, at: t)
+                try FileManager.default.moveItem(at: t, to: url)
+                identity = FileObjectIdentity(at: url)
+                return nil
+            }
             catch { return error.localizedDescription }
         }
         return (undo, redo)
@@ -637,49 +654,65 @@ final class AppModel {
         }
     }
 
-    nonisolated private static func trashAll(_ urls: Set<URL>) -> (failed: [String], noTrash: [URL], moved: [(original: URL, trashed: URL)]) {
+    nonisolated private static func trashAll(_ urls: Set<URL>) -> (failed: [String], noTrash: [FileMutationItem], moved: [(original: URL, trashed: URL, identity: FileObjectIdentity?)]) {
         var failed: [String] = []
-        var noTrash: [URL] = []
-        var moved: [(original: URL, trashed: URL)] = []
+        var noTrash: [FileMutationItem] = []
+        var moved: [(original: URL, trashed: URL, identity: FileObjectIdentity?)] = []
         for url in urls {
+            let original = FileMutationItem(url)
             do {
+                try original.verify()
                 var result: NSURL?
                 try FileManager.default.trashItem(at: url, resultingItemURL: &result)
-                if let result { moved.append((original: url, trashed: result as URL)) }
+                if let result { moved.append((original: url, trashed: result as URL, identity: FileObjectIdentity(at: result as URL))) }
             } catch {
                 // Network and some external volumes have no Trash; Finder offers to delete right away.
-                if (error as? CocoaError)?.code == .featureUnsupported { noTrash.append(url) }
+                if (error as? CocoaError)?.code == .featureUnsupported { noTrash.append(original) }
                 else { failed.append("\(url.lastPathComponent): \(error.localizedDescription)") }
             }
         }
         return (failed, noTrash, moved)
     }
 
-    private func finishTrash(failed: [String], noTrash: [URL], moved movedItems: [(original: URL, trashed: URL)]) {
+    private func finishTrash(failed: [String], noTrash: [FileMutationItem], moved movedItems: [(original: URL, trashed: URL, identity: FileObjectIdentity?)]) {
         var moved = movedItems
-        if !noTrash.isEmpty { pendingDelete = noTrash.sorted { $0.path < $1.path } }
+        if !noTrash.isEmpty {
+            deletionPreparation?.cancel()
+            pendingDelete = noTrash.sorted { $0.url.path < $1.url.path }
+        }
         if !moved.isEmpty {
-            pushUndo(moved.count == 1 ? "Move to Trash" : "Move to Trash (\(moved.count) items)", undo: {
-                var errors: [String] = []
-                for m in moved {
+            var applied = moved.count
+            pushUndo(moved.count == 1 ? "Move to Trash" : "Move to Trash (\(moved.count) items)", retryOnFailure: true, undo: {
+                while applied > 0 {
+                    let index = applied - 1
+                    let m = moved[index]
                     if FileManager.default.fileExists(atPath: m.original.path) {
-                        errors.append("\"\(m.original.lastPathComponent)\" already exists.")
-                        continue
+                        return "\"\(m.original.lastPathComponent)\" already exists."
                     }
-                    do { try FileManager.default.moveItem(at: m.trashed, to: m.original) }
-                    catch { errors.append("\(m.original.lastPathComponent): \(error.localizedDescription)") }
-                }
-                return errors.isEmpty ? nil : errors.joined(separator: "\n")
-            }, redo: {
-                var errors: [String] = []
-                for i in moved.indices {
                     do {
+                        try FileObjectIdentity.require(m.identity, at: m.trashed)
+                        try FileManager.default.moveItem(at: m.trashed, to: m.original)
+                        moved[index].identity = FileObjectIdentity(at: m.original)
+                        applied = index
+                    }
+                    catch { return "\(m.original.lastPathComponent): \(error.localizedDescription)" }
+                }
+                return nil
+            }, redo: {
+                while applied < moved.count {
+                    let i = applied
+                    do {
+                        try FileObjectIdentity.require(moved[i].identity, at: moved[i].original)
                         var result: NSURL?
                         try FileManager.default.trashItem(at: moved[i].original, resultingItemURL: &result)
-                        if let result { moved[i].trashed = result as URL }
-                    } catch { errors.append("\(moved[i].original.lastPathComponent): \(error.localizedDescription)") }
+                        if let result {
+                            moved[i].trashed = result as URL
+                            moved[i].identity = FileObjectIdentity(at: result as URL)
+                        }
+                        applied += 1
+                    } catch { return "\(moved[i].original.lastPathComponent): \(error.localizedDescription)" }
                 }
-                return errors.isEmpty ? nil : errors.joined(separator: "\n")
+                return nil
             })
             if failed.isEmpty, noTrash.isEmpty, let sound = Self.moveToTrashSound {
                 AudioServicesPlaySystemSound(sound)
@@ -692,33 +725,54 @@ final class AppModel {
     /// Asks first, then deletes without the Trash. This cannot be undone.
     func deleteImmediately(_ urls: Set<URL>) {
         guard !urls.isEmpty else { return }
-        pendingDelete = urls.sorted { $0.path < $1.path }
+        deletionPreparation?.cancel()
+        deletionPreparation = Task { [weak self] in
+            let items = await Task.detached(priority: .userInitiated) {
+                urls.sorted { $0.path < $1.path }.map(FileMutationItem.init)
+            }.value
+            guard !Task.isCancelled else { return }
+            self?.pendingDelete = items
+        }
     }
 
     func confirmDelete() {
-        guard let urls = pendingDelete else { return }
+        guard let items = pendingDelete else { return }
         pendingDelete = nil
         // Runs in the background and shows in the toolbar progress ring like a copy.
-        let job = TransferJob(title: urls.count == 1 ? "Deleting \(urls[0].lastPathComponent)" : "Deleting \(urls.count) items")
+        let job = TransferJob(title: items.count == 1 ? "Deleting \(items[0].url.lastPathComponent)" : "Deleting \(items.count) items")
         transfers.jobs.append(job)
         Task {
             var failed: [String] = []
-            for (i, url) in urls.enumerated() {
-                job.currentName = url.lastPathComponent
-                if let error = await Task.detached(priority: .userInitiated, operation: { Self.remove(url) }).value { failed.append(error) }
-                job.fraction = Double(i + 1) / Double(urls.count)
+            for (i, item) in items.enumerated() {
+                job.currentName = item.url.lastPathComponent
+                if let error = await Task.detached(priority: .userInitiated, operation: { Self.remove(item) }).value { failed.append(error) }
+                job.fraction = Double(i + 1) / Double(items.count)
             }
             job.isFinished = true
-            refreshParents(of: urls)
+            refreshParents(of: items.map(\.url))
             if !failed.isEmpty { alert = failed.joined(separator: "\n") }
             try? await Task.sleep(for: .seconds(1))
             transfers.jobs.removeAll { $0.id == job.id }
         }
     }
 
-    nonisolated private static func remove(_ url: URL) -> String? {
-        do { try FileManager.default.removeItem(at: url); return nil }
-        catch { return "\(url.lastPathComponent): \(error.localizedDescription)" }
+    nonisolated private static func remove(_ item: FileMutationItem) -> String? {
+        let fm = FileManager.default
+        let staged = item.url.deletingLastPathComponent().appending(path: ".filetor-\(UUID().uuidString)", directoryHint: .notDirectory)
+        do {
+            try item.verify()
+            try fm.moveItem(at: item.url, to: staged)
+        } catch { return "\(item.url.lastPathComponent): \(error.localizedDescription)" }
+        do {
+            try item.verify(at: staged)
+            try fm.removeItem(at: staged)
+            return nil
+        } catch {
+            let removalError = error.localizedDescription
+            do { try fm.moveItem(at: staged, to: item.url) }
+            catch { return "\(removalError)\nCould not restore \(item.url.path) from \(staged.path): \(error.localizedDescription)" }
+            return removalError
+        }
     }
 
     func beginRename(_ urls: Set<URL>, in source: PaneModel? = nil) {
@@ -765,7 +819,7 @@ final class AppModel {
             }.value
             batchRenameRunning = false
             if let plan = result.plan {
-                pushUndo("Rename", undo: { plan.perform(undo: true) }, redo: { plan.perform() })
+                pushUndo("Rename", retryOnFailure: true, undo: { plan.perform(undo: true) }, redo: { plan.perform() })
             }
             if let error = result.error { alert = "Rename failed: \(error)" }
             refresh()
@@ -785,14 +839,24 @@ final class AppModel {
             return
         }
         do {
+            let identity = FileObjectIdentity(at: url)
+            try FileObjectIdentity.require(identity, at: url)
             try FileManager.default.moveItem(at: url, to: dest)
-            pushUndo("Rename", undo: {
+            pushUndo("Rename", retryOnFailure: true, undo: {
                 if FileManager.default.fileExists(atPath: url.path) { return "\"\(url.lastPathComponent)\" already exists." }
-                do { try FileManager.default.moveItem(at: dest, to: url); return nil }
+                do {
+                    try FileObjectIdentity.require(identity, at: dest)
+                    try FileManager.default.moveItem(at: dest, to: url)
+                    return nil
+                }
                 catch { return error.localizedDescription }
             }, redo: {
                 if FileManager.default.fileExists(atPath: dest.path) { return "\"\(dest.lastPathComponent)\" already exists." }
-                do { try FileManager.default.moveItem(at: url, to: dest); return nil }
+                do {
+                    try FileObjectIdentity.require(identity, at: url)
+                    try FileManager.default.moveItem(at: url, to: dest)
+                    return nil
+                }
                 catch { return error.localizedDescription }
             })
             refreshParents(of: [url])

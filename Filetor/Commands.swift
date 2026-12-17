@@ -506,7 +506,7 @@ extension AppModel {
         let verb = move ? "Move" : "Copy"
         let title = records.count == 1 ? "\(verb) \"\(records[0].dst.lastPathComponent)\"" : "\(verb) \(records.count) items"
         let c = Self.transferClosures(records)
-        pushUndo(title, undo: c.undo, redo: c.redo)
+        pushUndo(title, retryOnFailure: true, undo: c.undo, redo: c.redo)
     }
 
     /// One finished transfer of a Synchronize run. When the last one is in, the whole run is pushed as one step.
@@ -522,43 +522,52 @@ extension AppModel {
         guard !b.parts.isEmpty else { return }
         let parts = b.parts
         let total = parts.reduce(0) { $0 + $1.count }
-        pushUndo(total == 1 ? "Synchronize 1 item" : "Synchronize \(total) items", undo: {
-            let errors = parts.reversed().compactMap { $0.undo() }
-            return errors.isEmpty ? nil : errors.joined(separator: "\n")
+        pushUndo(total == 1 ? "Synchronize 1 item" : "Synchronize \(total) items", retryOnFailure: true, undo: {
+            for part in parts.reversed() { if let error = part.undo() { return error } }
+            return nil
         }, redo: {
-            let errors = parts.compactMap { $0.redo() }
-            return errors.isEmpty ? nil : errors.joined(separator: "\n")
+            for part in parts { if let error = part.redo() { return error } }
+            return nil
         })
     }
 
     private static func transferClosures(_ records: [TransferRecord]) -> (undo: () -> String?, redo: () -> String?) {
         let fm = FileManager.default
         var recs = records
+        var applied = recs.count
+        var replayedDestinations: [URL: FileObjectIdentity] = [:]
         return ({
-            var errors: [String] = []
-            for r in recs.reversed() {
+            while applied > 0 {
+                let i = applied - 1
+                let r = recs[i]
                 do {
+                    try FileObjectIdentity.require(r.destinationIdentity, at: r.dst)
                     if let backup = r.backup {
+                        try FileObjectIdentity.require(backup.identity, at: backup.url)
                         try TransferEngine.undoReplacement(r, backup: backup)
                     } else if r.moved {
                         if fm.fileExists(atPath: r.src.path) {
-                            errors.append("\"\(r.src.lastPathComponent)\" already exists.")
-                            continue
+                            return "\"\(r.src.lastPathComponent)\" already exists."
                         }
                         try fm.createDirectory(at: r.src.deletingLastPathComponent(), withIntermediateDirectories: true)
                         try fm.moveItem(at: r.dst, to: r.src)
                     } else {
                         try fm.trashItem(at: r.dst, resultingItemURL: nil)
                     }
-                } catch { errors.append("\(r.dst.lastPathComponent): \(error.localizedDescription)") }
+                    if r.moved { recs[i].sourceIdentity = FileObjectIdentity(at: r.src) }
+                    applied = i
+                } catch { return "\(r.dst.lastPathComponent): \(error.localizedDescription)" }
             }
-            return errors.isEmpty ? nil : errors.joined(separator: "\n")
+            return nil
         }, {
-            var errors: [String] = []
-            for i in recs.indices {
+            if applied == 0 { replayedDestinations.removeAll() }
+            while applied < recs.count {
+                let i = applied
                 let r = recs[i]
                 do {
-                    if r.backup != nil {
+                    try FileObjectIdentity.require(r.sourceIdentity, at: r.src)
+                    if let backup = r.backup {
+                        try FileObjectIdentity.require(replayedDestinations[r.dst] ?? backup.identity, at: r.dst)
                         recs[i].backup = try TransferEngine.replace(r.src, at: r.dst, move: r.moved) {
                             try fm.copyItem(at: $0, to: $1)
                         }
@@ -567,9 +576,12 @@ extension AppModel {
                     } else {
                         try fm.copyItem(at: r.src, to: r.dst)
                     }
-                } catch { errors.append("\(r.dst.lastPathComponent): \(error.localizedDescription)") }
+                    recs[i].destinationIdentity = FileObjectIdentity(at: r.dst)
+                    replayedDestinations[r.dst] = recs[i].destinationIdentity
+                    applied += 1
+                } catch { return "\(r.dst.lastPathComponent): \(error.localizedDescription)" }
             }
-            return errors.isEmpty ? nil : errors.joined(separator: "\n")
+            return nil
         })
     }
 }

@@ -113,15 +113,21 @@ nonisolated struct TransferRecord: Sendable {
     let dst: URL
     let moved: Bool
     var backup: TransferBackup?
+    var sourceIdentity: FileObjectIdentity?
+    var destinationIdentity: FileObjectIdentity?
 }
 
 /// Keeps the replaced item on the destination volume while it is needed by undo history.
 nonisolated final class TransferBackup: @unchecked Sendable {
     let url: URL
+    let identity: FileObjectIdentity?
     private let lock = NSLock()
     private var neededForRecovery = false
 
-    init(_ url: URL) { self.url = url }
+    init(_ url: URL) {
+        self.url = url
+        identity = FileObjectIdentity(at: url)
+    }
 
     func keepForRecovery() {
         lock.lock()
@@ -132,23 +138,33 @@ nonisolated final class TransferBackup: @unchecked Sendable {
     deinit {
         guard !neededForRecovery else { return }
         let url = url
-        DispatchQueue.global(qos: .utility).async { try? FileManager.default.removeItem(at: url) }
+        let identity = identity
+        DispatchQueue.global(qos: .utility).async {
+            guard let identity, FileObjectIdentity(at: url) == identity else { return }
+            try? FileManager.default.removeItem(at: url)
+        }
     }
 }
 
 nonisolated private struct TransferMoveJournal {
-    private var moves: [(from: URL, to: URL)] = []
+    private var moves: [(item: FileMutationItem, to: URL)] = []
 
     mutating func move(_ from: URL, to: URL) throws {
-        try FileManager.default.moveItem(at: from, to: to)
-        moves.append((from, to))
+        let item = FileMutationItem(from)
+        try item.verify()
+        try FileManager.default.moveItem(at: item.url, to: to)
+        moves.append((item, to))
     }
 
     func rollback(_ original: Error, discarding copy: URL?) -> Error {
         var failures: [String] = []
         for move in moves.reversed() {
-            do { try FileManager.default.moveItem(at: move.to, to: move.from) }
-            catch { failures.append("Could not restore \(move.from.path) from \(move.to.path): \(error.localizedDescription)") }
+            do {
+                try move.item.verify(at: move.to)
+                try FileManager.default.moveItem(at: move.to, to: move.item.url)
+            } catch {
+                failures.append("Could not restore \(move.item.url.path) from \(move.to.path): \(error.localizedDescription)")
+            }
         }
         if failures.isEmpty {
             if let copy { try? FileManager.default.removeItem(at: copy) }
@@ -245,6 +261,7 @@ nonisolated final class TransferEngine: @unchecked Sendable {
             if move { control.add(size(of: src)); return }
             dst = uniqueURL(for: dst)
         } else if exists(dst) {
+            let destinationIdentity = FileObjectIdentity(at: dst)
             let choice = await resolve(src: src, dst: dst)
             switch choice {
             case .skip:
@@ -258,6 +275,7 @@ nonisolated final class TransferEngine: @unchecked Sendable {
                 try await merge(src, into: dst)
                 return
             case .replace:
+                try FileObjectIdentity.require(destinationIdentity, at: dst)
                 replace = true
             }
         }
@@ -278,21 +296,29 @@ nonisolated final class TransferEngine: @unchecked Sendable {
     }
 
     private func transferItem(_ src: URL, to dst: URL, replace: Bool) throws {
+        let original = FileObjectIdentity(at: src)
+        let backup: TransferBackup?
         if replace {
             var copied = false
-            let backup = try Self.replace(src, at: dst, move: move) { source, staged in
+            backup = try Self.replace(src, at: dst, move: move) { source, staged in
                 copied = true
                 try copyTree(source, to: staged)
             }
             if !copied { control.add(size(of: dst)) }
-            records.append(TransferRecord(src: src, dst: dst, moved: move, backup: backup))
         } else {
             try doTransfer(src, to: dst)
-            records.append(TransferRecord(src: src, dst: dst, moved: move))
+            backup = nil
         }
+        records.append(TransferRecord(src: src, dst: dst, moved: move, backup: backup,
+                                      sourceIdentity: original, destinationIdentity: FileObjectIdentity(at: dst)))
     }
 
     static func replace(_ src: URL, at dst: URL, move: Bool, copy: (URL, URL) throws -> Void) throws -> TransferBackup {
+        if let source = FileObjectIdentity(at: src), source == FileObjectIdentity(at: dst) {
+            throw NSError(domain: "Filetor.Transfer", code: 1, userInfo: [
+                NSLocalizedDescriptionKey: "The source and destination refer to the same item."
+            ])
+        }
         let dstFolder = dst.deletingLastPathComponent()
         let inPlace = move && sameVolume(src, dstFolder)
         let staged = temporarySibling(of: dst)

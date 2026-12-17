@@ -379,7 +379,7 @@ private struct AppAlerts: ViewModifier {
             Button("Delete", role: .destructive) { app.confirmDelete() }
             Button("Cancel", role: .cancel) { app.pendingDelete = nil }
         } message: {
-            let urls = app.pendingDelete ?? []
+            let urls = (app.pendingDelete ?? []).map(\.url)
             Text(urls.count == 1
                  ? "\"\(urls[0].lastPathComponent)\" will be deleted right away. You can't undo this."
                  : "\(urls.count) items will be deleted right away. You can't undo this.")

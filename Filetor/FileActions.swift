@@ -1,17 +1,55 @@
 import Foundation
 import CoreGraphics
+import Darwin
 import ImageIO
 import UniformTypeIdentifiers
 #if canImport(libwebp)
 import libwebp
 #endif
 
+nonisolated struct FileObjectIdentity: Equatable, Sendable {
+    private let volume: dev_t
+    private let inode: ino_t
+    private let birthSeconds: Int
+    private let birthNanoseconds: Int
+
+    init?(at url: URL) {
+        var attributes = stat()
+        guard url.isFileURL, url.path.withCString({ lstat($0, &attributes) }) == 0, attributes.st_ino != 0 else { return nil }
+        volume = attributes.st_dev
+        inode = attributes.st_ino
+        birthSeconds = attributes.st_birthtimespec.tv_sec
+        birthNanoseconds = attributes.st_birthtimespec.tv_nsec
+    }
+
+    static func require(_ expected: Self?, at url: URL) throws {
+        guard let expected, Self(at: url) == expected else {
+            throw NSError(domain: "Filetor.FileIdentity", code: 1, userInfo: [
+                NSLocalizedDescriptionKey: "The original item at \(url.path) could not be verified."
+            ])
+        }
+    }
+}
+
+nonisolated struct FileMutationItem: Sendable {
+    let url: URL
+    let identity: FileObjectIdentity?
+
+    init(_ url: URL) {
+        self.url = url
+        identity = FileObjectIdentity(at: url)
+    }
+
+    func verify(at path: URL? = nil) throws { try FileObjectIdentity.require(identity, at: path ?? url) }
+}
+
 nonisolated struct BatchRenamePlan: Sendable {
     private struct Move: Sendable {
         let from: URL
         let to: URL
+        let identity: FileObjectIdentity?
 
-        var reversed: Move { Move(from: to, to: from) }
+        var reversed: Move { Move(from: to, to: from, identity: identity) }
     }
 
     private struct InvalidPlan: LocalizedError {
@@ -39,8 +77,9 @@ nonisolated struct BatchRenamePlan: Sendable {
         let changes = pairs.compactMap { url, name -> Move? in
             guard name != url.lastPathComponent else { return nil }
             let directory = url.deletingLastPathComponent().resolvingSymlinksInPath()
-            return Move(from: directory.appending(path: url.lastPathComponent, directoryHint: .notDirectory),
-                        to: directory.appending(path: name, directoryHint: .notDirectory))
+            let source = directory.appending(path: url.lastPathComponent, directoryHint: .notDirectory)
+            return Move(from: source, to: directory.appending(path: name, directoryHint: .notDirectory),
+                        identity: FileObjectIdentity(at: source))
         }
         let groups = Dictionary(grouping: changes) { $0.from.deletingLastPathComponent() }
         var steps: [Move] = []
@@ -54,8 +93,8 @@ nonisolated struct BatchRenamePlan: Sendable {
             var finalMoves: [Move] = []
             for move in siblings {
                 let temporary = directory.appending(path: ".filetor-\(UUID().uuidString)", directoryHint: .notDirectory)
-                steps.append(Move(from: move.from, to: temporary))
-                finalMoves.append(Move(from: temporary, to: move.to))
+                steps.append(Move(from: move.from, to: temporary, identity: move.identity))
+                finalMoves.append(Move(from: temporary, to: move.to, identity: move.identity))
             }
             steps.append(contentsOf: finalMoves)
         }
@@ -69,7 +108,7 @@ nonisolated struct BatchRenamePlan: Sendable {
             throw InvalidPlan(message: "The rename contains duplicate paths in \(directory.path).")
         }
         for move in siblings {
-            guard FileTools.exists(move.from) else { throw InvalidPlan(message: "\(move.from.path) is unavailable.") }
+            try FileObjectIdentity.require(move.identity, at: move.from)
             guard FileTools.exists(move.to), !sources.contains(move.to.lastPathComponent) else { continue }
             // A differently cased destination can refer to an existing source on a case-insensitive volume.
             let names = try FileManager.default.contentsOfDirectory(atPath: directory.path)
@@ -86,12 +125,16 @@ nonisolated struct BatchRenamePlan: Sendable {
         var completed: [Move] = []
         for move in moves {
             do {
+                try FileObjectIdentity.require(move.identity, at: move.from)
                 try manager.moveItem(at: move.from, to: move.to)
                 completed.append(move)
             } catch {
                 var failures = ["\(move.from.path) → \(move.to.path): \(error.localizedDescription)"]
                 for completedMove in completed.reversed() {
-                    do { try manager.moveItem(at: completedMove.to, to: completedMove.from) }
+                    do {
+                        try FileObjectIdentity.require(completedMove.identity, at: completedMove.to)
+                        try manager.moveItem(at: completedMove.to, to: completedMove.from)
+                    }
                     catch {
                         failures.append("Could not restore \(completedMove.from.path) from \(completedMove.to.path): \(error.localizedDescription)")
                     }
