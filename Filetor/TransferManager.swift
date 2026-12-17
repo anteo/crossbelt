@@ -40,8 +40,11 @@ final class ConflictRequest: Identifiable {
 final class TransferManager {
     var jobs: [TransferJob] = []
     private var queue: [ConflictRequest] = []
+    private let fileSystems: FileSystems
 
-    var onFinished: ((Set<String>) -> Void)?
+    init(fileSystems: FileSystems) { self.fileSystems = fileSystems }
+
+    var onFinished: ((Set<FileReference>) -> Void)?
     var onError: ((String) -> Void)?
     var onCompleted: ((_ move: Bool, _ records: [TransferRecord], _ batch: UUID?) -> Void)?
 
@@ -60,7 +63,7 @@ final class TransferManager {
         guard !items.isEmpty else { return }
         let verb = move ? "Moving" : "Copying"
         let what = items.count == 1 ? items[0].src.lastPathComponent : "\(items.count) items"
-        let folders = Set(items.map { $0.dstDir.standardizedFileURL.path })
+        let folders = Set(items.map { FileReference($0.dstDir) })
         let title = folders.count == 1 ? "\(verb) \(what) to \(items[0].dstDir.lastPathComponent)" : "\(verb) \(what)"
         let job = TransferJob(title: title)
         job.move = move
@@ -68,7 +71,7 @@ final class TransferManager {
         job.items = items
         jobs.append(job)
 
-        let engine = TransferEngine(move: move, control: job.control, preset: conflict) { [weak self] info in
+        let engine = TransferEngine(fileSystems: fileSystems, move: move, control: job.control, preset: conflict) { [weak self] info in
             await self?.askUser(info) ?? ConflictAnswer(choice: .stop, applyToAll: false)
         }
         let pairs = items
@@ -109,7 +112,7 @@ final class TransferManager {
             job.wasCancelled = job.control.cancelled
             job.isFinished = true
             var affected = Set(folders)
-            if move { affected.formUnion(pairs.map { $0.src.deletingLastPathComponent().standardizedFileURL.path }) }
+            if move { affected.formUnion(pairs.map { FileReference($0.src.deletingLastPathComponent()) }) }
             self?.onFinished?(affected)
             if !engine.records.isEmpty || batch != nil { self?.onCompleted?(move, engine.records, batch) }
             if !failures.isEmpty {

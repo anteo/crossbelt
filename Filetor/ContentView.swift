@@ -26,7 +26,7 @@ struct ContentView: View {
                 Divider()
                 HStack(spacing: 0) {
                     DualPaneView(app: app)
-                    if app.showInfo, app.active.isFolderLocation {
+                    if app.showInfo, PaneCommandRequirement.localDirectory.allows(app) {
                         Divider()
                         InfoPanel(app: app)
                     }
@@ -112,7 +112,7 @@ struct ContentView: View {
                 Button("Enclosing") { app.active.goUp() }.keyboardShortcut(.upArrow, modifiers: .command)
                 Button("Hidden") { app.active.toggleHidden() }
                     .keyboardShortcut(".", modifiers: [.command, .shift])
-                    .disabled(!PaneCommandRequirement.fileDirectory.allows(app))
+                    .disabled(!PaneCommandRequirement.directory(.list).allows(app))
                 Button("Reload") { app.reloadActivePane() }.keyboardShortcut("r", modifiers: [.command, .option])
                 if app.showTransfers {
                     Button("Close Transfers") { app.showTransfers = false }.keyboardShortcut(.escape, modifiers: [])

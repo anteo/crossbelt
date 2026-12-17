@@ -50,7 +50,7 @@ nonisolated enum LargeFileScan {
 
 extension AppModel {
     func findLargeFiles() {
-        guard let root = active.fileDirectory else { return }
+        guard let root = active.fileDirectory, root.isFileURL else { return }
         largeFiles = LargeFiles(root: root)
         Task {
             let result = await Task.detached(priority: .userInitiated) { LargeFileScan.run(root) }.value

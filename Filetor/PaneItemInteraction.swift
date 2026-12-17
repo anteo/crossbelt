@@ -18,7 +18,7 @@ struct PaneItemInteraction: NSViewRepresentable {
         view.dragURLs = dragURLs
         view.isCurrent = isCurrent
         view.makeMenu = makeMenu
-        if view.fileDrop == nil && fileDrop != nil { view.registerForDraggedTypes([.fileURL]) }
+        if view.fileDrop == nil && fileDrop != nil { view.registerForDraggedTypes(PaneFilePasteboard.types) }
         if view.fileDrop != nil && fileDrop == nil { view.unregisterDraggedTypes() }
         view.fileDrop = fileDrop
     }
@@ -63,7 +63,7 @@ struct PaneItemInteraction: NSViewRepresentable {
             let frame = NSRect(x: point.x - 16, y: point.y - 16, width: 32, height: 32)
             let image = NSImage(systemSymbolName: urls.count == 1 ? "doc" : "doc.on.doc", accessibilityDescription: nil)
             let items = urls.map { url in
-                let item = NSDraggingItem(pasteboardWriter: url as NSURL)
+                let item = NSDraggingItem(pasteboardWriter: PaneFilePasteboard.writer(url))
                 item.setDraggingFrame(frame, contents: image)
                 return item
             }
@@ -80,12 +80,12 @@ struct PaneItemInteraction: NSViewRepresentable {
         override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { draggingUpdated(sender) }
 
         override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
-            fileDrop?.operation(allowed: sender.draggingSourceOperationMask) ?? []
+            fileDrop?.operation(for: sender) ?? []
         }
 
         override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
             guard let fileDrop else { return false }
-            let operation = fileDrop.operation(allowed: sender.draggingSourceOperationMask)
+            let operation = fileDrop.operation(for: sender)
             guard !operation.isEmpty else { return false }
             return fileDrop.receive(from: sender.draggingPasteboard, move: operation == .move)
         }

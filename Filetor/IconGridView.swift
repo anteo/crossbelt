@@ -226,6 +226,10 @@ struct PaneFileIcon: View {
     }
 
     private func load(tint: FolderTint) async {
+        guard url.isFileURL else {
+            image = item.map { FileTableView.Coordinator.rowIcon(for: $0) }
+            return
+        }
         if themedFolders {
             let style = await Task.detached(priority: .utility) { [item, url] in
                 ThemedFolderIcon.style(for: item ?? FileItem(url: url))
@@ -271,6 +275,7 @@ struct PaneFileIcon: View {
     private static var loading: [String: Task<CGImage?, Never>] = [:]
 
     static func image(for url: URL, side: CGFloat) async -> NSImage? {
+        guard url.isFileURL else { return nil }
         let pixels = max(16, ((side * (NSScreen.main?.backingScaleFactor ?? 2)) / 16).rounded(.up) * 16)
         let key = "\(Int(pixels)):\(url.path)"
         if let image = cache.object(forKey: key as NSString) { return image }

@@ -19,53 +19,53 @@ struct AppCommand: Identifiable {
 
     static let calculateFolderSizes = AppCommand(
         id: "calculateFolderSizes", title: "Calculate Folder Sizes", keys: "⇧ ⌘ S",
+        requirement: .localSelection,
         isEnabled: { $0.active.selectedFiles(ordered: false).contains(where: \.isDirectory) }
     ) { app in
         app.active.calculateFolderSizes(for: app.active.selectedFiles())
     }
 
     static let all: [AppCommand] = [
-        AppCommand(id: "newFolder", title: "New Folder", keys: "⇧ ⌘ N", requirement: .fileDirectory) { $0.newFolder() },
-        AppCommand(id: "projectFolder", title: "New Project Folder…", requirement: .fileDirectory) { $0.openProjectFolder() },
-        AppCommand(id: "archiveProject", title: "Archive Project…") { app in
-            let selected = app.activeFileSelection
-            if selected.count == 1, let folder = selected.first,
-               (try? folder.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true {
-                app.archiveFolder = folder
+        AppCommand(id: "newFolder", title: "New Folder", keys: "⇧ ⌘ N", requirement: .directory(.createDirectory)) { $0.newFolder() },
+        AppCommand(id: "projectFolder", title: "New Project Folder…", requirement: .localDirectory) { $0.openProjectFolder() },
+        AppCommand(id: "archiveProject", title: "Archive Project…", requirement: .localSelection) { app in
+            let selected = app.active.selectedFiles(ordered: false)
+            if selected.count == 1, let folder = selected.first, folder.isDirectory {
+                app.archiveFolder = folder.url
             }
         },
-        AppCommand(id: "savedSearch", title: "New Saved Search…", requirement: .fileDirectory) { $0.openNewSavedSearch() },
-        AppCommand(id: "rename", title: "Rename…", keys: "F2", requirement: .fileSelection) { $0.beginRename($0.activeFileSelection) },
-        AppCommand(id: "duplicate", title: "Duplicate", keys: "⌘ D", requirement: .fileSelection) { $0.duplicate($0.activeFileSelection) },
-        AppCommand(id: "copyTo", title: "Copy to…", requirement: .fileSelection) { $0.chooseFolderAndTransfer($0.activeFileSelection, move: false) },
-        AppCommand(id: "moveTo", title: "Move to…", requirement: .fileSelection) { $0.chooseFolderAndTransfer($0.activeFileSelection, move: true) },
-        AppCommand(id: "trash", title: "Move to Trash", keys: "⌘ ⌫", requirement: .fileSelection) { $0.trash($0.activeFileSelection) },
-        AppCommand(id: "deleteNow", title: "Delete Immediately…", keys: "⌥ ⌘ ⌫", requirement: .fileSelection) { $0.deleteImmediately($0.activeFileSelection) },
-        AppCommand(id: "copyOther", title: "Copy to Other Pane", keys: "F5", requirement: .transferSelection) { $0.transfer($0.activeFileSelection, move: false) },
-        AppCommand(id: "moveOther", title: "Move to Other Pane", keys: "F6", requirement: .transferSelection) { $0.transfer($0.activeFileSelection, move: true) },
-        AppCommand(id: "info", title: "Get Info", keys: "⌘ I", requirement: .fileSelection) { $0.getInfo($0.activeFileSelection) },
+        AppCommand(id: "savedSearch", title: "New Saved Search…", requirement: .localDirectory) { $0.openNewSavedSearch() },
+        AppCommand(id: "rename", title: "Rename…", keys: "F2", requirement: .selection(.rename)) { $0.beginRename($0.activeFileSelection) },
+        AppCommand(id: "duplicate", title: "Duplicate", keys: "⌘ D", requirement: .duplicate) { $0.duplicate($0.activeFileSelection) },
+        AppCommand(id: "copyTo", title: "Copy to…", requirement: .chooseTransfer(move: false)) { $0.chooseFolderAndTransfer($0.activeFileSelection, move: false) },
+        AppCommand(id: "moveTo", title: "Move to…", requirement: .chooseTransfer(move: true)) { $0.chooseFolderAndTransfer($0.activeFileSelection, move: true) },
+        AppCommand(id: "trash", title: "Move to Trash", keys: "⌘ ⌫", requirement: .selection(.trash)) { $0.trash($0.activeFileSelection) },
+        AppCommand(id: "deleteNow", title: "Delete Immediately…", keys: "⌥ ⌘ ⌫", requirement: .selection(.delete)) { $0.deleteImmediately($0.activeFileSelection) },
+        AppCommand(id: "copyOther", title: "Copy to Other Pane", keys: "F5", requirement: .transfer(move: false)) { $0.transfer($0.activeFileSelection, move: false) },
+        AppCommand(id: "moveOther", title: "Move to Other Pane", keys: "F6", requirement: .transfer(move: true)) { $0.transfer($0.activeFileSelection, move: true) },
+        AppCommand(id: "info", title: "Get Info", keys: "⌘ I", requirement: .localSelection) { $0.getInfo($0.activeFileSelection) },
         calculateFolderSizes,
-        AppCommand(id: "compress", title: "Compress", requirement: .fileSelection) { $0.compress($0.activeFileSelection) },
-        AppCommand(id: "decompress", title: "Decompress", isEnabled: hasArchive) { $0.decompress($0.activeFileSelection) },
-        AppCommand(id: "rotL", title: "Rotate Left", isEnabled: hasImage) { $0.rotateImages($0.activeFileSelection, degrees: 270) },
-        AppCommand(id: "rotR", title: "Rotate Right", isEnabled: hasImage) { $0.rotateImages($0.activeFileSelection, degrees: 90) },
-        AppCommand(id: "toPNG", title: "Convert Image to PNG", isEnabled: hasImage) { $0.convertImages($0.activeFileSelection, format: "png", ext: "png") },
-        AppCommand(id: "toJPEG", title: "Convert Image to JPEG", isEnabled: hasImage) { $0.convertImages($0.activeFileSelection, format: "jpeg", ext: "jpg") },
-        AppCommand(id: "toHEIC", title: "Convert Image to HEIC", isEnabled: hasImage) { $0.convertImages($0.activeFileSelection, format: "heic", ext: "heic") },
-        AppCommand(id: "optimize", title: "Optimize Images…", isEnabled: hasImage) { $0.optimizeImages($0.activeFileSelection) },
-        AppCommand(id: "stripMeta", title: "Strip Metadata", isEnabled: hasImage) { $0.stripMetadata($0.activeFileSelection) },
-        AppCommand(id: "toWebP", title: "Convert Image to WebP", isEnabled: { hasImage($0) && FileTools.canWriteWebP }) { $0.convertImages($0.activeFileSelection, format: "webp", ext: "webp") },
-        AppCommand(id: "toTIFF", title: "Convert Image to TIFF", isEnabled: hasImage) { $0.convertImages($0.activeFileSelection, format: "tiff", ext: "tiff") },
-        AppCommand(id: "dupes", title: "Find Duplicates…", requirement: .fileDirectory) { $0.findDuplicates() },
-        AppCommand(id: "largeFiles", title: "Large Files…", requirement: .fileDirectory) { $0.findLargeFiles() },
-        AppCommand(id: "compare", title: "Compare Folders…", requirement: .twoFileDirectories) { $0.compareFolders() },
-        AppCommand(id: "sync", title: "Synchronize…", requirement: .twoFileDirectories) { $0.synchronize() },
+        AppCommand(id: "compress", title: "Compress", requirement: .archiveOutput(.createFile)) { $0.compress($0.activeFileSelection) },
+        AppCommand(id: "decompress", title: "Decompress", requirement: .archiveOutput(.createDirectory), isEnabled: hasArchive) { $0.decompress($0.activeFileSelection) },
+        AppCommand(id: "rotL", title: "Rotate Left", requirement: .localSelection, isEnabled: hasImage) { $0.rotateImages($0.activeFileSelection, degrees: 270) },
+        AppCommand(id: "rotR", title: "Rotate Right", requirement: .localSelection, isEnabled: hasImage) { $0.rotateImages($0.activeFileSelection, degrees: 90) },
+        AppCommand(id: "toPNG", title: "Convert Image to PNG", requirement: .localSelection, isEnabled: hasImage) { $0.convertImages($0.activeFileSelection, format: "png", ext: "png") },
+        AppCommand(id: "toJPEG", title: "Convert Image to JPEG", requirement: .localSelection, isEnabled: hasImage) { $0.convertImages($0.activeFileSelection, format: "jpeg", ext: "jpg") },
+        AppCommand(id: "toHEIC", title: "Convert Image to HEIC", requirement: .localSelection, isEnabled: hasImage) { $0.convertImages($0.activeFileSelection, format: "heic", ext: "heic") },
+        AppCommand(id: "optimize", title: "Optimize Images…", requirement: .localSelection, isEnabled: hasImage) { $0.optimizeImages($0.activeFileSelection) },
+        AppCommand(id: "stripMeta", title: "Strip Metadata", requirement: .localSelection, isEnabled: hasImage) { $0.stripMetadata($0.activeFileSelection) },
+        AppCommand(id: "toWebP", title: "Convert Image to WebP", requirement: .localSelection, isEnabled: { hasImage($0) && FileTools.canWriteWebP }) { $0.convertImages($0.activeFileSelection, format: "webp", ext: "webp") },
+        AppCommand(id: "toTIFF", title: "Convert Image to TIFF", requirement: .localSelection, isEnabled: hasImage) { $0.convertImages($0.activeFileSelection, format: "tiff", ext: "tiff") },
+        AppCommand(id: "dupes", title: "Find Duplicates…", requirement: .localDirectory) { $0.findDuplicates() },
+        AppCommand(id: "largeFiles", title: "Large Files…", requirement: .localDirectory) { $0.findLargeFiles() },
+        AppCommand(id: "compare", title: "Compare Folders…", requirement: .localDirectories) { $0.compareFolders() },
+        AppCommand(id: "sync", title: "Synchronize…", requirement: .localDirectories) { $0.synchronize() },
         AppCommand(id: "connect", title: "Connect to Server…") { $0.openConnect() },
         AppCommand(id: "copyPath", title: "Copy Path", requirement: .fileDirectory) { $0.copyPath() },
         AppCommand(id: "swap", title: "Swap Panes") { $0.swapPanes() },
         AppCommand(id: "reload", title: "Reload", keys: "⌥ ⌘ R") { $0.reloadActivePane() },
-        AppCommand(id: "hidden", title: "Show or Hide Hidden Files", keys: "⇧ ⌘ .", requirement: .fileDirectory) { $0.active.toggleHidden() },
-        AppCommand(id: "search", title: "Search", keys: "⌘ F", requirement: .fileDirectory) { $0.activateSearch() },
+        AppCommand(id: "hidden", title: "Show or Hide Hidden Files", keys: "⇧ ⌘ .", requirement: .directory(.list)) { $0.active.toggleHidden() },
+        AppCommand(id: "search", title: "Search", keys: "⌘ F", requirement: .directory(.list)) { $0.activateSearch() },
         AppCommand(id: "goTo", title: "Go to Folder…", keys: "⇧ ⌘ G") { $0.openGoTo() },
         AppCommand(id: "newTab", title: "New Tab", keys: "⌘ T") { $0.newTab() },
         AppCommand(id: "closeTab", title: "Close Tab", keys: "⌘ W") { $0.closeTab() },
@@ -99,8 +99,8 @@ struct CommandPalette: View {
         let ordered = prefix + rest
         var list = ordered.filter(\.enabled) + ordered.filter { !$0.enabled }
         // A sentence can be sent to the AI as a search. It comes first when no command matches, otherwise last.
-        if aiProvider != 0, PaneCommandRequirement.fileDirectory.allows(app), q.split(separator: " ").count >= 2 {
-            let ask = AppCommand(id: "askAI", title: "Search with AI: \(q)", requirement: .fileDirectory) { app in
+        if aiProvider != 0, PaneCommandRequirement.localDirectory.allows(app), q.split(separator: " ").count >= 2 {
+            let ask = AppCommand(id: "askAI", title: "Search with AI: \(q)", requirement: .localDirectory) { app in
                 app.active.filter = q
                 app.active.askAI(q)
             }

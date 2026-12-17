@@ -14,7 +14,7 @@ struct SearchPopup: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var s: CGFloat { UIScale.value(textSize) }
-    private var aiOn: Bool { aiProvider != 0 }
+    private var aiOn: Bool { aiProvider != 0 && PaneCommandRequirement.localDirectory.allows(app) }
 
     private static let aiColors: [Color] = [
         Color(red: 0.23, green: 0.51, blue: 0.96),

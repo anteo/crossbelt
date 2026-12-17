@@ -9,14 +9,22 @@ enum FileContextMenu {
     }
 
     static func populate(_ menu: NSMenu, app: AppModel, pane: PaneModel, items: [FileItem]) {
+        func allows(_ requirement: PaneCommandRequirement) -> Bool {
+            requirement.allows(app, in: pane, items: items)
+        }
         if items.isEmpty {
-            menu.addItem(PaneMenuAction.item("New Folder") { app.newFolder() })
-            menu.addItem(PaneMenuAction.item("New Project Folder…") { app.openProjectFolder() })
+            if allows(.directory(.createDirectory)) {
+                menu.addItem(PaneMenuAction.item("New Folder") { app.newFolder() })
+                if allows(.localDirectory) {
+                    menu.addItem(PaneMenuAction.item("New Project Folder…") { app.openProjectFolder() })
+                }
+            }
             return
         }
         let urls = Set(items.map(\.url))
-        menu.addItem(PaneMenuAction.item("Open") { pane.open(urls) })
-        let apps = app.openApps(for: urls)
+        let isLocal = allows(.localSelection)
+        if allows(.open) { menu.addItem(PaneMenuAction.item("Open") { pane.open(urls) }) }
+        let apps = isLocal ? app.openApps(for: urls) : []
         if !apps.isEmpty {
             let with = NSMenuItem(title: "Open With", action: nil, keyEquivalent: "")
             let sub = NSMenu()
@@ -32,26 +40,34 @@ enum FileContextMenu {
             with.submenu = sub
             menu.addItem(with)
         }
-        menu.addItem(.separator())
-        menu.addItem(PaneMenuAction.item("Rename…") { app.beginRename(urls, in: pane) })
-        if PaneCommandRequirement.twoFileDirectories.allows(app) {
-            menu.addItem(PaneMenuAction.item("Copy to Other Pane") { app.transfer(urls, move: false) })
-            menu.addItem(PaneMenuAction.item("Move to Other Pane") { app.transfer(urls, move: true) })
+        if !menu.items.isEmpty { menu.addItem(.separator()) }
+        if allows(.selection(.rename)) {
+            menu.addItem(PaneMenuAction.item("Rename…") { app.beginRename(urls, in: pane) })
         }
-        if app.isDropStackVisible() {
+        if allows(.transfer(move: false)) {
+            menu.addItem(PaneMenuAction.item("Copy to Other Pane") { app.transfer(urls, move: false, from: pane) })
+        }
+        if allows(.transfer(move: true)) {
+            menu.addItem(PaneMenuAction.item("Move to Other Pane") { app.transfer(urls, move: true, from: pane) })
+        }
+        if isLocal, app.isDropStackVisible() {
             menu.addItem(PaneMenuAction.item("Add to Drop Stack") { app.addToDropStack(urls.sorted { $0.path < $1.path }) })
         }
-        menu.addItem(.separator())
-        menu.addItem(tagsItem(urls, app: app, items: items))
-        menu.addItem(.separator())
-        menu.addItem(PaneMenuAction.item("Compress") { app.compress(urls) })
-        if urls.contains(where: { FileTools.isArchive($0) }) {
+        if isLocal, allows(.selection(.write)) {
+            menu.addItem(.separator())
+            menu.addItem(tagsItem(urls, app: app, items: items))
+        }
+        if allows(.archiveOutput(.createFile)) {
+            menu.addItem(.separator())
+            menu.addItem(PaneMenuAction.item("Compress") { app.compress(urls) })
+        }
+        if allows(.archiveOutput(.createDirectory)), urls.contains(where: FileTools.isArchive) {
             menu.addItem(PaneMenuAction.item("Decompress") { app.decompress(urls) })
         }
-        if urls.count == 1, let only = urls.first, items.first(where: { $0.url == only })?.isDirectory == true {
-            menu.addItem(PaneMenuAction.item("Archive Project…") { app.archiveFolder = only })
+        if isLocal, items.count == 1, let folder = items.first, folder.isDirectory {
+            menu.addItem(PaneMenuAction.item("Archive Project…") { app.archiveFolder = folder.url })
         }
-        if urls.contains(where: { FileTools.isImage($0) }) {
+        if isLocal, urls.contains(where: FileTools.isImage) {
             menu.addItem(.separator())
             menu.addItem(PaneMenuAction.item("Rotate Left") { app.rotateImages(urls, degrees: 270) })
             menu.addItem(PaneMenuAction.item("Rotate Right") { app.rotateImages(urls, degrees: 90) })
@@ -71,12 +87,28 @@ enum FileContextMenu {
             menu.addItem(PaneMenuAction.item("Optimize…") { app.optimizeImages(urls) })
             menu.addItem(PaneMenuAction.item("Strip Metadata") { app.stripMetadata(urls) })
         }
-        menu.addItem(.separator())
+        if let last = menu.items.last, !last.isSeparatorItem { menu.addItem(.separator()) }
         menu.addItem(PaneMenuAction.item("Copy Path") {
-            let paths = urls.map(\.path).sorted().joined(separator: "\n")
+            let paths = urls.map { $0.isFileURL ? $0.path : $0.absoluteString }.sorted().joined(separator: "\n")
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(paths, forType: .string)
         })
+        if isLocal { addLocalActions(to: menu, app: app, pane: pane, items: items, urls: urls) }
+        if pane.searchActive || pane.tagFilter != nil, urls.count == 1, let url = urls.first {
+            menu.addItem(.separator())
+            menu.addItem(PaneMenuAction.item("Show in Folder") {
+                pane.filter = ""
+                pane.navigate(to: url.deletingLastPathComponent(), selecting: url)
+            })
+        }
+        let canTrash = allows(.selection(.trash))
+        let canDelete = allows(.selection(.delete))
+        if canTrash || canDelete { menu.addItem(.separator()) }
+        if canTrash { menu.addItem(PaneMenuAction.item("Move to Trash") { app.trash(urls) }) }
+        if canDelete { menu.addItem(PaneMenuAction.item("Delete Immediately…") { app.deleteImmediately(urls) }) }
+    }
+
+    private static func addLocalActions(to menu: NSMenu, app: AppModel, pane: PaneModel, items: [FileItem], urls: Set<URL>) {
         menu.addItem(PaneMenuAction.item("Touch") { app.touch(urls) })
         menu.addItem(PaneMenuAction.item("Get Info") { app.getInfo(urls) })
         if items.contains(where: \.isDirectory) {
@@ -108,24 +140,13 @@ enum FileContextMenu {
                                     withApplicationAt: URL(fileURLWithPath: "/System/Applications/Utilities/Terminal.app"),
                                     configuration: NSWorkspace.OpenConfiguration())
         })
-        menu.addItem(.separator())
-        let folders = urls.filter { u in items.first { $0.url == u }?.isDirectory ?? false }
+        let folders = items.filter(\.isDirectory).map(\.url)
         if !folders.isEmpty {
             menu.addItem(.separator())
             menu.addItem(PaneMenuAction.item("Add to Favorites") {
-                app.favorites.insert(Array(folders), before: nil)
+                app.favorites.insert(folders, before: nil)
             })
         }
-        if pane.searchActive || pane.tagFilter != nil, urls.count == 1, let url = urls.first {
-            menu.addItem(.separator())
-            menu.addItem(PaneMenuAction.item("Show in Folder") {
-                pane.filter = ""
-                pane.navigate(to: url.deletingLastPathComponent(), selecting: url)
-            })
-        }
-        menu.addItem(.separator())
-        menu.addItem(PaneMenuAction.item("Move to Trash") { app.trash(urls) })
-        menu.addItem(PaneMenuAction.item("Delete Immediately…") { app.deleteImmediately(Set(urls)) })
     }
 
     private static func tagsItem(_ urls: Set<URL>, app: AppModel, items: [FileItem]) -> NSMenuItem {

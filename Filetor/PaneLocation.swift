@@ -12,7 +12,7 @@ class PaneLocation {
 
     func title(in pane: PaneModel) -> String {
         if let tag = pane.tagFilter { return tag }
-        return pane.currentURL.standardizedFileURL.path == pane.pathRoot.url.standardizedFileURL.path
+        return FileReference(pane.currentURL).sameLocation(as: pane.pathRoot.url)
             ? pane.pathRoot.name : pane.currentURL.lastPathComponent
     }
 

@@ -38,7 +38,7 @@ struct FileListView: View {
         let _ = foldersFirst   // re-sort the lists as soon as the setting changes
         @Bindable var model = app
         let modalRename = pane.viewMode == 0 ? nil : app.renameRequest(in: pane)
-        let freeSpaceURL = statusBar && pane.tagFilter == nil && !pane.searchActive
+        let freeSpaceURL = statusBar && pane.tagFilter == nil && !pane.searchActive && pane.fileDirectory?.isFileURL == true
             ? pane.fileDirectory : nil
         return PaneLayout(scale: scale, isActive: isActive, dual: app.dual) {
             FolderPaneHeader(

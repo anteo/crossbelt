@@ -61,7 +61,7 @@ struct ColumnsView: View, FilePaneCommandTarget {
                 let activelySelected = isCurrent && pane.selection.contains(item.url)
                 let onPath = showsFolders && (!isCurrent || pane.selection.isEmpty) && columns.picked[index] == item.url
                 PaneColumnRow(name: item.name, scale: scale, selected: activelySelected || onPath,
-                              showsDisclosure: showsFolders && item.isDirectory, selectionIsActive: activelySelected && app.active === pane) {
+                              showsDisclosure: showsFolders && item.isDirectory && pane.fileSystems.canOpen(item), selectionIsActive: activelySelected && app.active === pane) {
                     PaneFileIcon(item: item, side: 17 * scale)
                 }
                 .id(item.id)
@@ -147,7 +147,7 @@ struct ColumnsView: View, FilePaneCommandTarget {
         pane.selection = [item.url]
         columns.selectionCursor.reset(to: item.url)
         guard showsFolders else { return }
-        columns.trimBranch(after: column, opening: item.isDirectory ? item.url : nil)
+        columns.trimBranch(after: column, opening: item.isDirectory && pane.fileSystems.canOpen(item) ? item.url : nil)
         columns.picked[column] = item.url
         columns.activeColumn = column
     }
@@ -167,7 +167,7 @@ struct ColumnsView: View, FilePaneCommandTarget {
         case .right:
             guard showsFolders, pane.selectedFiles(ordered: false).count <= 1, let selected = columns.picked[column] else { return false }
             if !roots.indices.contains(column + 1) {
-                guard let folder = columns.items(in: column, of: pane).first(where: { $0.url == selected && $0.isDirectory }) else { return false }
+                guard let folder = columns.items(in: column, of: pane).first(where: { $0.url == selected && $0.isDirectory && pane.fileSystems.canOpen($0) }) else { return false }
                 choose(folder, in: column)
             }
             columns.activeColumn = column + 1

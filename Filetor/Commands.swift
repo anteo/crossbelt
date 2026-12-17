@@ -122,29 +122,30 @@ nonisolated enum FolderAnalysis {
 
 extension AppModel {
     func chooseFolderAndTransfer(_ urls: Set<URL>, move: Bool) {
-        guard !urls.isEmpty, let directory = active.fileDirectory else { return }
+        guard fileSystems.allowsTransfer(Array(urls), to: nil, move: move) else { return }
         let panel = NSOpenPanel()
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.canCreateDirectories = true
         panel.prompt = move ? "Move" : "Copy"
         panel.message = move ? "Choose the folder to move the selection to" : "Choose the folder to copy the selection to"
-        panel.directoryURL = directory
+        if let directory = active.fileDirectory, directory.isFileURL { panel.directoryURL = directory }
         guard panel.runModal() == .OK, let dir = panel.url else { return }
         dropTransfer(Array(urls), into: dir, move: move)
     }
 
     func openApps(for urls: Set<URL>) -> [URL] {
-        guard let first = urls.sorted(by: { $0.path < $1.path }).first else { return [] }
+        guard urls.allSatisfy(\.isFileURL), let first = urls.sorted(by: { $0.path < $1.path }).first else { return [] }
         return Array(NSWorkspace.shared.urlsForApplications(toOpen: first).prefix(25))
     }
 
     func open(_ urls: Set<URL>, with appURL: URL) {
+        guard !urls.isEmpty, urls.allSatisfy(\.isFileURL) else { return }
         NSWorkspace.shared.open(Array(urls), withApplicationAt: appURL, configuration: NSWorkspace.OpenConfiguration())
     }
 
     func findDuplicates() {
-        guard let root = active.fileDirectory else { return }
+        guard let root = active.fileDirectory, root.isFileURL else { return }
         report = Report(title: "Find Duplicates", summary: "Scanning…", sections: [])
         Task {
             let result = await Task.detached { FolderAnalysis.duplicates(root) }.value
@@ -157,7 +158,7 @@ extension AppModel {
             alert = "Open the second pane to compare folders."
             return
         }
-        guard let (left, right) = filePaneDirectories else { return }
+        guard let (left, right) = filePaneDirectories, left.isFileURL, right.isFileURL else { return }
         report = Report(title: "Compare Folders", summary: "Comparing…", sections: [])
         Task {
             let result = await Task.detached { FolderAnalysis.compare(left, right) }.value
@@ -323,7 +324,7 @@ extension AppModel {
             alert = "Open the second pane to synchronize folders."
             return
         }
-        guard let (left, right) = filePaneDirectories else { return }
+        guard let (left, right) = filePaneDirectories, left.isFileURL, right.isFileURL else { return }
         guard left.standardizedFileURL != right.standardizedFileURL else {
             alert = "Both panes show the same folder."
             return

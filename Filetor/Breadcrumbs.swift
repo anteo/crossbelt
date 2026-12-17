@@ -97,9 +97,9 @@ struct FolderPaneHeader: View {
     private func crumbs(from base: URL) -> [URL] {
         var list: [URL] = [base]
         var cur = base
-        let skip = base.standardizedFileURL.pathComponents.count
-        for part in pane.currentURL.standardizedFileURL.pathComponents.dropFirst(skip) {
-            cur = cur.appending(path: part)
+        let skip = base.pathComponents.count
+        for part in pane.currentURL.pathComponents.dropFirst(skip) {
+            cur = cur.appending(path: part, directoryHint: .isDirectory)
             list.append(cur)
         }
         return list
@@ -109,27 +109,33 @@ struct FolderPaneHeader: View {
     @ViewBuilder private func crumbMenu(_ url: URL, ejectable: Bool) -> some View {
         let ownGroup = app.groups.first { g in g.tabs.contains { $0 === pane } }
         let otherGroup = app.groups.first { $0 !== ownGroup }
+        let canOpen = pane.fileSystems.allows(.list, at: url)
         Button("Open") { pane.navigate(to: url) }
+            .disabled(!canOpen)
         if app.dual, let otherGroup {
             Button("Open in Other Pane") { otherGroup.current.navigate(to: url) }
+                .disabled(!canOpen)
         }
         if let ownGroup {
             Button("Open in New Tab") { ownGroup.newTab(at: url) }
+                .disabled(!canOpen)
         }
         Divider()
         Button("Copy Path") {
             NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(url.path, forType: .string)
+            NSPasteboard.general.setString(url.isFileURL ? url.path : url.absoluteString, forType: .string)
         }
-        Button("Get Info") { app.getInfo([url]) }
-        Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
-        Button("Open in Terminal") {
-            NSWorkspace.shared.open([url],
-                                    withApplicationAt: URL(fileURLWithPath: "/System/Applications/Utilities/Terminal.app"),
-                                    configuration: NSWorkspace.OpenConfiguration())
+        if url.isFileURL {
+            Button("Get Info") { app.getInfo([url]) }
+            Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+            Button("Open in Terminal") {
+                NSWorkspace.shared.open([url],
+                                        withApplicationAt: URL(fileURLWithPath: "/System/Applications/Utilities/Terminal.app"),
+                                        configuration: NSWorkspace.OpenConfiguration())
+            }
+            Divider()
+            Button("Add to Favorites") { app.favorites.insert([url], before: nil) }
         }
-        Divider()
-        Button("Add to Favorites") { app.favorites.insert([url], before: nil) }
         if ejectable {
             Divider()
             Button("Eject") { app.eject(url) }

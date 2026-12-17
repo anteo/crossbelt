@@ -1,7 +1,8 @@
 import Foundation
 
 nonisolated struct FileItem: Identifiable, Hashable, Sendable {
-    let url: URL
+    let reference: FileReference
+    var url: URL { reference.url }
     let name: String
     let isDirectory: Bool
     /// A bundle such as an app: it is a folder on disk but shown as one file.
@@ -37,24 +38,26 @@ nonisolated struct FileItem: Identifiable, Hashable, Sendable {
     /// Tag names as one text, used for sorting the Tags column.
     var tagsText: String { tags.joined(separator: " ") }
 
-    static let keys: [URLResourceKey] = [
-        .isDirectoryKey, .isPackageKey, .isAliasFileKey, .isSymbolicLinkKey, .fileSizeKey, .contentModificationDateKey, .localizedTypeDescriptionKey,
-        .creationDateKey, .addedToDirectoryDateKey, .contentAccessDateKey, .tagNamesKey
-    ]
-
-    init(url: URL) {
-        let v = try? url.resourceValues(forKeys: Set(Self.keys))
-        self.url = url
-        self.name = url.lastPathComponent
-        self.isDirectory = v?.isDirectory ?? false
-        self.isPackage = v?.isPackage ?? false
-        self.isLink = (v?.isAliasFile ?? false) || (v?.isSymbolicLink ?? false)
-        self.size = Int64(v?.fileSize ?? 0)
-        self.modified = v?.contentModificationDate ?? .distantPast
-        self.kind = v?.localizedTypeDescription ?? ""
-        self.created = v?.creationDate ?? .distantPast
-        self.added = v?.addedToDirectoryDate ?? .distantPast
-        self.lastOpened = v?.contentAccessDate ?? .distantPast
-        self.tags = v?.tagNames ?? []
+    init(reference: FileReference, isDirectory: Bool, isPackage: Bool = false, isLink: Bool = false,
+         size: Int64 = 0, modified: Date = .distantPast, kind: String = "", created: Date = .distantPast,
+         added: Date = .distantPast, lastOpened: Date = .distantPast, tags: [String] = []) {
+        self.reference = reference
+        self.name = reference.url.lastPathComponent
+        self.isDirectory = isDirectory
+        self.isPackage = isPackage
+        self.isLink = isLink
+        self.size = size
+        self.modified = modified
+        self.kind = kind
+        self.created = created
+        self.added = added
+        self.lastOpened = lastOpened
+        self.tags = tags
     }
+}
+
+nonisolated struct FolderListing: Sendable {
+    var items: [FileItem]
+    var signature: Int
+    var error: String? = nil
 }

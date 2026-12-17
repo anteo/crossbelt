@@ -1,0 +1,242 @@
+import Foundation
+
+/// A provider owns one URL authority, e.g. memory://workspace/. Never resolve a
+/// path without its provider, including when coalescing directory reads.
+nonisolated struct FileReference: Hashable, Sendable {
+    let url: URL
+
+    init(_ url: URL) { self.url = url }
+
+    var root: URL? {
+        if url.isFileURL { return LocalFileSystem.rootURL }
+        guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: true),
+              parts.scheme != nil, parts.host != nil, parts.user == nil, parts.password == nil,
+              parts.query == nil, parts.fragment == nil, parts.path.hasPrefix("/") else { return nil }
+        parts.path = "/"
+        return parts.url
+    }
+
+    var path: String { url.isFileURL ? url.standardizedFileURL.path : url.path }
+
+    func sameLocation(as other: URL) -> Bool {
+        guard let root, root == FileReference(other).root else { return false }
+        return path == FileReference(other).path
+    }
+}
+
+nonisolated enum FileOperation: CaseIterable, Sendable {
+    case list, read, write, createFile, createDirectory, rename, delete, trash, copy, move
+}
+
+/// Capabilities must be cheap to query from menus. Providers enforce their
+/// actual access rights again during I/O. Directory URLs carry a trailing slash.
+nonisolated protocol FileSystemProvider: Sendable {
+    var root: URL { get }
+    func capabilities(at reference: FileReference) -> Set<FileOperation>
+    func list(_ directory: FileReference, hidden: Bool, unlessUnchanged: Int?) async throws -> FolderListing?
+    func item(_ reference: FileReference) async throws -> FileItem
+
+    /// Create a new node exclusively. An existing destination must never be replaced.
+    func create(_ target: FileReference, directory: Bool, contentsOf staged: URL?) async throws -> FileMutationItem
+    func rename(_ pairs: [(URL, String)]) async throws -> FileUndoWork?
+    func snapshot(_ reference: FileReference) async throws -> FileMutationItem
+    func trash(_ item: FileMutationItem) async throws -> FileMutationItem?
+    func delete(_ item: FileMutationItem) async throws
+
+    /// Export a regular file to a fresh local path and return the source version
+    /// that was read. A move must condition deletion on that version.
+    func export(_ reference: FileReference, to staged: URL) async throws -> FileMutationItem
+}
+
+extension FileSystemProvider {
+    func snapshot(_ reference: FileReference) async throws -> FileMutationItem { throw CocoaError(.featureUnsupported) }
+    func create(_ target: FileReference, directory: Bool, contentsOf staged: URL?) async throws -> FileMutationItem {
+        throw CocoaError(.featureUnsupported)
+    }
+    func rename(_ pairs: [(URL, String)]) async throws -> FileUndoWork? { throw CocoaError(.featureUnsupported) }
+    func trash(_ item: FileMutationItem) async throws -> FileMutationItem? { throw CocoaError(.featureUnsupported) }
+    func delete(_ item: FileMutationItem) async throws { throw CocoaError(.featureUnsupported) }
+    func export(_ reference: FileReference, to staged: URL) async throws -> FileMutationItem {
+        throw CocoaError(.featureUnsupported)
+    }
+}
+
+nonisolated struct FileSystems: Sendable {
+    static let local = FileSystems()
+    private let providers: [URL: any FileSystemProvider]
+    let reads = FolderReadCoordinator()
+
+    init(additional: [any FileSystemProvider] = []) {
+        var registered: [URL: any FileSystemProvider] = [LocalFileSystem.rootURL: LocalFileSystem()]
+        for provider in additional {
+            precondition(provider.root == FileReference(provider.root).root && registered[provider.root] == nil)
+            registered[provider.root] = provider
+        }
+        providers = registered
+    }
+
+    private func provider(for url: URL) -> (any FileSystemProvider)? {
+        guard let root = FileReference(url).root else { return nil }
+        return providers[root]
+    }
+
+    func allows(_ operation: FileOperation, at url: URL) -> Bool {
+        provider(for: url)?.capabilities(at: FileReference(url)).contains(operation) == true
+    }
+
+    func canOpen(_ item: FileItem) -> Bool {
+        item.isDirectory ? allows(.list, at: item.url) : item.url.isFileURL && allows(.read, at: item.url)
+    }
+
+    func allowsTransfer(_ urls: [URL], to directory: URL?, move: Bool) -> Bool {
+        guard !urls.isEmpty else { return false }
+        if let directory, !allows(.write, at: directory) { return false }
+        return urls.allSatisfy { url in
+            guard allows(.read, at: url), allows(move ? .move : .copy, at: url),
+                  !move || allows(.delete, at: url) else { return false }
+            if url.hasDirectoryPath {
+                guard allows(.list, at: url) else { return false }
+                // A portable directory move needs a conditional tree delete.
+                if move && (!url.isFileURL || directory?.isFileURL == false) { return false }
+            }
+            guard let directory else { return true }
+            guard allows(url.hasDirectoryPath ? .createDirectory : .createFile, at: directory) else { return false }
+            if FileReference(url).root == FileReference(directory).root {
+                let source = FileReference(url).path
+                let destination = FileReference(directory).path
+                if source == "/" || destination == source || destination.hasPrefix(source + "/") { return false }
+                if move && FileReference(url.deletingLastPathComponent()).sameLocation(as: directory) { return false }
+            }
+            return true
+        }
+    }
+
+    private func require(_ operation: FileOperation, at url: URL) throws -> any FileSystemProvider {
+        guard let provider = provider(for: url), allows(operation, at: url) else { throw CocoaError(.featureUnsupported) }
+        return provider
+    }
+
+    func list(_ directory: URL, hidden: Bool, unlessUnchanged: Int? = nil) async throws -> FolderListing? {
+        let provider = try require(.list, at: directory)
+        let listing = try await provider.list(FileReference(directory), hidden: hidden, unlessUnchanged: unlessUnchanged)
+        if let listing, !directory.isFileURL {
+            // Validate child identities before any UI command or recursive copy can act on them.
+            for item in listing.items {
+                guard item.isDirectory == item.url.hasDirectoryPath,
+                      Self.validName(item.name),
+                      FileReference(item.url.deletingLastPathComponent()).sameLocation(as: directory) else {
+                    throw CocoaError(.fileReadCorruptFile)
+                }
+            }
+        }
+        return listing
+    }
+
+    private static func validName(_ name: String) -> Bool {
+        !name.isEmpty && name != "." && name != ".." && !name.contains("/") && !name.contains("\0")
+    }
+
+    func create(in directory: URL, folder: Bool) async throws -> FileMutationItem {
+        let provider = try require(folder ? .createDirectory : .createFile, at: directory)
+        let base = folder ? "Untitled Folder" : "untitled"
+        var suffix = 1
+        while true {
+            try Task.checkCancellation()
+            let name = suffix == 1 ? base : "\(base) \(suffix)"
+            let target = directory.appending(path: name, directoryHint: folder ? .isDirectory : .notDirectory)
+            do {
+                let created = try await provider.create(FileReference(target), directory: folder, contentsOf: nil)
+                guard created.url == target else { throw CocoaError(.fileWriteUnknown) }
+                return created
+            } catch let error as CocoaError where error.code == .fileWriteFileExists {
+                suffix += 1
+            }
+        }
+    }
+
+    func rename(_ pairs: [(URL, String)]) async throws -> FileUndoWork? {
+        guard let first = pairs.first else { return nil }
+        let provider = try require(.rename, at: first.0)
+        guard pairs.allSatisfy({ FileReference($0.0).root == provider.root && allows(.rename, at: $0.0) }) else {
+            throw CocoaError(.featureUnsupported)
+        }
+        guard pairs.allSatisfy({ Self.validName($0.1) }) else { throw CocoaError(.fileWriteInvalidFileName) }
+        return try await provider.rename(pairs)
+    }
+
+    func snapshot(_ url: URL, for operation: FileOperation) async throws -> FileMutationItem {
+        let item = try await require(operation, at: url).snapshot(FileReference(url))
+        guard item.url == url, url.isFileURL || item.version != nil else { throw CocoaError(.fileReadCorruptFile) }
+        return item
+    }
+
+    func trash(_ item: FileMutationItem) async throws -> FileMutationItem? {
+        try await require(.trash, at: item.url).trash(item)
+    }
+
+    func delete(_ item: FileMutationItem) async throws {
+        try await require(.delete, at: item.url).delete(item)
+    }
+
+    /// The local-to-local fast path uses TransferEngine for conflict UI, metadata and undo.
+    /// Other providers only need to exchange one staged file at a time.
+    @concurrent
+    func transfer(_ source: URL, into directory: URL, move: Bool,
+                  cancelled: @Sendable () -> Bool = { false }) async throws {
+        guard !cancelled() else { throw CancellationError() }
+        try Task.checkCancellation()
+        guard allowsTransfer([source], to: directory, move: move),
+              let reader = provider(for: source), let writer = provider(for: directory),
+              Self.validName(source.lastPathComponent) else { throw CocoaError(.featureUnsupported) }
+        let item = try await reader.item(FileReference(source))
+        guard item.url == source, item.name == source.lastPathComponent, !item.isLink, !item.isPackage,
+              !item.isDirectory || !move,
+              allows(item.isDirectory ? .createDirectory : .createFile, at: directory) else {
+            throw CocoaError(.featureUnsupported)
+        }
+        let target = directory.appending(path: source.lastPathComponent, directoryHint: item.isDirectory ? .isDirectory : .notDirectory)
+        if item.isDirectory {
+            guard let children = try await list(source, hidden: true), children.error == nil else {
+                throw CocoaError(.fileReadUnknown)
+            }
+            // On a local destination, publish the complete tree in one rename.
+            // A provider with create-only access may retain a partial tree.
+            let output = directory.isFileURL ? directory.appending(path: ".filetor-\(UUID().uuidString)", directoryHint: .isDirectory) : target
+            let created = try await writer.create(FileReference(output), directory: true, contentsOf: nil)
+            guard created.url == output else { throw CocoaError(.fileWriteUnknown) }
+            do {
+                for child in children.items {
+                    try await transfer(child.url, into: output, move: false, cancelled: cancelled)
+                }
+                if directory.isFileURL {
+                    try created.verify()
+                    try FileManager.default.moveItem(at: output, to: target)
+                }
+            } catch {
+                if directory.isFileURL {
+                    try? await writer.delete(created)
+                    throw error
+                }
+                let message = "\(error.localizedDescription) A partial folder may remain at \(target.absoluteString)."
+                throw NSError(domain: "Filetor.Copy", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
+            }
+            return
+        }
+
+        let temp = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let staged = temp.appending(path: "contents", directoryHint: .notDirectory)
+        let snapshot = try await reader.export(item.reference, to: staged)
+        guard snapshot.url == source, !move || source.isFileURL || snapshot.version != nil else { throw CocoaError(.fileReadCorruptFile) }
+        guard !cancelled() else { throw CancellationError() }
+        try Task.checkCancellation()
+        let written = try await writer.create(FileReference(target), directory: false, contentsOf: staged)
+        guard written.url == target else { throw CocoaError(.fileWriteUnknown) }
+        if move {
+            guard !cancelled() else { throw CancellationError() }
+            try Task.checkCancellation()
+            try await delete(snapshot)
+        }
+    }
+}

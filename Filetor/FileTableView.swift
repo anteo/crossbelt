@@ -46,7 +46,7 @@ struct FileTableView: NSViewRepresentable {
         table.target = c
         table.action = #selector(Coordinator.clicked)
         table.doubleAction = #selector(Coordinator.doubleClicked)
-        table.registerForDraggedTypes([.fileURL])
+        table.registerForDraggedTypes(PaneFilePasteboard.types)
         table.setDraggingSourceOperationMask([.copy, .move], forLocal: true)
         table.setDraggingSourceOperationMask(.copy, forLocal: false)
 
@@ -458,8 +458,9 @@ struct FileTableView: NSViewRepresentable {
 
         /// Lets files be dragged out of the list (Drop Stack, Finder, other apps).
         func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? {
-            guard isCurrent, items.indices.contains(row) else { return nil }
-            return items[row].url as NSURL
+            guard isCurrent, items.indices.contains(row),
+                  pane.fileSystems.allowsTransfer([items[row].url], to: nil, move: false) else { return nil }
+            return PaneFilePasteboard.writer(items[row].url)
         }
 
         /// Icons are remembered: asking the system for a file's icon reads the disk, and on a slow or sleeping
@@ -478,6 +479,7 @@ struct FileTableView: NSViewRepresentable {
         }
 
         private func loadRowIcon(for item: FileItem, into icon: NSImageView) {
+            guard item.url.isFileURL else { return }
             let themed = parent.themed
             let tint = parent.tint
             let side = iconSide
@@ -553,7 +555,7 @@ struct FileTableView: NSViewRepresentable {
                             spinner.heightAnchor.constraint(equalToConstant: 14 * s),
                         ])
                         spinner.startAnimation(nil)
-                    } else if item.expandable {
+                    } else if item.expandable, parent.pane.fileSystems.allows(.list, at: item.url) {
                         let open = parent.pane.expanded.contains(item.url)
                         let arrow = NSButton()
                         arrow.isBordered = false
@@ -693,13 +695,13 @@ struct FileTableView: NSViewRepresentable {
             if op != .on || !items.indices.contains(row) || !items[row].isDirectory {
                 tableView.setDropRow(-1, dropOperation: .on)
             }
-            return dropTarget(row: row, operation: op)?.operation(allowed: info.draggingSourceOperationMask) ?? []
+            return dropTarget(row: row, operation: op)?.operation(for: info) ?? []
         }
 
         func tableView(_ tableView: NSTableView, acceptDrop info: NSDraggingInfo, row: Int,
                        dropOperation op: NSTableView.DropOperation) -> Bool {
             guard isCurrent, let target = dropTarget(row: row, operation: op) else { return false }
-            let operation = target.operation(allowed: info.draggingSourceOperationMask)
+            let operation = target.operation(for: info)
             guard !operation.isEmpty else { return false }
             return target.receive(from: info.draggingPasteboard, move: operation == .move)
         }
@@ -713,6 +715,7 @@ struct FileTableView: NSViewRepresentable {
 
         /// Replaces the plain file icon with a preview of the file, read in the background.
         static func loadPreview(of item: FileItem, side: CGFloat, into icon: NSImageView) {
+            guard item.url.isFileURL else { return }
             // Previews are read in steps of 16 points, so dragging the size slider does not start a new read per step.
             let side = (side / 16).rounded(.up) * 16
             let key = "\(item.url.path)|\(Int(side))|\(item.modified.timeIntervalSince1970)" as NSString
@@ -785,7 +788,8 @@ struct FileTableView: NSViewRepresentable {
             guard parent.pane.treeActive, let table, table.selectedRowIndexes.count == 1,
                   table.selectedRow < items.count else { return false }
             let item = items[table.selectedRow]
-            guard item.expandable, !parent.pane.expanded.contains(item.url) else { return false }
+            guard item.expandable, !parent.pane.expanded.contains(item.url),
+                  parent.pane.fileSystems.allows(.list, at: item.url) else { return false }
             parent.pane.expand(item.url)
             return true
         }
@@ -827,7 +831,10 @@ struct FileTableView: NSViewRepresentable {
             let gap = now - lastClickTime
             if row == lastClickRow, gap > NSEvent.doubleClickInterval, gap < 2.0 {
                 lastClickRow = -1
-                parent.app.beginRename([items[row].url], in: pane)
+                let item = items[row]
+                if PaneCommandRequirement.selection(.rename).allows(app, in: pane, items: [item]) {
+                    parent.app.beginRename([item.url], in: pane)
+                }
             } else {
                 lastClickRow = row
                 lastClickTime = now

@@ -35,10 +35,17 @@
         },
       ],
     }, {
+      "kind": "folder",
+      "path": "FiletorTests",
+      "target-membership": [
+        "FiletorTests",
+      ],
+    }, {
       "kind": "group",
       "name": "Products",
       "children": [
         { "path": "<PRODUCTS>/Filetor.app", "id": "000000000000000000000120", "type": "wrapper.application", "index": false },
+        { "path": "<PRODUCTS>/FiletorTests.xctest", "id": "000000000000000000000121", "type": "wrapper.cfbundle", "index": false },
       ],
     },
   ],
@@ -99,6 +106,33 @@
         "SWIFT_EMIT_LOC_STRINGS": "YES",
         "SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY": "YES",
         "SWIFT_VERSION": "5.0",
+      },
+    }, {
+      "name": "FiletorTests",
+      "id": "000000000000000100000001",
+      "product": "Products/FiletorTests.xctest",
+      "product-type": "bundle.unit-test",
+      "test-host-target": "Filetor",
+      "dependencies": [
+        "Filetor",
+      ],
+      "build-phases": [
+        "compile-sources",
+        "frameworks",
+        "resources",
+      ],
+      "build-settings": {
+        "BUNDLE_LOADER": "$(TEST_HOST)",
+        "CODE_SIGN_IDENTITY[sdk=macosx*]": "-",
+        "CODE_SIGN_STYLE": "Automatic",
+        "GENERATE_INFOPLIST_FILE": "YES",
+        "MACOSX_DEPLOYMENT_TARGET": "14.6",
+        "PRODUCT_BUNDLE_IDENTIFIER": "com.davidpraznik.FiletorTests",
+        "PRODUCT_NAME": "$(TARGET_NAME)",
+        "SDKROOT": "macosx",
+        "SUPPORTED_PLATFORMS": "macosx",
+        "SWIFT_VERSION": "6.0",
+        "TEST_HOST": "$(BUILT_PRODUCTS_DIR)/Filetor.app/Contents/MacOS/Filetor",
       },
     },
   ],

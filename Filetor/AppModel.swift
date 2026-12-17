@@ -13,24 +13,6 @@ struct UndoStep {
     let work: FileUndoWork
 }
 
-/// Both directions can update the same file identities and progress. Run them under one lock.
-nonisolated final class FileUndoWork: @unchecked Sendable {
-    private let lock = NSLock()
-    private let undo: () -> String?
-    private let redo: () -> String?
-
-    init(undo: @escaping () -> String?, redo: @escaping () -> String?) {
-        self.undo = undo
-        self.redo = redo
-    }
-
-    func perform(undoing: Bool) -> String? {
-        lock.lock()
-        defer { lock.unlock() }
-        return undoing ? undo() : redo()
-    }
-}
-
 struct PaneRenameRequest: Equatable {
     let id = UUID()
     let paneID: UUID
@@ -52,18 +34,21 @@ struct PaneRenameRequest: Equatable {
 
 @Observable
 final class PaneGroup {
-    var tabs: [PaneModel] = [PaneModel()]
+    var tabs: [PaneModel]
+
+    init(fileSystems: FileSystems) {
+        tabs = [PaneModel(fileSystems: fileSystems)]
+    }
     var selected = 0
 
     var current: PaneModel { tabs[min(selected, tabs.count - 1)] }
 
     func newTab() {
-        tabs.append(PaneModel(url: current.currentURL))
-        selected = tabs.count - 1
+        newTab(at: current.currentURL)
     }
 
     func newTab(at url: URL) {
-        tabs.append(PaneModel(url: url))
+        tabs.append(PaneModel(url: url, fileSystems: current.fileSystems))
         selected = tabs.count - 1
     }
 
@@ -79,10 +64,11 @@ final class PaneGroup {
 final class AppModel {
     static let dropStackSection = "Drop Stack"
 
-    let groups = [PaneGroup(), PaneGroup()]
+    let fileSystems: FileSystems
+    let groups: [PaneGroup]
     var activeIndex = 0
     var dual = UserDefaults.standard.object(forKey: "startDual") as? Bool ?? true
-    let transfers = TransferManager()
+    let transfers: TransferManager
     let toolbarModel = ToolbarModel()
     var sidebarVisibility: NavigationSplitViewVisibility =
         (UserDefaults.standard.object(forKey: "showSidebar") as? Bool ?? true) ? .all : .detailOnly
@@ -103,10 +89,14 @@ final class AppModel {
     var filterBarFocus = 0
 
     func activateSearch() {
-        guard active.fileDirectory != nil else { return }
+        guard let directory = active.fileDirectory, fileSystems.allows(.list, at: directory) else { return }
         showPalette = false
         showGoTo = false
-        showSearchPopup = true
+        if directory.isFileURL { showSearchPopup = true }
+        else {
+            showFilterBar = true
+            filterBarFocus += 1
+        }
     }
     var showSearchPopup = false
     var showGoTo = false {
@@ -237,7 +227,10 @@ final class AppModel {
         }
     }
 
-    init() {
+    init(fileSystems: FileSystems = .local) {
+        self.fileSystems = fileSystems
+        groups = [PaneGroup(fileSystems: fileSystems), PaneGroup(fileSystems: fileSystems)]
+        transfers = TransferManager(fileSystems: fileSystems)
         transfers.onFinished = { [weak self] folders in self?.refresh(in: folders) }
         transfers.onError = { [weak self] message in self?.alert = message }
         transfers.onCompleted = { [weak self] move, records, batch in self?.recordTransferUndo(move: move, records: records, batch: batch) }
@@ -265,7 +258,7 @@ final class AppModel {
         if Self.sessionOwner == nil { Self.sessionOwner = self }
         guard Self.sessionOwner === self, sessionRestore == .finished else { return }
         let data: [String: Any] = [
-            "tabs": groups.map { $0.tabs.map { $0.currentURL.path } },
+            "tabs": groups.map { $0.tabs.map { $0.currentURL.isFileURL ? $0.currentURL.path : NSHomeDirectory() } },
             "selected": groups.map(\.selected),
             "active": activeIndex
         ]
@@ -304,7 +297,7 @@ final class AppModel {
             guard !urls.isEmpty, group.tabs.map(\.id) == initial.tabs,
                   group.current.currentURL == initial.url, group.current.isFolderLocation,
                   group.current.tagFilter == nil else { continue }
-            group.tabs = urls.map { PaneModel(url: $0) }
+            group.tabs = urls.map { PaneModel(url: $0, fileSystems: fileSystems) }
             let sel = i < selected.count ? selected[i] : 0
             group.selected = min(max(sel, 0), urls.count - 1)
         }
@@ -409,9 +402,9 @@ final class AppModel {
     func copyPath() {
         guard let directory = active.fileDirectory else { return }
         let sel = activeFileSelection
-        let paths = sel.isEmpty
-            ? [directory.path]
-            : sel.map(\.path).sorted()
+        let paths = (sel.isEmpty ? [directory] : Array(sel)).map {
+            $0.isFileURL ? $0.path : $0.absoluteString
+        }.sorted()
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(paths.joined(separator: "\n"), forType: .string)
     }
@@ -421,46 +414,43 @@ final class AppModel {
     func openSelection() { active.open(activeFileSelection) }
 
     func openProjectFolder() {
-        guard active.fileDirectory != nil else { return }
+        guard let directory = active.fileDirectory, directory.isFileURL, fileSystems.allows(.createDirectory, at: directory) else { return }
         projectDialog = true
     }
 
     func openNewSavedSearch() {
-        guard let directory = active.fileDirectory else { return }
+        guard let directory = active.fileDirectory, directory.isFileURL else { return }
         savedSearchDialog = SavedSearch(folder: directory.path)
     }
 
-    func newFile() {
+    func newFile() { createItem(folder: false) }
+    func newFolder() { createItem(folder: true) }
+
+    private func createItem(folder: Bool) {
         let pane = active
-        guard let directory = pane.fileDirectory else { return }
+        guard let directory = pane.fileDirectory,
+              fileSystems.allows(folder ? .createDirectory : .createFile, at: directory) else { return }
         let generation = pane.navigationGeneration
-        Task { [weak self, weak pane] in
-            let result = await Task.detached(priority: .userInitiated) { () -> Result<FileMutationItem, Error> in
-                let url = FileTools.unique(directory.appending(path: "untitled", directoryHint: .notDirectory))
-                do {
-                    try Data().write(to: url, options: .withoutOverwriting)
-                    return .success(FileMutationItem(url))
-                } catch { return .failure(error) }
-            }.value
-            guard let self else { return }
-            switch result {
-            case .success(let item):
-                let steps = Self.createdSteps(item)
-                self.pushUndo("New File", retryOnFailure: true, work: steps)
-                self.refresh(in: [directory.standardizedFileURL.path])
+        Task { [weak self, weak pane, fileSystems] in
+            do {
+                let item = try await fileSystems.create(in: directory, folder: folder)
+                guard let self else { return }
+                if item.url.isFileURL {
+                    self.pushUndo(folder ? "New Folder" : "New File", retryOnFailure: true, work: Self.createdSteps(item))
+                }
+                self.refresh(in: [FileReference(directory)])
                 guard let pane, pane.navigationGeneration == generation, pane.fileDirectory == directory else { return }
                 pane.addCreated(item.url)
                 if self.active === pane { self.beginRename([item.url], in: pane) }
-            case .failure(let error):
-                self.alert = "Could not create the file: \(error.localizedDescription)"
+            } catch {
+                self?.alert = error.localizedDescription
             }
         }
     }
 
     func duplicate(_ urls: Set<URL>) {
-        guard let dir = active.fileDirectory else { return }
-        let items = urls.sorted { $0.lastPathComponent < $1.lastPathComponent }.map { (src: $0, dstDir: dir) }
-        transfers.start(items: items, move: false)
+        guard let directory = active.fileDirectory else { return }
+        dropTransfer(urls.sorted { $0.lastPathComponent < $1.lastPathComponent }, into: directory, move: false)
     }
 
     func toggleQuickLook() {
@@ -469,6 +459,7 @@ final class AppModel {
     }
 
     func touch(_ urls: Set<URL>) {
+        guard urls.allSatisfy({ $0.isFileURL && fileSystems.allows(.write, at: $0) }) else { return }
         for url in urls {
             try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: url.path)
         }
@@ -476,40 +467,40 @@ final class AppModel {
     }
 
     func openTerminal() {
-        guard let directory = active.fileDirectory else { return }
+        guard let directory = active.fileDirectory, directory.isFileURL else { return }
         NSWorkspace.shared.open([directory],
                                 withApplicationAt: URL(fileURLWithPath: "/System/Applications/Utilities/Terminal.app"),
                                 configuration: NSWorkspace.OpenConfiguration())
     }
 
     func airDrop(_ urls: Set<URL>) {
-        guard !urls.isEmpty else { return }
+        guard !urls.isEmpty, urls.allSatisfy(\.isFileURL) else { return }
         NSSharingService(named: .sendViaAirDrop)?.perform(withItems: Array(urls))
     }
 
     func compress(_ urls: Set<URL>) {
-        guard let dir = active.fileDirectory else { return }
+        guard let dir = active.fileDirectory, dir.isFileURL, urls.allSatisfy(\.isFileURL) else { return }
         let list = urls.sorted { $0.lastPathComponent < $1.lastPathComponent }
         Task {
             let err = await Task.detached { FileTools.compress(list, in: dir) }.value
-            refresh(in: [dir.standardizedFileURL.path])
+            refresh(in: [FileReference(dir)])
             if let err { alert = err }
         }
     }
 
     func decompress(_ urls: Set<URL>) {
-        guard let dir = active.fileDirectory else { return }
+        guard let dir = active.fileDirectory, dir.isFileURL, urls.allSatisfy(\.isFileURL) else { return }
         let list = urls.sorted { $0.lastPathComponent < $1.lastPathComponent }
         Task {
             let err = await Task.detached { FileTools.decompress(list, in: dir) }.value
-            refresh(in: [dir.standardizedFileURL.path])
+            refresh(in: [FileReference(dir)])
             if let err { alert = err }
         }
     }
 
     /// Opens Finder's Get Info window for the selection through the system "Show Info in Finder" service.
     func getInfo(_ urls: Set<URL>) {
-        guard !urls.isEmpty else { return }
+        guard !urls.isEmpty, urls.allSatisfy(\.isFileURL) else { return }
         let pb = NSPasteboard(name: NSPasteboard.Name("com.davidpraznik.Filetor.getinfo"))
         pb.clearContents()
         pb.writeObjects(urls.sorted { $0.path < $1.path } as [NSURL])
@@ -519,6 +510,7 @@ final class AppModel {
     }
 
     func rotateImages(_ urls: Set<URL>, degrees: Int) {
+        guard urls.allSatisfy({ $0.isFileURL && fileSystems.allows(.write, at: $0) }) else { return }
         let list = urls.sorted { $0.lastPathComponent < $1.lastPathComponent }
         Task {
             let err = await Task.detached { FileTools.rotate(list, degrees: degrees) }.value
@@ -528,6 +520,7 @@ final class AppModel {
     }
 
     func stripMetadata(_ urls: Set<URL>) {
+        guard urls.allSatisfy({ $0.isFileURL && fileSystems.allows(.write, at: $0) }) else { return }
         let list = urls.sorted { $0.lastPathComponent < $1.lastPathComponent }
         Task {
             let err = await Task.detached { FileTools.stripMetadata(list) }.value
@@ -537,6 +530,7 @@ final class AppModel {
     }
 
     func convertImages(_ urls: Set<URL>, format: String, ext: String) {
+        guard urls.allSatisfy({ $0.isFileURL && fileSystems.allows(.write, at: $0) }) else { return }
         let list = urls.sorted { $0.lastPathComponent < $1.lastPathComponent }
         Task {
             let err = await Task.detached { FileTools.convert(list, format: format, ext: ext) }.value
@@ -570,58 +564,20 @@ final class AppModel {
         }
     }
 
-    // MARK: File operations (first version, runs on the main thread)
+    // MARK: File operations
 
     /// Reloads every pane, for example after a setting that changes the listing.
     func reloadPanes() {
         for group in groups where group.current.isFolderLocation { group.current.reloadDisplayedContent() }
     }
 
-    func refresh(in paths: Set<String>? = nil) {
+    func refresh(in paths: Set<FileReference>? = nil) {
         for group in groups { group.current.refreshContent(in: paths) }
     }
 
     private func refreshParents(of urls: some Sequence<URL>) {
-        let paths = Set(urls.map { $0.deletingLastPathComponent().standardizedFileURL.path })
+        let paths = Set(urls.map { FileReference($0.deletingLastPathComponent()) })
         if !paths.isEmpty { refresh(in: paths) }
-    }
-
-    func newFolder() {
-        let pane = active
-        guard let dir = pane.fileDirectory else { return }
-        let generation = pane.navigationGeneration
-        // The disk work runs off the main thread: an external disk that is waking up can take seconds,
-        // and the window must stay usable meanwhile.
-        Task { [weak self, weak pane] in
-            let result = await Task.detached(priority: .userInitiated) { () -> Result<FileMutationItem, Error> in
-                let fm = FileManager.default
-                var name = "Untitled Folder"
-                var n = 2
-                while fm.fileExists(atPath: dir.appending(path: name).path) {
-                    name = "Untitled Folder \(n)"
-                    n += 1
-                }
-                let url = dir.appending(path: name, directoryHint: .isDirectory)
-                do {
-                    try fm.createDirectory(at: url, withIntermediateDirectories: false)
-                    return .success(FileMutationItem(url))
-                } catch {
-                    return .failure(error)
-                }
-            }.value
-            guard let self else { return }
-            switch result {
-            case .failure(let error):
-                self.alert = error.localizedDescription
-            case .success(let item):
-                let steps = Self.createdSteps(item)
-                self.pushUndo("New Folder", retryOnFailure: true, work: steps)
-                self.refresh(in: [dir.standardizedFileURL.path])
-                guard let pane, pane.navigationGeneration == generation, pane.fileDirectory == dir else { return }
-                pane.addCreated(item.url)
-                if self.active === pane { self.beginRename([item.url], in: pane) }
-            }
-        }
     }
 
     /// Undo of a created item sends it to the Trash; redo takes it back out.
@@ -678,6 +634,7 @@ final class AppModel {
     }()
 
     func trash(_ urls: Set<URL>) {
+        guard !urls.isEmpty, urls.allSatisfy({ fileSystems.allows(.trash, at: $0) }) else { return }
         // Off the main thread: on a network disk trashItem can take a while before it fails, which showed the spinning wheel.
         // The toolbar progress ring only shows up when it takes longer than a moment, so quick trashing causes no flicker.
         let job = TransferJob(title: "Moving to Trash")
@@ -686,27 +643,33 @@ final class AppModel {
                 try? await Task.sleep(for: .milliseconds(400))
                 if !Task.isCancelled { transfers.jobs.append(job) }
             }
-            let r = await Task.detached(priority: .userInitiated) { Self.trashAll(urls) }.value
+            let r = await Task.detached(priority: .userInitiated) { [fileSystems] in await Self.trashAll(urls, using: fileSystems) }.value
             shower.cancel()
             transfers.jobs.removeAll { $0.id == job.id }
             finishTrash(failed: r.failed, noTrash: r.noTrash, moved: r.moved)
+            refreshParents(of: urls)
         }
     }
 
-    nonisolated private static func trashAll(_ urls: Set<URL>) -> (failed: [String], noTrash: [FileMutationItem], moved: [(original: URL, trashed: URL, identity: FileObjectIdentity?)]) {
+    nonisolated private static func trashAll(_ urls: Set<URL>, using fileSystems: FileSystems) async -> (failed: [String], noTrash: [FileMutationItem], moved: [(original: URL, trashed: URL, identity: FileObjectIdentity?)]) {
         var failed: [String] = []
         var noTrash: [FileMutationItem] = []
         var moved: [(original: URL, trashed: URL, identity: FileObjectIdentity?)] = []
         for url in urls {
-            let original = FileMutationItem(url)
+            let original: FileMutationItem
+            do { original = try await fileSystems.snapshot(url, for: .trash) }
+            catch {
+                failed.append("\(url.lastPathComponent): \(error.localizedDescription)")
+                continue
+            }
             do {
-                try original.verify()
-                var result: NSURL?
-                try FileManager.default.trashItem(at: url, resultingItemURL: &result)
-                if let result { moved.append((original: url, trashed: result as URL, identity: FileObjectIdentity(at: result as URL))) }
+                if let result = try await fileSystems.trash(original), url.isFileURL, result.url.isFileURL {
+                    moved.append((original: url, trashed: result.url, identity: result.identity))
+                }
             } catch {
-                // Network and some external volumes have no Trash; Finder offers to delete right away.
-                if (error as? CocoaError)?.code == .featureUnsupported { noTrash.append(original) }
+                // A local volume without Trash can offer permanent deletion after confirmation.
+                if url.isFileURL, (error as? CocoaError)?.code == .featureUnsupported,
+                   fileSystems.allows(.delete, at: url) { noTrash.append(original) }
                 else { failed.append("\(url.lastPathComponent): \(error.localizedDescription)") }
             }
         }
@@ -725,7 +688,6 @@ final class AppModel {
                 AudioServicesPlaySystemSound(sound)
             }
         }
-        refreshParents(of: moved.map(\.original))
         if !failed.isEmpty { alert = failed.joined(separator: "\n") }
     }
 
@@ -767,14 +729,20 @@ final class AppModel {
 
     /// Asks first, then deletes without the Trash. This cannot be undone.
     func deleteImmediately(_ urls: Set<URL>) {
-        guard !urls.isEmpty else { return }
+        guard !urls.isEmpty, urls.allSatisfy({ fileSystems.allows(.delete, at: $0) }) else { return }
         deletionPreparation?.cancel()
-        deletionPreparation = Task { [weak self] in
-            let items = await Task.detached(priority: .userInitiated) {
-                urls.sorted { $0.path < $1.path }.map(FileMutationItem.init)
-            }.value
-            guard !Task.isCancelled else { return }
-            self?.pendingDelete = items
+        deletionPreparation = Task { [weak self, fileSystems] in
+            do {
+                var items: [FileMutationItem] = []
+                for url in urls.sorted(by: { $0.path < $1.path }) {
+                    try Task.checkCancellation()
+                    items.append(try await fileSystems.snapshot(url, for: .delete))
+                }
+                guard !Task.isCancelled else { return }
+                self?.pendingDelete = items
+            } catch {
+                if !Task.isCancelled { self?.alert = error.localizedDescription }
+            }
         }
     }
 
@@ -788,7 +756,8 @@ final class AppModel {
             var failed: [String] = []
             for (i, item) in items.enumerated() {
                 job.currentName = item.url.lastPathComponent
-                if let error = await Task.detached(priority: .userInitiated, operation: { Self.remove(item) }).value { failed.append(error) }
+                do { try await fileSystems.delete(item) }
+                catch { failed.append("\(item.url.lastPathComponent): \(error.localizedDescription)") }
                 job.fraction = Double(i + 1) / Double(items.count)
             }
             job.isFinished = true
@@ -799,28 +768,10 @@ final class AppModel {
         }
     }
 
-    nonisolated private static func remove(_ item: FileMutationItem) -> String? {
-        let fm = FileManager.default
-        let staged = item.url.deletingLastPathComponent().appending(path: ".filetor-\(UUID().uuidString)", directoryHint: .notDirectory)
-        do {
-            try item.verify()
-            try fm.moveItem(at: item.url, to: staged)
-        } catch { return "\(item.url.lastPathComponent): \(error.localizedDescription)" }
-        do {
-            try item.verify(at: staged)
-            try fm.removeItem(at: staged)
-            return nil
-        } catch {
-            let removalError = error.localizedDescription
-            do { try fm.moveItem(at: staged, to: item.url) }
-            catch { return "\(removalError)\nCould not restore \(item.url.path) from \(staged.path): \(error.localizedDescription)" }
-            return removalError
-        }
-    }
-
     func beginRename(_ urls: Set<URL>, in source: PaneModel? = nil) {
         let pane = source ?? active
-        guard active === pane, pane.isFolderLocation else { return }
+        guard active === pane, pane.isFolderLocation,
+              urls.allSatisfy({ fileSystems.allows(.rename, at: $0) }) else { return }
         if urls.count > 1 {
             renameRequest = nil
             batchRename = urls.sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
@@ -851,20 +802,12 @@ final class AppModel {
         guard !renameRunning else { alert = "A rename is already in progress."; return }
         renameRunning = true
         Task {
-            let result = await Task.detached(priority: .userInitiated) { () -> (plan: BatchRenamePlan?, error: String?) in
-                do {
-                    let plan = try BatchRenamePlan(pairs)
-                    if let error = plan.perform() { return (nil, error) }
-                    return (plan, nil)
-                } catch {
-                    return (nil, error.localizedDescription)
+            do {
+                if let undo = try await fileSystems.rename(pairs) {
+                    pushUndo("Rename", retryOnFailure: true, work: undo)
                 }
-            }.value
+            } catch { alert = "Rename failed: \(error.localizedDescription)" }
             renameRunning = false
-            if let plan = result.plan {
-                pushUndo("Rename", retryOnFailure: true, work: plan.undoWork())
-            }
-            if let error = result.error { alert = "Rename failed: \(error)" }
             if pairs.count == 1 { refreshParents(of: pairs.map(\.0)) }
             else { refresh() }
         }
@@ -885,7 +828,7 @@ final class AppModel {
         let prefix = volume.standardizedFileURL.path
         let home = URL(filePath: NSHomeDirectory())
         for g in groups {
-            for t in g.tabs where t.currentURL.standardizedFileURL.path.hasPrefix(prefix) {
+            for t in g.tabs where t.currentURL.isFileURL && t.currentURL.standardizedFileURL.path.hasPrefix(prefix) {
                 t.navigate(to: home)
             }
         }
@@ -897,7 +840,7 @@ final class AppModel {
     func addToDropStack(_ urls: some Sequence<URL>) {
         guard isDropStackVisible() else { return }
         var seen = Set(dropStack)
-        let added = urls.filter { seen.insert($0).inserted }
+        let added = urls.filter { $0.isFileURL && seen.insert($0).inserted }
         if !added.isEmpty { dropStack.append(contentsOf: added) }
     }
 
@@ -905,6 +848,7 @@ final class AppModel {
         let items = urls
             .filter { $0 != dir && !(move && $0.deletingLastPathComponent() == dir) }
             .map { (src: $0, dstDir: dir) }
+        guard fileSystems.allowsTransfer(items.map(\.src), to: dir, move: move) else { return }
         transfers.start(items: items, move: move)
     }
 
@@ -913,14 +857,15 @@ final class AppModel {
         dropTransfer(urls, into: dir, move: move)
     }
 
-    func transfer(_ urls: Set<URL>, move: Bool) {
+    func transfer(_ urls: Set<URL>, move: Bool, from source: PaneModel? = nil) {
         guard !urls.isEmpty else { return }
         guard dual else {
             alert = "Open the second pane to copy or move between panes."
             return
         }
-        guard let directories = filePaneDirectories else { return }
-        let dst = activeIndex == 0 ? directories.right : directories.left
+        guard let directories = filePaneDirectories,
+              let index = groups.firstIndex(where: { $0.current === (source ?? active) }) else { return }
+        let dst = index == 0 ? directories.right : directories.left
         dropTransfer(urls.sorted { $0.lastPathComponent < $1.lastPathComponent }, into: dst, move: move)
     }
 }

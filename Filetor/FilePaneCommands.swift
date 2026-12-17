@@ -3,16 +3,45 @@ import QuickLookUI
 import SwiftUI
 
 enum PaneCommandRequirement {
-    case none, fileDirectory, fileSelection, twoFileDirectories, transferSelection
+    case none, fileDirectory, localDirectory, localSelection, localDirectories
+    case directory(FileOperation), selection(FileOperation)
+    case open, duplicate, archiveOutput(FileOperation), chooseTransfer(move: Bool), transfer(move: Bool)
 
-    func allows(_ app: AppModel) -> Bool {
-        switch self {
+    func allows(_ app: AppModel, in pane: PaneModel? = nil, items: [FileItem]? = nil) -> Bool {
+        let pane = pane ?? app.active
+        let directory = pane.fileDirectory
+        var files: [FileItem] { items ?? pane.selectedFiles(ordered: false) }
+        var urls: [URL] { files.map(\.url) }
+        let systems = pane.fileSystems
+        return switch self {
         case .none: true
-        case .fileDirectory: app.active.fileDirectory != nil
-        case .fileSelection: !app.activeFileSelection.isEmpty
-        case .twoFileDirectories: app.filePaneDirectories != nil
-        case .transferSelection: app.filePaneDirectories != nil && !app.activeFileSelection.isEmpty
+        case .fileDirectory: directory != nil
+        case .localDirectory: directory?.isFileURL == true
+        case .localSelection: !urls.isEmpty && urls.allSatisfy(\.isFileURL)
+        case .localDirectories:
+            app.filePaneDirectories.map { $0.left.isFileURL && $0.right.isFileURL } ?? false
+        case .directory(let operation):
+            directory.map { systems.allows(operation, at: $0) } ?? false
+        case .selection(let operation):
+            !urls.isEmpty && urls.allSatisfy { systems.allows(operation, at: $0) }
+        case .open:
+            !files.isEmpty && files.allSatisfy { systems.canOpen($0) }
+        case .duplicate:
+            directory.map { systems.allowsTransfer(urls, to: $0, move: false) } ?? false
+        case .archiveOutput(let operation):
+            directory.map { $0.isFileURL && systems.allows(operation, at: $0) } == true &&
+                !urls.isEmpty && urls.allSatisfy { $0.isFileURL && systems.allows(.read, at: $0) }
+        case .chooseTransfer(let move):
+            systems.allowsTransfer(urls, to: nil, move: move)
+        case .transfer(let move):
+            otherDirectory(in: app, from: pane).map { systems.allowsTransfer(urls, to: $0, move: move) } ?? false
         }
+    }
+
+    private func otherDirectory(in app: AppModel, from pane: PaneModel) -> URL? {
+        guard app.dual, pane.fileDirectory != nil,
+              let group = app.groups.firstIndex(where: { $0.current === pane }) else { return nil }
+        return app.groups[1 - group].current.fileDirectory
     }
 }
 
@@ -48,19 +77,23 @@ final class FilePaneCommands: NSObject, QLPreviewPanelDataSource, QLPreviewPanel
 
     @discardableResult
     func perform(_ action: Action, focusPreviewResponder: Bool = false) -> Bool {
-        guard let target = target?(), let drop = FilePaneDrop(app: target.app, pane: target.pane),
+        guard let target = target?(), target.pane.fileDirectory != nil,
               target.app.canFocusContent(of: target.pane) else { return false }
+        let files = selectedFiles
+        let urls = files.map(\.url)
         switch action {
         case .selectAll:
             target.setFileSelection(Set(target.pane.visibleFiles(ordered: false).map(\.url)))
         case .copy:
-            writeSelection(to: .general)
+            return writeSelection(to: .general)
         case .paste:
-            drop.receive(from: .general, move: false)
+            return FilePaneDrop(app: target.app, pane: target.pane)?.receive(from: .general, move: false) ?? false
         case .open:
-            target.pane.open(Set(selectedFiles.map(\.url)))
+            guard PaneCommandRequirement.open.allows(target.app, in: target.pane, items: files) else { return false }
+            target.pane.open(Set(urls))
         case .rename:
-            target.app.beginRename(Set(selectedFiles.map(\.url)), in: target.pane)
+            guard PaneCommandRequirement.selection(.rename).allows(target.app, in: target.pane, items: files) else { return false }
+            target.app.beginRename(Set(urls), in: target.pane)
         case .preview:
             togglePreview(target.app, focusResponder: focusPreviewResponder)
         }
@@ -94,17 +127,18 @@ final class FilePaneCommands: NSObject, QLPreviewPanelDataSource, QLPreviewPanel
     }
 
     func canSendSelection(as type: NSPasteboard.PasteboardType?, returnType: NSPasteboard.PasteboardType?) -> Bool {
-        guard returnType == nil, let type,
+        guard let target = target?(), returnType == nil, let type,
               [.fileURL, .URL, .string, NSPasteboard.PasteboardType("NSFilenamesPboardType")].contains(type) else { return false }
-        return !selectedFiles.isEmpty
+        return PaneCommandRequirement.localSelection.allows(target.app, in: target.pane, items: selectedFiles)
     }
 
     @discardableResult
     func writeSelection(to pasteboard: NSPasteboard) -> Bool {
+        guard let target = target?() else { return false }
         let urls = selectedFiles.map(\.url)
-        guard !urls.isEmpty else { return false }
+        guard target.pane.fileSystems.allowsTransfer(urls, to: nil, move: false) else { return false }
         pasteboard.clearContents()
-        return pasteboard.writeObjects(urls.map { $0 as NSURL })
+        return pasteboard.writeObjects(urls.map(PaneFilePasteboard.writer))
     }
 
     var canPreview: Bool { target?() != nil }
@@ -134,7 +168,7 @@ final class FilePaneCommands: NSObject, QLPreviewPanelDataSource, QLPreviewPanel
             panel.orderOut(nil)
             return
         }
-        let files = selectedFiles
+        let files = selectedFiles.filter { $0.url.isFileURL }
         if files.count == 1, let file = files.first, file.expandable || ArchiveKind.isArchive(file.url) {
             app.spacePreview = file.url
         } else if !files.isEmpty {
@@ -146,10 +180,10 @@ final class FilePaneCommands: NSObject, QLPreviewPanelDataSource, QLPreviewPanel
         }
     }
 
-    func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int { selectedFiles.count }
+    func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int { selectedFiles.filter { $0.url.isFileURL }.count }
 
     func previewPanel(_ panel: QLPreviewPanel!, previewItemAt index: Int) -> QLPreviewItem! {
-        let files = selectedFiles
+        let files = selectedFiles.filter { $0.url.isFileURL }
         return files.indices.contains(index) ? files[index].url as NSURL : nil
     }
 
@@ -157,6 +191,27 @@ final class FilePaneCommands: NSObject, QLPreviewPanelDataSource, QLPreviewPanel
         guard event.type == .keyDown, let key = PaneNavigationKey(event), key != .enter, let responder else { return false }
         responder.keyDown(with: event)
         return true
+    }
+}
+
+enum PaneFilePasteboard {
+    private static let providerItem = NSPasteboard.PasteboardType("com.davidpraznik.filetor.provider-item")
+    static let types: [NSPasteboard.PasteboardType] = [.fileURL, providerItem]
+
+    static func writer(_ url: URL) -> any NSPasteboardWriting {
+        if url.isFileURL { return url as NSURL }
+        let item = NSPasteboardItem()
+        item.setString(url.absoluteString, forType: providerItem)
+        return item
+    }
+
+    static func read(from pasteboard: NSPasteboard) -> [URL] {
+        let local = pasteboard.readObjects(forClasses: [NSURL.self],
+                                           options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        let provider = (pasteboard.pasteboardItems ?? []).compactMap { item in
+            item.string(forType: providerItem).flatMap { URL(string: $0) }
+        }
+        return local + provider.filter { !$0.isFileURL }
     }
 }
 
@@ -177,24 +232,21 @@ struct FilePaneDrop {
         }
     }
 
-    func operation(allowed: NSDragOperation) -> NSDragOperation {
+    func operation(for info: NSDraggingInfo) -> NSDragOperation {
         guard isCurrent() else { return [] }
-        if NSEvent.modifierFlags.contains(.command), allowed.contains(.move) { return .move }
-        return allowed.contains(.copy) ? .copy : []
+        let urls = PaneFilePasteboard.read(from: info.draggingPasteboard)
+        if NSEvent.modifierFlags.contains(.command), info.draggingSourceOperationMask.contains(.move) {
+            return app.fileSystems.allowsTransfer(urls, to: directory, move: true) ? .move : []
+        }
+        return info.draggingSourceOperationMask.contains(.copy) &&
+            app.fileSystems.allowsTransfer(urls, to: directory, move: false) ? .copy : []
     }
 
     @discardableResult
     func receive(from pasteboard: NSPasteboard, move: Bool) -> Bool {
-        let urls = pasteboard.readObjects(forClasses: [NSURL.self],
-                                          options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
-        return receive(urls, move: move)
-    }
-
-    @discardableResult
-    func receive(_ urls: [URL], move: Bool) -> Bool {
-        let files = urls.filter(\.isFileURL)
-        guard isCurrent(), !files.isEmpty else { return false }
-        app.dropTransfer(files, into: directory, move: move)
+        let urls = PaneFilePasteboard.read(from: pasteboard)
+        guard isCurrent(), app.fileSystems.allowsTransfer(urls, to: directory, move: move) else { return false }
+        app.dropTransfer(urls, into: directory, move: move)
         return true
     }
 }

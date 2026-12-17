@@ -299,13 +299,14 @@ struct CustomToolbar: View {
         .onChange(of: app.active.isFolderLocation) { _, isFolder in
             if !isFolder { searchFocused = false }
         }
-        .disabled(!PaneCommandRequirement.fileDirectory.allows(app))
+        .disabled(!PaneCommandRequirement.directory(.list).allows(app))
         .onDisappear { app.searchFieldVisible = false }
     }
 
     private var searchField: some View {
         @Bindable var pane = app.active
-        let aiEnabled = aiProvider != 0
+        let isLocal = PaneCommandRequirement.localDirectory.allows(app)
+        let aiEnabled = aiProvider != 0 && isLocal
 
         return HStack(spacing: 4 * s) {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
@@ -335,12 +336,14 @@ struct CustomToolbar: View {
                         .help("Ask AI (↩)")
                 }
             }
-            Button { pane.searchSubfolders.toggle() } label: {
-                Image(systemName: pane.searchSubfolders ? "folder.fill" : "folder")
+            if isLocal {
+                Button { pane.searchSubfolders.toggle() } label: {
+                    Image(systemName: pane.searchSubfolders ? "folder.fill" : "folder")
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(pane.searchSubfolders ? Color.filetor : Color.secondary)
+                .help(pane.searchSubfolders ? "Searching subfolders" : "Search subfolders")
             }
-            .buttonStyle(.plain)
-            .foregroundStyle(pane.searchSubfolders ? Color.filetor : Color.secondary)
-            .help(pane.searchSubfolders ? "Searching subfolders" : "Search subfolders")
         }
         .font(.system(size: 12.5 * s))
         .padding(.horizontal, 8 * s)

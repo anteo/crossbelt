@@ -177,6 +177,7 @@ nonisolated private struct TransferMoveJournal {
 }
 
 nonisolated final class TransferEngine: @unchecked Sendable {
+    private let fileSystems: FileSystems
     private let move: Bool
     private let control: TransferControl
     private let ask: @Sendable (ConflictInfo) async -> ConflictAnswer
@@ -185,10 +186,12 @@ nonisolated final class TransferEngine: @unchecked Sendable {
     private(set) var records: [TransferRecord] = []
     private let fm = FileManager.default
 
-    init(move: Bool,
+    init(fileSystems: FileSystems,
+         move: Bool,
          control: TransferControl,
          preset: ConflictChoice? = nil,
          ask: @escaping @Sendable (ConflictInfo) async -> ConflictAnswer) {
+        self.fileSystems = fileSystems
         self.sticky = preset
         self.move = move
         self.control = control
@@ -198,7 +201,7 @@ nonisolated final class TransferEngine: @unchecked Sendable {
     /// Returns a list of human readable failures (empty when everything went fine).
     func run(items: [(src: URL, dstDir: URL)]) async -> [String] {
         var failures: [String] = []
-        let sizes = items.map { size(of: $0.src) }
+        let sizes = items.map { $0.src.isFileURL && $0.dstDir.isFileURL ? size(of: $0.src) : 0 }
         control.setFiles(items.enumerated().map {
             TransferFile(id: $0.offset, name: $0.element.src.lastPathComponent, size: sizes[$0.offset])
         })
@@ -208,7 +211,15 @@ nonisolated final class TransferEngine: @unchecked Sendable {
             if control.cancelled { break }
             control.begin(i)
             do {
-                try await process(item.src, into: item.dstDir)
+                guard fileSystems.allowsTransfer([item.src], to: item.dstDir, move: move) else {
+                    throw CocoaError(.featureUnsupported)
+                }
+                if item.src.isFileURL && item.dstDir.isFileURL {
+                    try await process(item.src, into: item.dstDir)
+                } else {
+                    control.setName(item.src.lastPathComponent)
+                    try await fileSystems.transfer(item.src, into: item.dstDir, move: move) { [control] in control.cancelled }
+                }
                 control.finish(i, .done)
             } catch is CancellationError {
                 control.cancelled = true
