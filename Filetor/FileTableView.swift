@@ -11,6 +11,7 @@ struct FileTableView: NSViewRepresentable {
     let navigationGeneration: Int
     let items: [FileItem]
     let selection: Set<URL>
+    let renameRequest: PaneRenameRequest?
     let folderToReveal: URL?
     let selectionColor: Color?
     let sortOrder: [KeyPathComparator<FileItem>]
@@ -101,6 +102,9 @@ struct FileTableView: NSViewRepresentable {
         if navigationGeneration != c.parent.navigationGeneration { c.resetClickTracking() }
         c.parent = self
         guard let table = c.table else { return }
+        if c.renaming, c.inlineRequest != renameRequest {
+            DispatchQueue.main.async { c.cancelStaleInlineRename() }
+        }
 
         if selectionColorChanged {
             FileSelectionRowView.updateColor(selectionColor, in: table)
@@ -134,7 +138,7 @@ struct FileTableView: NSViewRepresentable {
             // Reloading while a name is being edited would end the edit, so it waits until the edit is over.
             if c.renaming {
                 c.needsReload = true
-            } else if !settingsChanged, app.renameTarget == nil, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+            } else if !settingsChanged, renameRequest == nil, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
                       let change = Coordinator.blockChange(from: oldItems, to: items) {
                 // A folder was opened or closed in place: its rows slide in or out instead of the list jumping.
                 c.animate(change)
@@ -149,8 +153,8 @@ struct FileTableView: NSViewRepresentable {
                 table.reloadData(forRowIndexes: IndexSet(changed), columnIndexes: IndexSet(integersIn: 0..<table.numberOfColumns))
             }
         }
-        if let target = app.renameTarget, !c.renaming {
-            DispatchQueue.main.async { c.beginInlineRename(target) }
+        if let renameRequest, !c.renaming {
+            DispatchQueue.main.async { c.beginInlineRename(renameRequest) }
         }
         let rows = IndexSet(items.indices.filter { selection.contains(items[$0].url) })
         if table.selectedRowIndexes != rows { table.selectRowIndexes(rows, byExtendingSelection: false) }
@@ -303,7 +307,7 @@ struct FileTableView: NSViewRepresentable {
         // MARK: Rename in the row, like Finder
 
         private struct InlineRename {
-            let url: URL
+            let request: PaneRenameRequest
             let pane: PaneModel
             let field: NSTextField
             let displayedName: String
@@ -314,13 +318,13 @@ struct FileTableView: NSViewRepresentable {
         private var inlineRename: InlineRename?
         private var renameEventMonitor: Any?
         var renaming: Bool { inlineRename != nil }
+        var inlineRequest: PaneRenameRequest? { inlineRename?.request }
         var needsReload = false
 
-        func beginInlineRename(_ url: URL) {
-            // Prefer the active pane when both panes display the item.
-            guard isCurrent, !renaming, parent.app.renameTarget == url, let table, let window = table.window,
-                  parent.pane === parent.app.active || !parent.app.active.items.contains(where: { $0.url == url }),
-                  let row = items.firstIndex(where: { $0.url == url }),
+        func beginInlineRename(_ request: PaneRenameRequest) {
+            guard isCurrent, !renaming, parent.app.renameRequest(in: pane) == request,
+                  let table, let window = table.window,
+                  let row = items.firstIndex(where: { $0.url == request.url }),
                   let col = table.tableColumns.firstIndex(where: { $0.identifier.rawValue == "name" }) else { return }
             table.scrollRowToVisible(row)
             guard let cell = table.view(atColumn: col, row: row, makeIfNecessary: true) as? NSTableCellView,
@@ -329,7 +333,7 @@ struct FileTableView: NSViewRepresentable {
             let hidesExtension = !parent.showExtensions && !(item.isDirectory && !item.isPackage)
             let editedName = item.displayName(showExtension: !hidesExtension)
             let hiddenExtension = hidesExtension ? String(item.name.dropFirst(editedName.count)) : ""
-            inlineRename = InlineRename(url: url, pane: parent.pane, field: field, displayedName: field.stringValue,
+            inlineRename = InlineRename(request: request, pane: parent.pane, field: field, displayedName: field.stringValue,
                                         labelColor: field.textColor, hiddenExtension: hiddenExtension)
             parent.pane.isRenaming = true
             lastClickRow = -1
@@ -362,6 +366,10 @@ struct FileTableView: NSViewRepresentable {
 
         private func handleRenameEvent(_ event: NSEvent) -> NSEvent? {
             guard let edit = inlineRename else { return event }
+            guard parent.app.renameRequest(in: edit.pane) == edit.request else {
+                cancelInlineRename()
+                return event
+            }
             let field = edit.field
             let window = field.window
             if event.type == .keyDown {
@@ -389,8 +397,15 @@ struct FileTableView: NSViewRepresentable {
 
         func cancelInlineRename() {
             guard let edit = inlineRename else { return }
+            edit.field.delegate = nil
             edit.field.abortEditing()
             finishInlineRename(edit, newName: nil)
+        }
+
+        func cancelStaleInlineRename() {
+            guard let edit = inlineRename, parent.app.renameRequest(in: edit.pane) != edit.request else { return }
+            cancelInlineRename()
+            if let request = parent.renameRequest { beginInlineRename(request) }
         }
 
         func controlTextDidEndEditing(_ obj: Notification) {
@@ -429,14 +444,8 @@ struct FileTableView: NSViewRepresentable {
             field.stringValue = edit.displayedName
             field.textColor = edit.labelColor
             (field.cell as? NSTextFieldCell)?.backgroundStyle = (field.superview as? NSTableCellView)?.backgroundStyle ?? .normal
-            if parent.app.renameTarget == edit.url {
-                if let newName {
-                    parent.app.renameText = newName
-                    parent.app.commitRename()
-                } else {
-                    parent.app.renameTarget = nil
-                }
-            }
+            if let newName { parent.app.commitRename(edit.request, name: newName) }
+            else { parent.app.cancelRename(edit.request) }
             if needsReload {
                 DispatchQueue.main.async { [weak self] in
                     guard let self, self.needsReload, !self.renaming else { return }
@@ -817,7 +826,7 @@ struct FileTableView: NSViewRepresentable {
             let gap = now - lastClickTime
             if row == lastClickRow, gap > NSEvent.doubleClickInterval, gap < 2.0 {
                 lastClickRow = -1
-                parent.app.beginRename([items[row].url])
+                parent.app.beginRename([items[row].url], in: pane)
             } else {
                 lastClickRow = row
                 lastClickTime = now

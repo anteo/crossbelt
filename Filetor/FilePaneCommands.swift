@@ -50,7 +50,7 @@ final class FilePaneCommands: NSObject, QLPreviewPanelDataSource, QLPreviewPanel
         case .open:
             target.pane.open(Set(selectedFiles.map(\.url)))
         case .rename:
-            target.app.beginRename(Set(selectedFiles.map(\.url)))
+            target.app.beginRename(Set(selectedFiles.map(\.url)), in: target.pane)
         case .preview:
             togglePreview(target.app)
         }

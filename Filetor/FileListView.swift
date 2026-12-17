@@ -37,6 +37,7 @@ struct FileListView: View {
     private var filePane: some View {
         let _ = foldersFirst   // re-sort the lists as soon as the setting changes
         @Bindable var model = app
+        let modalRename = pane.viewMode == 0 ? nil : app.renameRequest(in: pane)
         let freeSpaceURL = statusBar && pane.tagFilter == nil && !pane.searchActive
             ? pane.fileDirectory : nil
         return PaneLayout(scale: scale, isActive: isActive, dual: app.dual) {
@@ -53,12 +54,12 @@ struct FileListView: View {
             table.focusEffectDisabled()
         }
         .alert("Rename", isPresented: Binding(
-            get: { app.active === pane && pane.viewMode != 0 && pane.isFolderLocation && app.renameTarget != nil },
+            get: { modalRename != nil && app.renameRequest(in: pane) == modalRename },
             set: { _ in }
-        )) {
+        ), presenting: modalRename) { request in
             TextField("Name", text: $model.renameText)
-            Button("Cancel", role: .cancel) { app.renameTarget = nil }
-            Button("Rename") { app.commitRename() }
+            Button("Cancel", role: .cancel) { app.cancelRename(request) }
+            Button("Rename") { app.commitRename(request, name: app.renameText) }
         }
         .task(id: freeSpaceURL) {
             guard let url = freeSpaceURL else { return }
@@ -104,6 +105,7 @@ struct FileListView: View {
             navigationGeneration: pane.navigationGeneration,
             items: pane.visibleFiles(),
             selection: pane.selection,
+            renameRequest: app.renameRequest(in: pane),
             folderToReveal: pane.folderToReveal,
             selectionColor: AccentStore.shared.customColor,
             sortOrder: pane.sortOrder,

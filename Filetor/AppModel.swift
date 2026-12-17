@@ -14,6 +14,25 @@ struct UndoStep {
     let redo: () -> String?
 }
 
+struct PaneRenameRequest: Equatable {
+    let id = UUID()
+    let paneID: UUID
+    let generation: Int
+    let viewMode: Int
+    let url: URL
+
+    init(_ url: URL, in pane: PaneModel) {
+        paneID = pane.id
+        generation = pane.navigationGeneration
+        viewMode = pane.viewMode
+        self.url = url
+    }
+
+    func belongs(to pane: PaneModel) -> Bool {
+        pane.id == paneID && pane.isCurrentFileView(generation, mode: viewMode)
+    }
+}
+
 @Observable
 final class PaneGroup {
     var tabs: [PaneModel] = [PaneModel()]
@@ -142,7 +161,7 @@ final class AppModel {
     var spacePreview: URL?
     var showFolderAccess = false
     var sync: SyncSession?
-    var renameTarget: URL?
+    private(set) var renameRequest: PaneRenameRequest?
     var renameText = ""
     /// Steps that ⌘Z can undo, and steps that ⇧⌘Z can do again (newest last).
     private(set) var undoSteps: [UndoStep] = []
@@ -383,7 +402,7 @@ final class AppModel {
             let steps = Self.createdSteps(url)
             pushUndo("New File", undo: steps.undo, redo: steps.redo)
             pane.addCreated(url)
-            beginRename([url])
+            beginRename([url], in: pane)
         } else {
             alert = "Could not create the file."
         }
@@ -519,6 +538,7 @@ final class AppModel {
     func newFolder() {
         let pane = active
         guard let dir = pane.fileDirectory else { return }
+        let generation = pane.navigationGeneration
         // The disk work runs off the main thread: an external disk that is waking up can take seconds,
         // and the window must stay usable meanwhile.
         Task { [weak self, weak pane] in
@@ -547,8 +567,8 @@ final class AppModel {
                 self.pushUndo("New Folder", undo: steps.undo, redo: steps.redo)
                 // The rename is set first, so the list shows the new row without the slide-in animation
                 // (an animation that is still running removes the row, and the edit field with it).
-                guard pane.fileDirectory == dir else { return }
-                if self.active === pane { self.beginRename([url]) }
+                guard pane.navigationGeneration == generation, pane.fileDirectory == dir else { return }
+                if self.active === pane { self.beginRename([url], in: pane) }
                 pane.addCreated(url)
             }
         }
@@ -694,14 +714,30 @@ final class AppModel {
         catch { return "\(url.lastPathComponent): \(error.localizedDescription)" }
     }
 
-    func beginRename(_ urls: Set<URL>) {
+    func beginRename(_ urls: Set<URL>, in source: PaneModel? = nil) {
+        let pane = source ?? active
+        guard active === pane, pane.isFolderLocation else { return }
         if urls.count > 1 {
+            renameRequest = nil
             batchRename = urls.sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
             return
         }
         guard let url = urls.first else { return }
         renameText = url.lastPathComponent
-        renameTarget = url
+        renameRequest = PaneRenameRequest(url, in: pane)
+    }
+
+    func renameRequest(in pane: PaneModel) -> PaneRenameRequest? {
+        guard active === pane, let renameRequest, renameRequest.belongs(to: pane) else { return nil }
+        return renameRequest
+    }
+
+    func cancelRename(_ request: PaneRenameRequest) {
+        if renameRequest == request { renameRequest = nil }
+    }
+
+    func discardInactiveRename() {
+        if let renameRequest, !renameRequest.belongs(to: active) { self.renameRequest = nil }
     }
 
     @ObservationIgnored private var batchRenameRunning = false
@@ -729,10 +765,11 @@ final class AppModel {
         }
     }
 
-    func commitRename() {
-        guard let url = renameTarget else { return }
-        renameTarget = nil
-        let name = renameText.trimmingCharacters(in: .whitespacesAndNewlines)
+    func commitRename(_ request: PaneRenameRequest, name: String) {
+        guard renameRequest(in: active) == request else { cancelRename(request); return }
+        renameRequest = nil
+        let url = request.url
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, name != url.lastPathComponent else { return }
         guard !name.contains("/") else { alert = "A name cannot contain \"/\"."; return }
         let dest = url.deletingLastPathComponent().appending(path: name)

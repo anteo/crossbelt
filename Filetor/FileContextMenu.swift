@@ -33,7 +33,7 @@ enum FileContextMenu {
             menu.addItem(with)
         }
         menu.addItem(.separator())
-        menu.addItem(PaneMenuAction.item("Rename…") { app.beginRename(urls) })
+        menu.addItem(PaneMenuAction.item("Rename…") { app.beginRename(urls, in: pane) })
         if PaneCommandRequirement.twoFileDirectories.allows(app) {
             menu.addItem(PaneMenuAction.item("Copy to Other Pane") { app.transfer(urls, move: false) })
             menu.addItem(PaneMenuAction.item("Move to Other Pane") { app.transfer(urls, move: true) })

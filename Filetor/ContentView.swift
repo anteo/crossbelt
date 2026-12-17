@@ -96,6 +96,7 @@ struct ContentView: View {
             FolderAccess.askOnFirstLaunch(app)
         }
         .onChange(of: appearance) { _, v in Self.applyAppearance(v) }
+        .onChange(of: app.renameRequest(in: pane)?.id) { _, _ in app.discardInactiveRename() }
         .onChange(of: app.transfers.jobs.isEmpty) { _, empty in if empty { app.showTransfers = false } }
         .tint(Color.filetor)
         .navigationTitle(pane.title)
