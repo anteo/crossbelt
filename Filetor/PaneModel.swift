@@ -134,7 +134,12 @@ final class PaneModel: Identifiable {
     }
     var fileAreaFocusRequest = 0
     var showHidden = UserDefaults.standard.bool(forKey: "showHidden") {
-        didSet { if showHidden != oldValue { columns.children.removeAll() } }
+        didSet {
+            if showHidden != oldValue {
+                columns.children.removeAll()
+                columns.errors.removeAll()
+            }
+        }
     }
 
     var canGoBack: Bool { location.canGoBack }
@@ -188,24 +193,24 @@ final class PaneModel: Identifiable {
 
     /// Folders whose content is still being read (a network disk can take a while). The list shows a spinner for them.
     var loading = Set<URL>()
+    @ObservationIgnored private var childRequests: [URL: UUID] = [:]
 
     /// Reads a folder in the background, so a slow disk never blocks the window.
     /// The file attributes are fetched together with the names, so building the items afterwards is quick.
     private func loadChildren(_ dir: URL, showLoader: Bool) {
         if showLoader { loading.insert(dir) }
+        let request = UUID()
+        childRequests[dir] = request
         let hidden = showHidden
-        let keys = FileItem.keys
+        let generation = loadGeneration
         Task { [weak self] in
-            let list = await Task.detached(priority: .userInitiated) { () -> [FileItem] in
-                let urls = (try? FileManager.default.contentsOfDirectory(
-                    at: dir, includingPropertiesForKeys: keys, options: hidden ? [] : [.skipsHiddenFiles]
-                )) ?? []
-                return urls.map { FileItem(url: $0) }
-            }.value
-            guard let self else { return }
+            let listing = await Task.detached(priority: .userInitiated) { Self.readFolder(dir, hidden: hidden) }.value
+            guard let self, self.childRequests[dir] == request else { return }
+            self.childRequests[dir] = nil
             self.loading.remove(dir)
-            guard self.expanded.contains(dir) else { return }
-            self.children[dir] = list
+            guard self.isFolderLocation, self.loadGeneration == generation, self.showHidden == hidden,
+                  self.expanded.contains(dir), let listing, listing.error == nil else { return }
+            self.children[dir] = listing.items
         }
     }
 
@@ -247,6 +252,7 @@ final class PaneModel: Identifiable {
     func openLocation(_ location: PaneLocation) {
         selection.removeAll()
         resetFileViewState()
+        loadGeneration += 1
         self.location = location
     }
 
@@ -258,7 +264,9 @@ final class PaneModel: Identifiable {
     var isFolderLocation: Bool { location === folderLocation }
 
     func showFolder() {
-        if !isFolderLocation { location = folderLocation }
+        guard !isFolderLocation else { return }
+        location = folderLocation
+        if !openingDone { load() }
     }
 
     func isShowingFolder(_ url: URL) -> Bool {
@@ -325,65 +333,81 @@ final class PaneModel: Identifiable {
     /// Opens the folder shown now without blocking the window: it is read off the main thread, and the old rows
     /// stay until the new ones are ready. A network disk (especially while it is busy with a copy) can take seconds.
     func loadInBackground(selecting child: URL? = nil) {
-        selection.removeAll()
-        enclosingFolderSelection = nil
+        reload(keepSelection: false, selecting: child, navigating: true)
+    }
+
+    private func reload(keepSelection: Bool, selecting child: URL? = nil, navigating: Bool = false) {
+        guard isFolderLocation else { return }
+        if !keepSelection && !isRenaming { selection.removeAll() }
+        if !keepSelection { enclosingFolderSelection = nil }
         loadGeneration += 1
         let generation = loadGeneration
         let dir = currentURL
         let hidden = showHidden
         let childPath = child?.standardizedFileURL.path
-        // A quick folder keeps the old rows until the new ones arrive (no flicker); a slow one clears the list
-        // so the old rows are not shown under the new path.
-        Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(150))
-            guard let self, generation == self.loadGeneration, self.currentURL == dir, !self.openingDone else { return }
-            self.items = []
-            self.children = [:]
-            self.errorMessage = nil
-            self.isOpening = true
-        }
         openingDone = false
-        Task { [weak self] in
-            let listing = await Task.detached(priority: .userInitiated) {
-                Self.readFolder(dir, hidden: hidden)
-            }.value
-            guard let self, generation == self.loadGeneration, self.currentURL == dir else { return }
-            openingDone = true
-            isOpening = false
-            if let error = listing.error {
-                items = []
-                children = [:]
-                errorMessage = error
-            } else {
-                items = listing.items
-                if self.isFolderLocation, let childPath, let child = listing.items.first(where: { $0.url.path == childPath }) {
-                    selection = [child.url]
-                    enclosingFolderSelection = child.url
-                }
-                rebuildChildren()
-                TagStore.shared.remember(items.flatMap(\.tags))
-                lastSignature = listing.signature
-                errorMessage = nil
+        if navigating {
+            // A quick navigation keeps the old rows until the new ones arrive. A slow one clears them.
+            Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(150))
+                guard let self, self.matchesFolderRequest(dir, hidden: hidden, generation: generation),
+                      !self.openingDone else { return }
+                self.items = []
+                self.children = [:]
+                self.errorMessage = nil
+                self.isOpening = true
             }
-            startFolderSizes()
-            startWatching()
-            if searchActive { restartSearch() }
+        }
+        Task { [weak self] in
+            while let self, self.matchesFolderRequest(dir, hidden: hidden, generation: generation) {
+                if self.isRenaming && !navigating {
+                    try? await Task.sleep(for: .milliseconds(100))
+                    continue
+                }
+                let listing = await Task.detached(priority: .userInitiated) { Self.readFolder(dir, hidden: hidden) }.value
+                guard self.matchesFolderRequest(dir, hidden: hidden, generation: generation), let listing else { return }
+                // Retry a refresh if an edit began after its listing was requested.
+                if self.isRenaming && !navigating { continue }
+                self.openingDone = true
+                self.isOpening = false
+                if let error = listing.error {
+                    self.items = []
+                    self.children = [:]
+                    self.errorMessage = error
+                    self.sizeTask?.cancel()
+                } else {
+                    self.applyListing(listing, keepSizes: keepSelection)
+                    if let childPath, let child = listing.items.first(where: { $0.url.path == childPath }) {
+                        self.selection = [child.url]
+                        self.enclosingFolderSelection = child.url
+                    }
+                }
+                self.startWatching()
+                if !keepSelection && self.searchActive { self.restartSearch() }
+                return
+            }
         }
     }
 
-    nonisolated private static func readFolder(_ dir: URL, hidden: Bool) -> FolderListing {
+    private func matchesFolderRequest(_ dir: URL, hidden: Bool, generation: Int) -> Bool {
+        isFolderLocation && currentURL == dir && showHidden == hidden && loadGeneration == generation
+    }
+
+    nonisolated static func readFolder(_ dir: URL, hidden: Bool, unlessUnchanged previousSignature: Int? = nil) -> FolderListing? {
         do {
-            let urls = try FileManager.default.contentsOfDirectory(
-                at: dir, includingPropertiesForKeys: FileItem.keys, options: hidden ? [] : [.skipsHiddenFiles]
-            )
-            return FolderListing(items: urls.map { FileItem(url: $0) }, signature: signature(of: urls), error: nil)
+            let urls = try directoryURLs(in: dir, hidden: hidden, keys: FileItem.keys)
+            let currentSignature = signature(of: urls)
+            guard currentSignature != previousSignature else { return nil }
+            return FolderListing(items: urls.map { FileItem(url: $0) }, signature: currentSignature)
         } catch {
             return FolderListing(items: [], signature: 0, error: error.localizedDescription)
         }
     }
 
-    /// Re-reads the folder after a change made outside the app, keeping the selection.
-    private func refresh() { reload(keepSelection: true) }
+    nonisolated private static func directoryURLs(in dir: URL, hidden: Bool, keys: [URLResourceKey]) throws -> [URL] {
+        try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: keys,
+                                                    options: hidden ? [] : [.skipsHiddenFiles])
+    }
 
     /// Shows an item the app has just created in this folder and selects it, without reading the folder again.
     func addCreated(_ url: URL) {
@@ -395,28 +419,9 @@ final class PaneModel: Identifiable {
         selection = [url]
     }
 
-    /// Re-reads only this pane's folder off the main thread, keeping the selection, then runs `completion`.
-    /// For changes made in the app on a slow (external or network) disk, where a read on the main thread freezes the window.
-    func refreshInBackground(completion: (() -> Void)? = nil) {
-        let dir = currentURL
-        let hidden = showHidden
-        Task { [weak self] in
-            let listing = await Task.detached(priority: .userInitiated) { () -> FolderListing? in
-                guard let urls = try? FileManager.default.contentsOfDirectory(
-                    at: dir,
-                    includingPropertiesForKeys: FileItem.keys,
-                    options: hidden ? [] : [.skipsHiddenFiles]
-                ) else { return nil }
-                return FolderListing(items: urls.map { FileItem(url: $0) }, signature: Self.signature(of: urls))
-            }.value
-            guard let self, self.currentURL == dir else { return }
-            if let listing { self.applyListing(listing) }
-            completion?()
-        }
-    }
-
     /// Re-reads the folder (and the tag view) after a change made in the app, keeping the selection.
     func reloadKeepingSelection() {
+        guard isFolderLocation else { return }
         reload(keepSelection: true)
         if tagFilter != nil { startTagQuery() }
     }
@@ -444,18 +449,17 @@ final class PaneModel: Identifiable {
 
     /// Takes the tag change as the new state, so the 2-second folder watcher does not reload the folder for it.
     private func resyncSignature() {
+        guard isFolderLocation else { return }
         let dir = currentURL
         let hidden = showHidden
+        let generation = loadGeneration
         Task { [weak self] in
             let sig = await Task.detached(priority: .utility) { () -> Int? in
-                guard let urls = try? FileManager.default.contentsOfDirectory(
-                    at: dir,
-                    includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey, .creationDateKey, .tagNamesKey],
-                    options: hidden ? [] : [.skipsHiddenFiles]
-                ) else { return nil }
+                let keys: [URLResourceKey] = [.contentModificationDateKey, .fileSizeKey, .creationDateKey, .tagNamesKey]
+                guard let urls = try? Self.directoryURLs(in: dir, hidden: hidden, keys: keys) else { return nil }
                 return Self.signature(of: urls)
             }.value
-            guard let self, self.currentURL == dir, let sig else { return }
+            guard let self, self.matchesFolderRequest(dir, hidden: hidden, generation: generation), let sig else { return }
             self.lastSignature = sig
         }
     }
@@ -525,47 +529,6 @@ final class PaneModel: Identifiable {
             return item
         }
         if finished { tagSearching = false }
-    }
-
-    private func reload(keepSelection: Bool) {
-        guard isFolderLocation else { return }
-        let previousSelection = selection
-        var knownSizes: [URL: Int64] = [:]
-        if keepSelection {
-            for item in items where item.sizeCalculated { knownSizes[item.url] = item.size }
-        } else {
-            loadGeneration += 1
-            openingDone = true
-            isOpening = false
-            selection.removeAll()
-        }
-        do {
-            let urls = try FileManager.default.contentsOfDirectory(
-                at: currentURL,
-                includingPropertiesForKeys: FileItem.keys,
-                options: showHidden ? [] : [.skipsHiddenFiles]
-            )
-            items = urls.map { FileItem(url: $0) }
-            rebuildChildren()
-            TagStore.shared.remember(items.flatMap(\.tags))
-            lastSignature = Self.signature(of: urls)
-            errorMessage = nil
-            if keepSelection {
-                for i in items.indices {
-                    if let size = knownSizes[items[i].url] {
-                        items[i].size = size
-                        items[i].sizeCalculated = true
-                    }
-                }
-                restoreSelection(previousSelection)
-            }
-        } catch {
-            items = []
-            children = [:]
-            errorMessage = error.localizedDescription
-        }
-        startFolderSizes()
-        if !keepSelection { startWatching(); if searchActive { restartSearch() } }
     }
 
     // MARK: Search in subfolders
@@ -652,33 +615,31 @@ final class PaneModel: Identifiable {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(2))
                 guard let self, !Task.isCancelled, self.currentURL == dir else { return }
-                guard NSApplication.shared.isActive else { continue }
+                guard self.isFolderLocation, self.openingDone, !self.isRenaming, NSApplication.shared.isActive else { continue }
                 let hidden = self.showHidden
-                let last = self.lastSignature
+                let generation = self.loadGeneration
+                let previousSignature = self.errorMessage == nil ? self.lastSignature : nil
                 // Read the folder off the main thread: on a network disk every file costs a round trip,
                 // and a file that is being copied changes the folder every 2 seconds.
-                let listing = await Task.detached(priority: .utility) { () -> FolderListing? in
-                    guard let urls = try? FileManager.default.contentsOfDirectory(
-                        at: dir,
-                        includingPropertiesForKeys: FileItem.keys,
-                        options: hidden ? [] : [.skipsHiddenFiles]
-                    ) else { return nil }
-                    let sig = Self.signature(of: urls)
-                    guard sig != last else { return nil }
-                    return FolderListing(items: urls.map { FileItem(url: $0) }, signature: sig)
+                let listing = await Task.detached(priority: .utility) {
+                    Self.readFolder(dir, hidden: hidden, unlessUnchanged: previousSignature)
                 }.value
                 guard !Task.isCancelled, self.currentURL == dir else { return }
-                // A name is being edited: the list stays as it is until the edit ends (the next check picks up the change).
-                if let listing, !self.isRenaming { self.applyListing(listing) }
+                if let listing, listing.error == nil, !self.isRenaming,
+                   self.matchesFolderRequest(dir, hidden: hidden, generation: generation) {
+                    self.applyListing(listing)
+                }
             }
         }
     }
 
     /// Shows a folder that was read in the background, keeping the selection and the calculated folder sizes.
-    private func applyListing(_ listing: FolderListing) {
+    private func applyListing(_ listing: FolderListing, keepSizes: Bool = true) {
         let previousSelection = selection
         var knownSizes: [URL: Int64] = [:]
-        for item in items where item.sizeCalculated { knownSizes[item.url] = item.size }
+        if keepSizes {
+            for item in items where item.sizeCalculated { knownSizes[item.url] = item.size }
+        }
         items = listing.items
         rebuildChildren()
         TagStore.shared.remember(items.flatMap(\.tags))
