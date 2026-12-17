@@ -85,7 +85,7 @@ struct ContentView: View {
                 if app.showTransfers { TransfersOverlay(app: app).transition(.opacity) }
                 if app.showPalette { CommandPalette(app: app).transition(.opacity) }
                 if app.showSearchPopup { SearchPopup(app: app).transition(.opacity) }
-                if app.showGoTo { GoToFolderPopup(app: app).transition(.opacity) }
+                if app.showGoTo { GoToFolderPopup(app: app).id(app.goToSession).transition(.opacity) }
             }
             .animation(app.showPalette ? .easeOut(duration: 0.16) : .easeIn(duration: 0.10), value: app.showPalette)
             .animation(app.showSearchPopup ? .easeOut(duration: 0.16) : .easeIn(duration: 0.10), value: app.showSearchPopup)

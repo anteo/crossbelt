@@ -95,7 +95,7 @@ final class AppModel {
     var showGoTo = false {
         didSet { if showGoTo != oldValue { goToSession = UUID() } }
     }
-    @ObservationIgnored private var goToSession = UUID()
+    @ObservationIgnored private(set) var goToSession = UUID()
     /// The list of running and failed transfers, opened from the toolbar indicator.
     var showTransfers = false
     func openGoTo() {
