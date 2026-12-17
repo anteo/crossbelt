@@ -177,6 +177,7 @@ final class PaneModel: Identifiable {
             if showHidden != oldValue {
                 columns.listings.removeAll()
                 children.removeAll()
+                updateExpandedDirectories()
             }
         }
     }
@@ -206,8 +207,9 @@ final class PaneModel: Identifiable {
     // MARK: Folders opened in place (list view)
 
     /// Folders that are open in the list. Kept while moving between folders, cleared only by closing them.
-    var expanded = Set<URL>()
+    private(set) var expanded = Set<URL>()
     private var children: [URL: FolderListing] = [:]
+    private var expandedDirectories = Set<URL>()
 
     /// The tree is only used in the plain list of a folder, not in search results, tag views or filtered lists.
     var treeActive: Bool { viewMode == 0 && tagFilter == nil && !searchActive && filter.isEmpty }
@@ -232,11 +234,13 @@ final class PaneModel: Identifiable {
     /// Folders whose content is still being read (a network disk can take a while). The list shows a spinner for them.
     var loading: Set<URL> { Set(visibleExpandedFolders.filter { children[$0] == nil }) }
 
-    private var visibleExpandedFolders: [URL] {
-        guard treeActive, !expanded.isEmpty else { return [] }
-        return flatten(items, ordered: false).compactMap {
+    private var visibleExpandedFolders: Set<URL> { treeActive ? expandedDirectories : [] }
+
+    private func updateExpandedDirectories() {
+        let visible = expanded.isEmpty ? Set<URL>() : Set(flatten(items, ordered: false).compactMap {
             $0.expandable && expanded.contains($0.url) ? $0.url : nil
-        }
+        })
+        if visible != expandedDirectories { expandedDirectories = visible }
     }
 
     func toggleExpanded(_ url: URL) {
@@ -246,12 +250,14 @@ final class PaneModel: Identifiable {
     func expand(_ url: URL) {
         guard treeActive else { return }
         expanded.insert(url)
+        updateExpandedDirectories()
     }
 
     func collapse(_ url: URL) {
         let prefix = url.path + "/"
         expanded = expanded.filter { $0 != url && !$0.path.hasPrefix(prefix) }
         children = children.filter { $0.key != url && !$0.key.path.hasPrefix(prefix) }
+        updateExpandedDirectories()
         selection = selection.filter { !$0.path.hasPrefix(prefix) }
     }
 
@@ -269,6 +275,7 @@ final class PaneModel: Identifiable {
         resetFileViewState()
         loadGeneration += 1
         navigationGeneration += 1
+        rootLoadTask?.cancel()
         readingRoot = false
         stopSearch()
         tagTask?.cancel()
@@ -337,6 +344,7 @@ final class PaneModel: Identifiable {
         updatePathRoot()
         selection.removeAll()
         children.removeAll()
+        expandedDirectories.removeAll()
         directoryRevisions.removeAll()
         recomputeFolderSizes = false
         sizeTask?.cancel()
@@ -394,10 +402,12 @@ final class PaneModel: Identifiable {
     func load() { load(selecting: nil) }
 
     @ObservationIgnored private var loadGeneration = 0
+    @ObservationIgnored private var rootLoadTask: Task<Void, Never>?
     private var readingRoot = false
 
     private func load(selecting child: URL?) {
         guard isFolderLocation else { return }
+        rootLoadTask?.cancel()
         readingRoot = true
         let navigating = isAwaitingFolder
         if !isRenaming { selection.removeAll() }
@@ -416,19 +426,20 @@ final class PaneModel: Identifiable {
                 self.folder.showsProgress = true
             }
         }
-        Task { [weak self] in
-            while let self, self.matchesFolderRequest(dir, hidden: hidden, generation: generation) {
+        rootLoadTask = Task { [weak self] in
+            while let self, !Task.isCancelled, self.matchesFolderRequest(dir, hidden: hidden, generation: generation) {
                 if self.isRenaming && !navigating {
                     try? await Task.sleep(for: .milliseconds(100))
                     continue
                 }
-                let listing = await Task.detached(priority: .userInitiated) { Self.readFolder(dir, hidden: hidden) }.value
-                guard self.matchesFolderRequest(dir, hidden: hidden, generation: generation), let listing else { return }
+                let listing = await FolderReadCoordinator.shared.read(dir, hidden: hidden, notBefore: .now, priority: .userInitiated)
+                guard !Task.isCancelled, self.matchesFolderRequest(dir, hidden: hidden, generation: generation), let listing else { return }
                 // Retry a refresh if an edit began after its listing was requested.
                 if self.isRenaming && !navigating { continue }
                 if let error = listing.error {
                     self.folder = FolderContents(url: dir, error: error)
                     self.children = [:]
+                    self.expandedDirectories.removeAll()
                     self.sizeTask?.cancel()
                 } else {
                     self.applyListing(listing, keepSizes: false)
@@ -700,13 +711,23 @@ final class PaneModel: Identifiable {
 
     var directoryWatches: [DirectoryWatch] {
         guard isFolderLocation, fileContent == .folder else { return [] }
-        let nested = viewMode == 2 ? columns.chain : visibleExpandedFolders
+        let nested = viewMode == 2 ? columns.chain : Array(visibleExpandedFolders)
         let nestedSlot: DirectoryWatch.Slot = viewMode == 2 ? .column : .tree
         return [directoryWatch(currentURL, slot: .root)] + nested.map { directoryWatch($0, slot: nestedSlot) }
     }
 
     private func directoryWatch(_ url: URL, slot: DirectoryWatch.Slot) -> DirectoryWatch {
         DirectoryWatch(url: url, slot: slot, showHidden: showHidden, revision: directoryRevisions[url.standardizedFileURL.path])
+    }
+
+    private func isWatching(_ watch: DirectoryWatch) -> Bool {
+        guard isFolderLocation, fileContent == .folder, watch.showHidden == showHidden,
+              directoryRevisions[watch.url.standardizedFileURL.path] == watch.revision else { return false }
+        switch watch.slot {
+        case .root: return watch.url == currentURL
+        case .tree: return treeActive && expandedDirectories.contains(watch.url)
+        case .column: return viewMode == 2 && columns.chain.contains(watch.url)
+        }
     }
 
     func reloadDisplayedContent() {
@@ -739,7 +760,7 @@ final class PaneModel: Identifiable {
         let request = FileColumnState.FolderRequest(url: watch.url, showHidden: watch.showHidden)
         var force = watch.revision != nil
         var firstRead = true
-        while !Task.isCancelled, directoryWatches.contains(watch) {
+        while !Task.isCancelled, isWatching(watch) {
             let signature: Int?
             switch watch.slot {
             case .root: signature = folder.signature
@@ -749,12 +770,13 @@ final class PaneModel: Identifiable {
             if !isRenaming, !(watch.slot == .root && readingRoot), force || (firstRead && signature == nil) || NSApplication.shared.isActive {
                 let generation = loadGeneration
                 let previous = force ? nil : signature
-                let listing = await Task.detached(priority: force ? .userInitiated : .utility) { () -> FolderListing? in
-                    guard var listing = Self.readFolder(watch.url, hidden: watch.showHidden, unlessUnchanged: previous) else { return nil }
-                    if watch.slot == .column, listing.error == nil { listing.items = FileColumnState.columnOrder(listing.items) }
-                    return listing
-                }.value
-                guard !Task.isCancelled, directoryWatches.contains(watch) else { return }
+                var listing = await FolderReadCoordinator.shared.read(watch.url, hidden: watch.showHidden,
+                                                                      unlessUnchanged: previous, notBefore: force ? .now : nil,
+                                                                      priority: force ? .userInitiated : .utility)
+                if watch.slot == .column, let items = listing?.items, listing?.error == nil, !Task.isCancelled {
+                    listing?.items = await Task.detached(priority: .utility) { FileColumnState.columnOrder(items) }.value
+                }
+                guard !Task.isCancelled, isWatching(watch) else { return }
                 if loadGeneration == generation, !isRenaming {
                     if let listing { publishListing(listing, for: watch, request: request) }
                     force = false
@@ -776,6 +798,7 @@ final class PaneModel: Identifiable {
         case .tree:
             if listing.error == nil {
                 children[watch.url] = listing
+                updateExpandedDirectories()
                 retainSelection(in: watch.url, items: listing.items)
             } else if children[watch.url] == nil {
                 children[watch.url] = listing
@@ -800,6 +823,7 @@ final class PaneModel: Identifiable {
             }
         }
         folder = FolderContents(url: currentURL, items: rows, signature: listing.signature)
+        updateExpandedDirectories()
         TagStore.shared.remember(rows.flatMap(\.tags))
         if fileContent == .folder, viewMode != 2 || columns.activeColumn == 0 {
             retainSelection(in: currentURL, items: rows)
@@ -894,6 +918,47 @@ nonisolated struct FolderListing: Sendable {
     var items: [FileItem]
     var signature: Int
     var error: String? = nil
+}
+
+private actor FolderReadCoordinator {
+    static let shared = FolderReadCoordinator()
+
+    nonisolated private struct Read: Sendable {
+        let id = UUID()
+        let hidden: Bool
+        let unlessUnchanged: Int?
+        let started: ContinuousClock.Instant
+        let task: Task<FolderListing?, Never>
+    }
+
+    private var active: [String: Read] = [:]
+
+    /// An obsolete subscriber stops publishing, while the filesystem read retains its slot until it finishes.
+    func read(_ url: URL, hidden: Bool, unlessUnchanged: Int? = nil, notBefore: ContinuousClock.Instant? = nil,
+              priority: TaskPriority) async -> FolderListing? {
+        let key = url.standardizedFileURL.path
+        while !Task.isCancelled {
+            let request: Read
+            if let running = active[key] {
+                request = running
+            } else {
+                request = Read(hidden: hidden, unlessUnchanged: unlessUnchanged, started: .now,
+                               task: Task.detached(priority: priority) {
+                    PaneModel.readFolder(url, hidden: hidden, unlessUnchanged: unlessUnchanged)
+                })
+                active[key] = request
+            }
+            let listing = await request.task.value
+            if active[key]?.id == request.id { active[key] = nil }
+            guard !Task.isCancelled else { return nil }
+            guard request.hidden == hidden, notBefore.map({ request.started >= $0 }) ?? true else { continue }
+            if let listing {
+                return listing.error == nil && listing.signature == unlessUnchanged ? nil : listing
+            }
+            if request.unlessUnchanged == unlessUnchanged { return nil }
+        }
+        return nil
+    }
 }
 
 nonisolated struct SearchBatch: Sendable {
