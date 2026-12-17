@@ -353,19 +353,18 @@ struct SettingsSheet: View {
             }
             group("Updates") {
                 switchRow("Check for updates automatically", isOn: $autoUpdate)
-                if case .available(let version, let url) = app.updater.state {
-                    row("Version \(version) is available", "Installed: \(app.updater.installed)") {
-                        Button("Download") { NSWorkspace.shared.open(url) }
-                            .buttonStyle(PathsButtonStyle(scale: s, prominent: true))
-                    }
-                }
-                row(app.updater.checking ? "Checking…" : app.updater.message, "Version \(app.updater.installed)", last: true) {
+                row(app.updater.checking ? "Checking…" : app.updater.message, "Installed: \(app.updater.installed)", last: true) {
                     HStack(spacing: 8) {
                         if app.updater.checking { ProgressView().controlSize(.small) }
                         Button("Check for updates") { Task { await app.updater.check() } }
                             .buttonStyle(PathsButtonStyle(scale: s))
                             .disabled(app.updater.checking)
+                        if case .available(_, let url) = app.updater.state {
+                            Button("Download") { NSWorkspace.shared.open(url) }
+                                .buttonStyle(PathsButtonStyle(scale: s, prominent: true))
+                        }
                     }
+                    .fixedSize(horizontal: true, vertical: false)
                 }
             }
             group("Network") {
