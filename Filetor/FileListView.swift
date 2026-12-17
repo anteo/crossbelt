@@ -61,6 +61,14 @@ struct FileListView: View {
             Button("Cancel", role: .cancel) { app.cancelRename(request) }
             Button("Rename") { app.commitRename(request, name: app.renameText) }
         }
+        .background {
+            ForEach(pane.directoryWatches, id: \.self) { watch in
+                Color.clear
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                    .task { await pane.watchDirectory(watch) }
+            }
+        }
         .task(id: freeSpaceURL) {
             guard let url = freeSpaceURL else { return }
             while !Task.isCancelled {

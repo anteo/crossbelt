@@ -37,9 +37,6 @@ struct ColumnsView: View, FilePaneCommandTarget {
                     onEmptyClick: { clearSelection() }) { index in
             let request = FolderRequest(url: folders[index], showHidden: pane.showHidden)
             fileColumn(listings[index], request: request, index: index, generation: generation)
-                .task(id: request) {
-                    if index > 0 { await watch(request, generation: generation) }
-                }
         }
         .background {
             PaneKeyboardResponder(app: app, pane: pane, fileCommandTarget: self) { event in
@@ -202,26 +199,6 @@ struct ColumnsView: View, FilePaneCommandTarget {
         return true
     }
 
-    private func watch(_ request: FolderRequest, generation: Int) async {
-        while !Task.isCancelled {
-            let previous = columns.listings[request]
-            if previous == nil || NSApplication.shared.isActive {
-                let signature = previous?.error == nil ? previous?.signature : nil
-                let result = await Task.detached(priority: .utility) { () -> FolderListing? in
-                    guard var listing = PaneModel.readFolder(request.url, hidden: request.showHidden,
-                                                             unlessUnchanged: signature) else { return nil }
-                    if listing.error == nil { listing.items = FileColumnState.columnOrder(listing.items) }
-                    return listing
-                }.value
-                guard !Task.isCancelled, pane.isCurrentFileView(generation, mode: 2), columns.chain.contains(request.url),
-                      pane.showHidden == request.showHidden else { return }
-                if let result {
-                    columns.applyListing(result, for: request, in: pane)
-                }
-            }
-            try? await Task.sleep(for: .seconds(2))
-        }
-    }
 }
 
 @Observable
@@ -267,6 +244,20 @@ final class FileColumnState {
         if directory(at: pane.currentURL) == request.url {
             let surviving = pane.selection.intersection(listing.items.map(\.url))
             if surviving != pane.selection { pane.selection = surviving }
+        }
+    }
+
+    func applyTagChanges(_ map: [URL: [String]]) {
+        for request in Array(listings.keys) {
+            guard var listing = listings[request] else { continue }
+            var changed = false
+            for i in listing.items.indices {
+                if let tags = map[listing.items[i].url], tags != listing.items[i].tags {
+                    listing.items[i].tags = tags
+                    changed = true
+                }
+            }
+            if changed { listings[request] = listing }
         }
     }
 

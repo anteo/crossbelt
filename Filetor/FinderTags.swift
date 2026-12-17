@@ -269,7 +269,7 @@ extension AppModel {
     }
 
     func reloadPanesKeepingSelection() {
-        for g in groups { g.current.reloadKeepingSelection() }
+        refresh()
     }
 
     /// Tags as shown in the lists now (no disk read, which is slow and unreliable on cloud drives).

@@ -176,6 +176,7 @@ final class PaneModel: Identifiable {
         didSet {
             if showHidden != oldValue {
                 columns.listings.removeAll()
+                children.removeAll()
             }
         }
     }
@@ -206,7 +207,7 @@ final class PaneModel: Identifiable {
 
     /// Folders that are open in the list. Kept while moving between folders, cleared only by closing them.
     var expanded = Set<URL>()
-    private var children: [URL: [FileItem]] = [:]
+    private var children: [URL: FolderListing] = [:]
 
     /// The tree is only used in the plain list of a folder, not in search results, tag views or filtered lists.
     var treeActive: Bool { viewMode == 0 && tagFilter == nil && !searchActive && filter.isEmpty }
@@ -221,7 +222,7 @@ final class PaneModel: Identifiable {
         var out: [FileItem] = []
         for item in list {
             out.append(item)
-            if item.expandable, expanded.contains(item.url), let kids = children[item.url] {
+            if item.expandable, expanded.contains(item.url), let kids = children[item.url]?.items {
                 out += flatten(shouldSort ? ordered(kids) : kids, ordered: shouldSort)
             }
         }
@@ -229,25 +230,12 @@ final class PaneModel: Identifiable {
     }
 
     /// Folders whose content is still being read (a network disk can take a while). The list shows a spinner for them.
-    var loading = Set<URL>()
-    @ObservationIgnored private var childRequests: [URL: UUID] = [:]
+    var loading: Set<URL> { Set(visibleExpandedFolders.filter { children[$0] == nil }) }
 
-    /// Reads a folder in the background, so a slow disk never blocks the window.
-    /// The file attributes are fetched together with the names, so building the items afterwards is quick.
-    private func loadChildren(_ dir: URL, showLoader: Bool) {
-        if showLoader { loading.insert(dir) }
-        let request = UUID()
-        childRequests[dir] = request
-        let hidden = showHidden
-        let generation = loadGeneration
-        Task { [weak self] in
-            let listing = await Task.detached(priority: .userInitiated) { Self.readFolder(dir, hidden: hidden) }.value
-            guard let self, self.childRequests[dir] == request else { return }
-            self.childRequests[dir] = nil
-            self.loading.remove(dir)
-            guard self.isFolderLocation, self.loadGeneration == generation, self.showHidden == hidden,
-                  self.expanded.contains(dir), let listing, listing.error == nil else { return }
-            self.children[dir] = listing.items
+    private var visibleExpandedFolders: [URL] {
+        guard treeActive, !expanded.isEmpty else { return [] }
+        return flatten(items, ordered: false).compactMap {
+            $0.expandable && expanded.contains($0.url) ? $0.url : nil
         }
     }
 
@@ -258,24 +246,13 @@ final class PaneModel: Identifiable {
     func expand(_ url: URL) {
         guard treeActive else { return }
         expanded.insert(url)
-        loadChildren(url, showLoader: true)
     }
 
     func collapse(_ url: URL) {
         let prefix = url.path + "/"
         expanded = expanded.filter { $0 != url && !$0.path.hasPrefix(prefix) }
         children = children.filter { $0.key != url && !$0.key.path.hasPrefix(prefix) }
-        loading = loading.filter { $0 != url && !$0.path.hasPrefix(prefix) }
         selection = selection.filter { !$0.path.hasPrefix(prefix) }
-    }
-
-    /// Re-reads the content of the open folders that are inside the folder shown now.
-    private func rebuildChildren() {
-        let base = currentURL.path == "/" ? "/" : currentURL.path + "/"
-        for url in expanded where url.path.hasPrefix(base) {
-            // The old rows stay until the new ones are read, so the list does not flicker.
-            loadChildren(url, showLoader: children[url] == nil)
-        }
     }
 
     init(url: URL? = nil) {
@@ -292,7 +269,7 @@ final class PaneModel: Identifiable {
         resetFileViewState()
         loadGeneration += 1
         navigationGeneration += 1
-        watchTask?.cancel()
+        readingRoot = false
         self.location = location
     }
 
@@ -311,7 +288,7 @@ final class PaneModel: Identifiable {
         guard !isFolderLocation else { return }
         location = folderLocation
         navigationGeneration += 1
-        if isAwaitingFolder { load() } else { startWatching() }
+        if isAwaitingFolder { load() }
     }
 
     func isShowingFolder(_ url: URL) -> Bool {
@@ -355,8 +332,7 @@ final class PaneModel: Identifiable {
         updatePathRoot()
         selection.removeAll()
         children.removeAll()
-        loading.removeAll()
-        childRequests.removeAll()
+        directoryRevisions.removeAll()
         sizeTask?.cancel()
         stopSearch()
         searchDirectory = nil
@@ -411,16 +387,15 @@ final class PaneModel: Identifiable {
 
     func load() { load(selecting: nil) }
 
-    private func load(selecting child: URL?) { reload(keepSelection: false, selecting: child) }
-
     @ObservationIgnored private var loadGeneration = 0
+    private var readingRoot = false
 
-    private func reload(keepSelection: Bool, selecting child: URL? = nil) {
+    private func load(selecting child: URL?) {
         guard isFolderLocation else { return }
-        watchTask?.cancel()
+        readingRoot = true
         let navigating = isAwaitingFolder
-        if !keepSelection && !isRenaming { selection.removeAll() }
-        if !keepSelection { enclosingFolderSelection = nil }
+        if !isRenaming { selection.removeAll() }
+        enclosingFolderSelection = nil
         loadGeneration += 1
         let generation = loadGeneration
         let dir = currentURL
@@ -450,13 +425,13 @@ final class PaneModel: Identifiable {
                     self.children = [:]
                     self.sizeTask?.cancel()
                 } else {
-                    self.applyListing(listing, keepSizes: keepSelection)
+                    self.applyListing(listing, keepSizes: false)
                     if let childPath, let child = listing.items.first(where: { $0.url.path == childPath }) {
                         self.reveal(child.url)
                     }
                 }
-                self.startWatching()
-                if !keepSelection && self.searchActive { self.restartSearch() }
+                self.readingRoot = false
+                if self.searchActive { self.restartSearch() }
                 return
             }
         }
@@ -482,21 +457,11 @@ final class PaneModel: Identifiable {
                                                     options: hidden ? [] : [.skipsHiddenFiles])
     }
 
-    /// Shows an item the app has just created in this folder and selects it, without reading the folder again.
+    /// Selects the new item as soon as the refresh of its own folder publishes it.
     func addCreated(_ url: URL) {
-        let parent = url.deletingLastPathComponent().standardizedFileURL.path
-        guard parent == fileDirectory?.standardizedFileURL.path else { return }
-        if parent == currentURL.standardizedFileURL.path, !items.contains(where: { $0.url == url }) {
-            folder.items.append(FileItem(url: url))
-        }
+        let parent = url.deletingLastPathComponent().standardizedFileURL
+        guard parent.path == fileDirectory?.standardizedFileURL.path else { return }
         selection = [url]
-    }
-
-    /// Re-reads the folder (and the tag view) after a change made in the app, keeping the selection.
-    func reloadKeepingSelection() {
-        guard isFolderLocation else { return }
-        reload(keepSelection: true)
-        if tagFilter != nil { startTagQuery() }
     }
 
     // MARK: Tags
@@ -505,10 +470,11 @@ final class PaneModel: Identifiable {
     func applyTagChanges(_ map: [URL: [String]]) {
         for i in folder.items.indices { if let t = map[folder.items[i].url] { folder.items[i].tags = t } }
         for key in Array(children.keys) {
-            guard var list = children[key] else { continue }
-            for i in list.indices { if let t = map[list[i].url] { list[i].tags = t } }
-            children[key] = list
+            guard var listing = children[key] else { continue }
+            for i in listing.items.indices { if let tags = map[listing.items[i].url] { listing.items[i].tags = tags } }
+            children[key] = listing
         }
+        columns.applyTagChanges(map)
         for i in searchResults.indices { if let t = map[searchResults[i].url] { searchResults[i].tags = t } }
         if tagFilter != nil {
             for i in tagResults.indices { if let t = map[tagResults[i].url] { tagResults[i].tags = t } }
@@ -516,23 +482,6 @@ final class PaneModel: Identifiable {
         if let f = tagFilter, savedSearchID == nil {
             let store = TagStore.shared
             tagResults.removeAll { item in map[item.url] != nil && !item.tags.contains { store.matches($0, f) } }
-        }
-        resyncSignature()
-    }
-
-    /// Takes the tag change as the new state, so the 2-second folder watcher does not reload the folder for it.
-    private func resyncSignature() {
-        guard isFolderLocation, folder.signature != nil else { return }
-        let dir = currentURL
-        let hidden = showHidden
-        let generation = loadGeneration
-        Task { [weak self] in
-            let sig = await Task.detached(priority: .utility) { () -> Int? in
-                guard let urls = try? Self.directoryURLs(in: dir, hidden: hidden, keys: Self.signatureKeys) else { return nil }
-                return Self.signature(of: urls)
-            }.value
-            guard let self, self.matchesFolderRequest(dir, hidden: hidden, generation: generation), let sig else { return }
-            self.folder.signature = sig
         }
     }
 
@@ -694,32 +643,90 @@ final class PaneModel: Identifiable {
 
     // MARK: Watching the folder for changes made outside the app
 
-    @ObservationIgnored private var watchTask: Task<Void, Never>?
+    nonisolated struct DirectoryWatch: Hashable, Sendable {
+        enum Slot: Hashable, Sendable { case root, tree, column }
 
-    /// Checks the current folder every 2 seconds (only while the app is active) and reloads it when a name,
-    /// size, modified date or created date has changed.
-    private func startWatching() {
-        watchTask?.cancel()
-        let dir = currentURL
-        watchTask = Task { [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(2))
-                guard let self, !Task.isCancelled, self.currentURL == dir else { return }
-                guard self.isFolderLocation, !self.isRenaming, NSApplication.shared.isActive else { continue }
-                let hidden = self.showHidden
-                let generation = self.loadGeneration
-                let previousSignature = self.folder.signature
-                // Read the folder off the main thread: on a network disk every file costs a round trip,
-                // and a file that is being copied changes the folder every 2 seconds.
-                let listing = await Task.detached(priority: .utility) {
-                    Self.readFolder(dir, hidden: hidden, unlessUnchanged: previousSignature)
+        let url: URL
+        let slot: Slot
+        let showHidden: Bool
+        let revision: UUID?
+    }
+
+    private var directoryRevisions: [String: UUID] = [:]
+
+    var directoryWatches: [DirectoryWatch] {
+        guard isFolderLocation, fileContent == .folder else { return [] }
+        let nested = viewMode == 2 ? columns.chain : visibleExpandedFolders
+        let nestedSlot: DirectoryWatch.Slot = viewMode == 2 ? .column : .tree
+        return [directoryWatch(currentURL, slot: .root)] + nested.map { directoryWatch($0, slot: nestedSlot) }
+    }
+
+    private func directoryWatch(_ url: URL, slot: DirectoryWatch.Slot) -> DirectoryWatch {
+        DirectoryWatch(url: url, slot: slot, showHidden: showHidden, revision: directoryRevisions[url.standardizedFileURL.path])
+    }
+
+    func refreshContent(in paths: Set<String>? = nil) {
+        guard isFolderLocation else { return }
+        switch fileContent {
+        case .folder:
+            let revision = UUID()
+            for watch in directoryWatches {
+                let path = watch.url.standardizedFileURL.path
+                if paths?.contains(path) ?? true { directoryRevisions[path] = revision }
+            }
+        case .search:
+            let root = fileDirectory?.standardizedFileURL.path ?? currentURL.path
+            if paths?.contains(where: { $0 == root || $0.hasPrefix(root == "/" ? root : root + "/") }) ?? true {
+                restartSearch()
+            }
+        case .tags:
+            startTagQuery()
+        }
+    }
+
+    /// One task per represented directory. A sleeping share does not delay the other columns or panes.
+    func watchDirectory(_ watch: DirectoryWatch) async {
+        let request = FileColumnState.FolderRequest(url: watch.url, showHidden: watch.showHidden)
+        var force = watch.revision != nil
+        var firstRead = true
+        while !Task.isCancelled, directoryWatches.contains(watch) {
+            let signature: Int?
+            switch watch.slot {
+            case .root: signature = folder.signature
+            case .tree: signature = children[watch.url].flatMap { $0.error == nil ? $0.signature : nil }
+            case .column: signature = columns.listings[request].flatMap { $0.error == nil ? $0.signature : nil }
+            }
+            if !isRenaming, !(watch.slot == .root && readingRoot), force || (firstRead && signature == nil) || NSApplication.shared.isActive {
+                let generation = loadGeneration
+                let previous = force ? nil : signature
+                let listing = await Task.detached(priority: force ? .userInitiated : .utility) { () -> FolderListing? in
+                    guard var listing = Self.readFolder(watch.url, hidden: watch.showHidden, unlessUnchanged: previous) else { return nil }
+                    if watch.slot == .column, listing.error == nil { listing.items = FileColumnState.columnOrder(listing.items) }
+                    return listing
                 }.value
-                guard !Task.isCancelled, self.currentURL == dir else { return }
-                if let listing, listing.error == nil, !self.isRenaming,
-                   self.matchesFolderRequest(dir, hidden: hidden, generation: generation) {
-                    self.applyListing(listing)
+                guard !Task.isCancelled, directoryWatches.contains(watch) else { return }
+                if loadGeneration == generation, !isRenaming {
+                    if let listing { publishListing(listing, for: watch, request: request) }
+                    force = false
+                    firstRead = false
                 }
             }
+            try? await Task.sleep(for: .seconds(2))
+        }
+    }
+
+    private func publishListing(_ listing: FolderListing, for watch: DirectoryWatch, request: FileColumnState.FolderRequest) {
+        switch watch.slot {
+        case .root:
+            if let error = listing.error {
+                if folder.signature == nil, folder.error != error { folder = FolderContents(url: watch.url, error: error) }
+            } else {
+                applyListing(listing)
+            }
+        case .tree:
+            if listing.error == nil || children[watch.url] == nil { children[watch.url] = listing }
+        case .column:
+            columns.applyListing(listing, for: request, in: self)
         }
     }
 
@@ -738,7 +745,6 @@ final class PaneModel: Identifiable {
             }
         }
         folder = FolderContents(url: currentURL, items: rows, signature: listing.signature)
-        rebuildChildren()
         TagStore.shared.remember(rows.flatMap(\.tags))
         restoreSelection(previousSelection)
         if viewMode == 2, tagFilter == nil, !searchActive {
@@ -749,7 +755,7 @@ final class PaneModel: Identifiable {
 
     private func restoreSelection(_ previousSelection: Set<URL>) {
         guard tagFilter == nil, !searchActive else { return }
-        let present = Set(items.map(\.url)).union(children.values.flatMap { $0.map(\.url) })
+        let present = Set(items.map(\.url)).union(children.values.flatMap { $0.items.map(\.url) })
         let root = currentURL.standardizedFileURL.path
         let prefix = root == "/" ? root : root + "/"
         selection = previousSelection.filter { url in

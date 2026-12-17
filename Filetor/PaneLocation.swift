@@ -41,7 +41,7 @@ class PaneLocation {
         pane.navigate(to: child.deletingLastPathComponent(), selecting: child)
     }
 
-    func reload(in pane: PaneModel) { pane.load() }
+    func reload(in pane: PaneModel) { pane.refreshContent() }
 }
 
 final class NetworkPane: PaneLocation {

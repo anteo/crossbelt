@@ -41,7 +41,7 @@ final class TransferManager {
     var jobs: [TransferJob] = []
     private var queue: [ConflictRequest] = []
 
-    var onFinished: (() -> Void)?
+    var onFinished: ((Set<String>) -> Void)?
     var onError: ((String) -> Void)?
     var onCompleted: ((_ move: Bool, _ records: [TransferRecord], _ batch: UUID?) -> Void)?
 
@@ -108,7 +108,9 @@ final class TransferManager {
             job.fraction = 1
             job.wasCancelled = job.control.cancelled
             job.isFinished = true
-            self?.onFinished?()
+            var affected = Set(folders)
+            if move { affected.formUnion(pairs.map { $0.src.deletingLastPathComponent().standardizedFileURL.path }) }
+            self?.onFinished?(affected)
             if !engine.records.isEmpty || batch != nil { self?.onCompleted?(move, engine.records, batch) }
             if !failures.isEmpty {
                 self?.onError?(failures.joined(separator: "\n"))

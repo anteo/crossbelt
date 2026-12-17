@@ -202,7 +202,7 @@ final class AppModel {
     }
 
     init() {
-        transfers.onFinished = { [weak self] in self?.refresh() }
+        transfers.onFinished = { [weak self] folders in self?.refresh(in: folders) }
         transfers.onError = { [weak self] message in self?.alert = message }
         transfers.onCompleted = { [weak self] move, records, batch in self?.recordTransferUndo(move: move, records: records, batch: batch) }
         // Only the first window restores the saved folders; windows opened later start fresh.
@@ -403,6 +403,7 @@ final class AppModel {
             pushUndo("New File", undo: steps.undo, redo: steps.redo)
             pane.addCreated(url)
             beginRename([url], in: pane)
+            refresh(in: [directory.standardizedFileURL.path])
         } else {
             alert = "Could not create the file."
         }
@@ -428,7 +429,7 @@ final class AppModel {
         for url in urls {
             try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: url.path)
         }
-        refresh()
+        refreshParents(of: urls)
     }
 
     func openTerminal() {
@@ -448,7 +449,7 @@ final class AppModel {
         let list = urls.sorted { $0.lastPathComponent < $1.lastPathComponent }
         Task {
             let err = await Task.detached { FileTools.compress(list, in: dir) }.value
-            refresh()
+            refresh(in: [dir.standardizedFileURL.path])
             if let err { alert = err }
         }
     }
@@ -458,7 +459,7 @@ final class AppModel {
         let list = urls.sorted { $0.lastPathComponent < $1.lastPathComponent }
         Task {
             let err = await Task.detached { FileTools.decompress(list, in: dir) }.value
-            refresh()
+            refresh(in: [dir.standardizedFileURL.path])
             if let err { alert = err }
         }
     }
@@ -529,10 +530,17 @@ final class AppModel {
     // MARK: File operations (first version, runs on the main thread)
 
     /// Reloads every pane, for example after a setting that changes the listing.
-    func reloadPanes() { refresh() }
+    func reloadPanes() {
+        for group in groups { group.current.load() }
+    }
 
-    func refresh() {
-        for g in groups { g.current.load() }
+    func refresh(in paths: Set<String>? = nil) {
+        for group in groups { group.current.refreshContent(in: paths) }
+    }
+
+    private func refreshParents(of urls: some Sequence<URL>) {
+        let paths = Set(urls.map { $0.deletingLastPathComponent().standardizedFileURL.path })
+        if !paths.isEmpty { refresh(in: paths) }
     }
 
     func newFolder() {
@@ -565,11 +573,10 @@ final class AppModel {
             case .success(let url):
                 let steps = Self.createdSteps(url)
                 self.pushUndo("New Folder", undo: steps.undo, redo: steps.redo)
-                // The rename is set first, so the list shows the new row without the slide-in animation
-                // (an animation that is still running removes the row, and the edit field with it).
+                self.refresh(in: [dir.standardizedFileURL.path])
                 guard pane.navigationGeneration == generation, pane.fileDirectory == dir else { return }
-                if self.active === pane { self.beginRename([url], in: pane) }
                 pane.addCreated(url)
+                if self.active === pane { self.beginRename([url], in: pane) }
             }
         }
     }
@@ -678,7 +685,7 @@ final class AppModel {
                 AudioServicesPlaySystemSound(sound)
             }
         }
-        refresh()
+        refreshParents(of: moved.map(\.original))
         if !failed.isEmpty { alert = failed.joined(separator: "\n") }
     }
 
@@ -702,7 +709,7 @@ final class AppModel {
                 job.fraction = Double(i + 1) / Double(urls.count)
             }
             job.isFinished = true
-            refresh()
+            refreshParents(of: urls)
             if !failed.isEmpty { alert = failed.joined(separator: "\n") }
             try? await Task.sleep(for: .seconds(1))
             transfers.jobs.removeAll { $0.id == job.id }
@@ -788,7 +795,7 @@ final class AppModel {
                 do { try FileManager.default.moveItem(at: url, to: dest); return nil }
                 catch { return error.localizedDescription }
             })
-            refresh()
+            refreshParents(of: [url])
         } catch {
             alert = error.localizedDescription
         }
