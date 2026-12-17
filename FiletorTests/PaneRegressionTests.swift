@@ -13,6 +13,63 @@ func waitForPane(_ condition: () -> Bool) async throws -> Bool {
     return true
 }
 
+@MainActor
+private final class PaneBackgroundRows: NSObject, NSTableViewDataSource, NSTableViewDelegate {
+    var count = 2
+
+    func numberOfRows(in tableView: NSTableView) -> Int { count }
+
+    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        NSTableCellView()
+    }
+}
+
+@Test @MainActor func paneBackgroundStillAlternatesBelowRowsAfterReloads() throws {
+    let frame = NSRect(x: 0, y: 0, width: 260, height: 230)
+    let rows = PaneBackgroundRows()
+    let table = PaneTableView(frame: frame)
+    table.configurePaneRows()
+    table.addPaneColumn("name", title: "Name", width: 240, minWidth: 140)
+    table.dataSource = rows
+    table.delegate = rows
+
+    let scroll = table.makePaneScrollView()
+    let window = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = scroll
+    defer { window.close() }
+
+    func rowColors() throws -> [NSColor] {
+        scroll.layoutSubtreeIfNeeded()
+        let clip = scroll.contentView
+        return try (0..<6).map { row in
+            let y = (CGFloat(row) + 0.5) * table.rowHeight
+            let sample = table.convert(NSRect(x: 10, y: y, width: 1, height: 1), to: clip)
+            let image = try #require(clip.bitmapImageRepForCachingDisplay(in: sample))
+            clip.cacheDisplay(in: sample, to: image)
+            return try #require(image.colorAt(x: 0, y: 0))
+        }
+    }
+
+    table.updatePaneRows(height: 24, striped: true)
+    table.reloadData()
+    let initial = try rowColors()
+    #expect(initial[0] != initial[1])
+    #expect(initial == [initial[0], initial[1], initial[0], initial[1], initial[0], initial[1]])
+
+    for count in [3, 0] {
+        rows.count = count
+        table.reloadData()
+        #expect(try rowColors() == initial)
+    }
+
+    table.updatePaneRows(height: 30, striped: true)
+    #expect(try rowColors() == initial)
+    table.updatePaneRows(height: 30, striped: false)
+    let plain = try rowColors()
+    #expect(plain.allSatisfy { $0 == plain[0] })
+}
+
 @Test @MainActor func acceptingANewFolderNameClosesTheRowEditorAndRefreshesBothPanes() async throws {
     let root = try temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: root) }

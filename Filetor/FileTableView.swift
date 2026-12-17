@@ -923,6 +923,7 @@ final class FileSelectionRowView: NSTableRowView {
 
 class PaneTableView: NSTableView, PaneContentResponder {
     let paneFocus = PaneFocus()
+    private(set) var stripedRows = false
     static let nameIconInset: CGFloat = 8
     static let textLeadingInset: CGFloat = 6
     static let textTrailingInset: CGFloat = 8
@@ -946,17 +947,10 @@ class PaneTableView: NSTableView, PaneContentResponder {
     }
 
     func updatePaneRows(height: CGFloat, striped: Bool) {
-        let heightChanged = rowHeight != height
-        let stripesChanged = usesAlternatingRowBackgroundColors != striped
-        if heightChanged { rowHeight = height }
-        if stripesChanged { usesAlternatingRowBackgroundColors = striped }
-        if heightChanged || stripesChanged { needsDisplay = true }
-    }
-
-    override func reloadData() {
-        super.reloadData()
-        // A shorter list exposes part of the background that used to be covered by rows.
-        if usesAlternatingRowBackgroundColors { needsDisplay = true }
+        guard rowHeight != height || stripedRows != striped else { return }
+        if rowHeight != height { rowHeight = height }
+        stripedRows = striped
+        enclosingScrollView?.contentView.needsDisplay = true
     }
 
     @discardableResult
@@ -978,11 +972,14 @@ class PaneTableView: NSTableView, PaneContentResponder {
         headerView?.menu = headerMenu
 
         let scroll = NSScrollView()
+        scroll.contentView = PaneTableClipView()
+        scroll.drawsBackground = false
+        backgroundColor = .clear
+        usesAlternatingRowBackgroundColors = false
         scroll.documentView = self
         scroll.hasVerticalScroller = true
         scroll.hasHorizontalScroller = allowsHorizontalScrolling
         scroll.autohidesScrollers = true
-        scroll.drawsBackground = true
         return scroll
     }
 
@@ -1021,10 +1018,40 @@ class PaneTableView: NSTableView, PaneContentResponder {
         }
         headerView?.needsDisplay = true
     }
+}
 
-    // Keep alternating stripes on AppKit's standard drawing path.
-    override func drawBackground(inClipRect clipRect: NSRect) {
-        super.drawBackground(inClipRect: clipRect)
+/// One background spans the entire viewport, including the space outside the table's frame.
+private final class PaneTableClipView: NSClipView {
+    override var isOpaque: Bool { true }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let table = documentView as? PaneTableView, table.stripedRows, table.rowHeight > 0 else {
+            NSColor.controlBackgroundColor.setFill()
+            NSBezierPath(rect: dirtyRect).fill()
+            return
+        }
+
+        let colors = NSColor.alternatingContentBackgroundColors
+        let background = colors.first ?? .controlBackgroundColor
+        background.setFill()
+        NSBezierPath(rect: dirtyRect).fill()
+
+        // Anchor the pattern to the table so the bands scroll with the rows.
+        let area = table.convert(dirtyRect, from: self)
+        let height = table.rowHeight + table.intercellSpacing.height
+        let origin = table.bounds.minY
+        let first = Int(((area.minY - origin) / height).rounded(.down))
+        let firstStripe = first.isMultiple(of: 2) ? first + 1 : first
+        (colors.dropFirst().first ?? background).setFill()
+        for y in stride(from: origin + CGFloat(firstStripe) * height, to: area.maxY, by: 2 * height) {
+            let band = NSRect(x: area.minX, y: y, width: area.width, height: height)
+            NSBezierPath(rect: convert(band, from: table).intersection(dirtyRect)).fill()
+        }
     }
 }
 
