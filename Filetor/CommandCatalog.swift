@@ -404,12 +404,12 @@ struct AppCommand: Identifiable {
         .init(id: "closeOverlay", title: "Close Overlay", section: .window, shortcuts: [.init(.escape, [], scope: .window)],
               inPalette: false, inShortcuts: false, isEnabled: {
                   let app = $0.app
-                  return app.showTransfers || app.showPalette || app.showGoTo || app.showSearchPopup || app.showShortcuts
+                  return app.showTransfers || app.showPalette || app.showGoTo || app.showShortcuts || app.showSearchOptions
               }, run: { c in
             if c.app.showTransfers { c.app.showTransfers = false }
             else if c.app.showPalette { c.app.dismissFileOverlay(\.showPalette) }
             else if c.app.showGoTo { c.app.dismissFileOverlay(\.showGoTo) }
-            else if c.app.showSearchPopup { c.app.dismissFileOverlay(\.showSearchPopup) }
+            else if c.app.showSearchOptions { c.app.dismissFileOverlay(\.showSearchOptions) }
             else if c.app.showShortcuts { c.app.showShortcuts = false }
         }),
     ]
@@ -573,10 +573,7 @@ struct AppCommand: Identifiable {
         .init(id: "savedSearch", title: "New Saved Search…", section: .navigation, requirement: .localDirectory, run: { $0.app.openNewSavedSearch() }),
         .init(id: "askAI", title: "Search with AI", section: .navigation, inPalette: false, inShortcuts: false,
               requirement: .localDirectory, run: { c in
-            if let text = c.text {
-                c.pane.filter = text
-                c.pane.askAI(text)
-            }
+            if let text = c.text { c.pane.askAI(text) }
         }),
         .init(id: "settings", title: "Settings…", section: .window, shortcuts: [.init(",")], menu: .settings,
               toolbar: .init("customize", "gearshape", title: "Settings"), run: { $0.app.showSettings = true })

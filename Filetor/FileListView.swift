@@ -42,11 +42,7 @@ struct FileListView: View {
                 scale: scale
             )
         } content: {
-            if app.showFilterBar && pane === app.active && !app.searchFieldVisible {
-                FilterBar(pane: pane, app: app, scale: scale)
-                Divider()
-            }
-            AIQueryBar(pane: pane, scale: scale)
+            SearchSummaryBar(pane: pane, scale: scale)
             table.focusEffectDisabled()
         }
         .alert("Rename", isPresented: Binding(
@@ -154,7 +150,14 @@ struct FileListView: View {
             let n = items.count
             let results = n == 1 ? "1 result" : "\(n.formatted()) results"
             let folders = pane.foldersScanned.formatted()
-            let progress = pane.searching ? "\(results), searching (\(folders) folders)" : "\(results) in \(folders) folders"
+            let progress: String
+            if pane.currentSearch.folder.isEmpty {
+                progress = pane.searching ? "Searching this Mac…" : "\(results) on this Mac"
+            } else if !pane.currentSearch.includesSubfolders {
+                progress = pane.searching ? "Searching this folder…" : results
+            } else {
+                progress = pane.searching ? "\(results), searching (\(folders) folders)" : "\(results) in \(folders) folders"
+            }
             return progress + (selectionStatus(selected).map { ", " + $0 } ?? "")
         }
 
@@ -189,86 +192,27 @@ struct FileListView: View {
     }
 }
 
-// MARK: - Filter bar (fallback when the toolbar has no Search field)
-
-struct FilterBar: View {
-    @Bindable var pane: PaneModel
-    let app: AppModel
-    let scale: CGFloat
-    @AppStorage("aiProvider") private var aiProvider = 0
-    @FocusState private var focused: Bool
-
-    private func close() {
-        pane.filter = ""
-        app.showFilterBar = false
-    }
-
-    var body: some View {
-        let aiEnabled = aiProvider != 0 && pane.supportsRecursiveSearch
-        HStack(spacing: 8) {
-            HStack(spacing: 4) {
-                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField(aiEnabled ? "Filter or ask AI" : "Filter selected pane", text: $pane.filter)
-                    .textFieldStyle(.plain)
-                    .focused($focused)
-                    .onSubmit { if aiEnabled, !pane.filter.isEmpty { pane.askAI(pane.filter) } }
-                    .onKeyPress(.escape) { close(); return .handled }
-                    .background {
-                        FilePaneFocusHandler(app: app) { focused }
-                    }
-                if !pane.filter.isEmpty {
-                    Button { pane.filter = "" } label: { Image(systemName: "xmark.circle.fill") }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .font(.system(size: 12.5 * scale))
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4 * scale)
-            .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 8))
-            if aiEnabled, !pane.filter.isEmpty {
-                Button { pane.askAI(pane.filter) } label: { Image(systemName: "sparkles") }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(Color.filetor)
-                    .help("Ask AI (↩)")
-            }
-            if pane.supportsRecursiveSearch {
-                Picker("", selection: $pane.searchSubfolders) {
-                    Text("This folder").tag(false)
-                    Text("Subfolders").tag(true)
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .fixedSize()
-            }
-            Button("Done") { close() }
-                .buttonStyle(.plain)
-                .foregroundStyle(Color.filetor)
-                .font(.system(size: 12.5 * scale))
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 5)
-        .onAppear { focused = true }
-        .onChange(of: app.filterFocusRequest) { _, _ in focused = true }
-    }
-}
-
 extension NSEvent {
     var isUnmodifiedTab: Bool {
         keyCode == 48 && modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty
     }
 }
 
-/// Handles Focus File Pane before AppKit's field editor receives the keystroke.
+/// Handles file-pane focus and clearing before the search field editor receives the keystroke.
 struct FilePaneFocusHandler: NSViewRepresentable {
     let app: AppModel
     let isFocused: () -> Bool
+    let onEscape: () -> Void
 
     func makeNSView(context: Context) -> MonitorView { MonitorView() }
 
     func updateNSView(_ view: MonitorView, context: Context) {
         view.handleKey = { event in
             guard isFocused() else { return false }
+            if event.keyCode == 53, event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty {
+                onEscape()
+                return true
+            }
             let command = CommandCatalog["focusActivePane"]
             guard event.isUnmodifiedTab || command.activeShortcuts.contains(where: { $0.matches(event) }) else { return false }
             return command.perform(in: CommandContext(app: app))
@@ -300,37 +244,38 @@ struct FilePaneFocusHandler: NSViewRepresentable {
     }
 }
 
-// MARK: - Search described in words
+// MARK: - Active search conditions
 
-/// Shows what the AI understood from a sentence: the filters as chips, or a short message when it failed.
-struct AIQueryBar: View {
-    @Bindable var pane: PaneModel
+struct SearchSummaryBar: View {
+    let pane: PaneModel
     let scale: CGFloat
 
     var body: some View {
-        if pane.aiAsking || pane.aiQuery != nil || pane.aiMessage != nil {
+        let query = pane.displayedSearch
+        if query != nil || pane.aiAsking || pane.aiMessage != nil {
             VStack(spacing: 0) {
                 HStack(spacing: 8) {
-                    Image(systemName: "sparkles").foregroundStyle(Color.filetor)
                     if pane.aiAsking {
                         ProgressView().controlSize(.small)
-                        Text("Reading your request…").foregroundStyle(.secondary)
-                    } else if let query = pane.aiQuery {
-                        ForEach(query.chips, id: \.self) { chip in
-                            AIChip(text: chip, scale: scale)
+                        Text("Asking AI…").foregroundStyle(.secondary)
+                    } else if let query {
+                        SuggestionFlow(spacing: 6) {
+                            Text("Search Results").fontWeight(.semibold).fixedSize()
+                            ForEach(query.chips, id: \.self) { SearchChip(text: $0, scale: scale) }
+                            if let scope = query.scopeDescription(relativeTo: pane.fileDirectory ?? pane.currentURL) {
+                                Text(scope).foregroundStyle(.secondary)
+                            }
                         }
-                        Text("in this folder and its subfolders").foregroundStyle(.secondary).lineLimit(1)
-                    } else if let message = pane.aiMessage {
+                    }
+                    if let message = pane.aiMessage {
                         Text(message).foregroundStyle(.secondary)
                     }
                     Spacer(minLength: 0)
-                    if !pane.aiAsking {
-                        Button("Clear") { pane.clearAI() }
-                            .buttonStyle(.plain)
-                            .foregroundStyle(Color.filetor)
-                    }
+                    Button("Clear") { pane.clearSearch() }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(Color.filetor)
                 }
-                .font(.system(size: 12 * scale))
+                .font(.system(size: 12.5 * scale))
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6 * scale)
                 Divider()

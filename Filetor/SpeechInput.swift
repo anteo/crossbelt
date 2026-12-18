@@ -14,12 +14,17 @@ final class SpeechInput {
     @ObservationIgnored private var request: SFSpeechAudioBufferRecognitionRequest?
     @ObservationIgnored private var silence: Task<Void, Never>?
     @ObservationIgnored private var onText: ((String) -> Void)?
+    @ObservationIgnored private var startRequest = 0
 
     /// Starts listening. `onFailure` gets a short message when it cannot start.
     func start(onText: @escaping (String) -> Void, onFailure: @escaping (String) -> Void) {
         guard !listening else { return }
+        startRequest += 1
+        let request = startRequest
         Task {
-            guard await Self.authorized() else {
+            let authorized = await Self.authorized()
+            guard startRequest == request else { return }
+            guard authorized else {
                 onFailure("Allow Microphone and Speech Recognition for Filetor in System Settings > Privacy & Security.")
                 return
             }
@@ -29,6 +34,7 @@ final class SpeechInput {
 
     /// Stops the microphone. The last words that were already heard are still delivered.
     func stop() {
+        startRequest += 1
         silence?.cancel()
         guard listening else { return }
         listening = false

@@ -134,19 +134,37 @@ struct FolderPaneHeader: View {
             pathBar(base: location.url, name: location.name, ejectable: location.ejectable)
         } status: {
             if let status {
-                HStack(spacing: 10) {
-                    if pane.searching { ProgressView().controlSize(.small) }
-                    Text(status).help(status)
-                    if pane.searching {
-                        Button("Stop") { pane.stopSearch() }
-                            .controlSize(.small)
-                            .fixedSize()
+                HStack(spacing: 8 * s) {
+                    Text(status)
+                        .help(status)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if pane.searchActive {
+                        searchControls
                     }
                 }
+                .frame(height: 17 * s)
             }
         } actions: {
             EmptyView()
         }
+    }
+
+    private var searchControls: some View {
+        HStack(spacing: 6 * s) {
+            Color.clear.frame(width: 14 * s, height: 14 * s)
+                .overlay {
+                    if pane.searching { ProgressView().controlSize(.mini) }
+                }
+                .accessibilityHidden(true)
+            Button("Stop") { pane.stopSearch() }
+                .controlSize(.mini)
+                .accessibilityLabel("Stop Search")
+                .disabled(!pane.searching)
+        }
+        .fixedSize()
+        .opacity(pane.searching ? 1 : 0)
+        .allowsHitTesting(pane.searching)
+        .accessibilityHidden(!pane.searching)
     }
 
     private func pathBar(base: URL, name: String, ejectable: Bool) -> some View {

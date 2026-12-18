@@ -530,24 +530,90 @@ private final class PaneBackgroundRows: NSObject, NSTableViewDataSource, NSTable
     #expect(!pane.isShowingFolder(URL(filePath: "/tmp", directoryHint: .isDirectory)))
 }
 
-@Test @MainActor func remoteSearchRequestsFocusInTheVisibleFilter() {
+@Test @MainActor func searchRequestsToolbarFocusForLocalAndRemotePanes() {
     let remote = MemoryProvider("pane-filter")
     let app = AppModel(fileSystems: FileSystems(additional: [remote]))
-    app.active.navigate(to: remote.root)
-    #expect(!app.active.supportsRecursiveSearch)
     let initialFocus = app.filterFocusRequest
-
-    app.searchFieldVisible = true
     app.activateSearch()
     #expect(app.filterFocusRequest == initialFocus + 1)
-    #expect(!app.showFilterBar)
-    #expect(!app.showSearchPopup)
 
-    app.searchFieldVisible = false
+    app.active.navigate(to: remote.root)
+    #expect(!app.active.supportsRecursiveSearch)
     app.activateSearch()
     #expect(app.filterFocusRequest == initialFocus + 2)
-    #expect(app.showFilterBar)
-    #expect(!app.showSearchPopup)
+}
+
+@Test @MainActor func refocusingSearchWithUnchangedTextKeepsInterpretedResults() async throws {
+    let root = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    try Data().write(to: root.appending(path: "photo.png"))
+
+    let app = AppModel()
+    let pane = app.active
+    pane.navigate(to: root)
+    let loaded = try await waitForPane { !pane.isAwaitingFolder }
+    try #require(loaded)
+    pane.filter = "все фото"
+    pane.applyInterpretedSearch(SavedSearch(groups: ["images"]), in: root)
+    let finished = try await waitForPane { !pane.searching }
+    try #require(finished)
+    let generation = pane.navigationGeneration
+
+    app.activateSearch()
+    let editorText = pane.filter
+    pane.filter = editorText
+
+    #expect(pane.currentSearch.groups == ["images"])
+    #expect(pane.currentSearch.nameTerm.isEmpty)
+    #expect(pane.visibleFiles().map(\.name) == ["photo.png"])
+    #expect(pane.navigationGeneration == generation)
+
+    pane.filter = "photo"
+    #expect(pane.currentSearch.groups.isEmpty)
+    #expect(pane.currentSearch.nameTerm == "photo")
+}
+
+@Test @MainActor func liveAndSavedSearchUseTheSameKindAndScope() async throws {
+    let root = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let child = root.appending(path: "Album", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: child, withIntermediateDirectories: false)
+    try Data().write(to: root.appending(path: "first.png"))
+    try Data().write(to: child.appending(path: "second.tiff"))
+    try Data().write(to: child.appending(path: "third.txt"))
+
+    let app = AppModel()
+    let pane = app.active
+    let originalScope = pane.searchSubfolders
+    defer { pane.searchSubfolders = originalScope }
+    pane.navigate(to: root)
+    let loaded = try await waitForPane { !pane.isAwaitingFolder }
+    try #require(loaded)
+
+    var query = SavedSearch(name: "Pictures", folder: root.path, groups: ["images"], recursive: true)
+    pane.applySearch(query)
+    let liveSearchFinished = try await waitForPane { !pane.searching }
+    try #require(liveSearchFinished)
+    let liveNames = Set(pane.visibleFiles().map(\.name))
+    #expect(liveNames == ["first.png", "second.tiff"])
+    #expect(pane.displayedSearch?.scopeDescription(relativeTo: root) == "+ subfolders")
+
+    pane.showSaved(query)
+    let savedSearchFinished = try await waitForPane { !pane.tagSearching }
+    try #require(savedSearchFinished)
+    #expect(Set(pane.visibleFiles().map(\.name)) == liveNames)
+
+    query.recursive = false
+    pane.applySearch(query)
+    let folderSearchFinished = try await waitForPane { !pane.searching }
+    try #require(folderSearchFinished)
+    #expect(pane.visibleFiles().map(\.name) == ["first.png"])
+
+    pane.clearSearch()
+    pane.filter = "first"
+    #expect(pane.fileContent == .folder)
+    #expect(pane.displayedSearch?.chips == ["Name: first"])
+    #expect(pane.displayedSearch?.scopeDescription(relativeTo: root) == nil)
 }
 
 @Test @MainActor func anExistingPaneCanOpenANewProviderWithItsOwnIdentity() async throws {

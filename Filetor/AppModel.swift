@@ -140,24 +140,16 @@ final class AppModel {
     /// Page to open when Settings is shown from somewhere else (nil = the last one).
     var settingsPage: SettingsPage?
     var showShortcuts = false
-    /// True while the toolbar Search field is on screen.
-    var searchFieldVisible = false
-    /// Fallback filter bar under the breadcrumbs (used when the toolbar has no Search field).
-    var showFilterBar = false
+    var showSearchOptions = false
     var filterFocusRequest = 0
 
     func activateSearch() {
         guard let directory = active.fileDirectory, fileSystems.allows(.list, at: directory) else { return }
         showPalette = false
         showGoTo = false
-        if active.supportsRecursiveSearch { showSearchPopup = true }
-        else {
-            showSearchPopup = false
-            showFilterBar = !searchFieldVisible
-            filterFocusRequest += 1
-        }
+        showSearchOptions = false
+        filterFocusRequest += 1
     }
-    var showSearchPopup = false
     var showGoTo = false {
         didSet { if showGoTo != oldValue { goToSession = UUID() } }
     }
@@ -166,7 +158,7 @@ final class AppModel {
     var showTransfers = false
     func openGoTo() {
         showPalette = false
-        showSearchPopup = false
+        showSearchOptions = false
         goToPrefill = nil
         showGoTo = true
     }
@@ -175,7 +167,7 @@ final class AppModel {
     /// Connect to Server: the same popup as Go to Folder, starting with "smb://".
     func openConnect() {
         showPalette = false
-        showSearchPopup = false
+        showSearchOptions = false
         goToPrefill = "smb://"
         showGoTo = true
     }
@@ -184,6 +176,7 @@ final class AppModel {
 
     func toggleCommandPalette(dropStackSelection: [URL]?) {
         if !showPalette { paletteDropStackSelection = dropStackSelection }
+        showSearchOptions = false
         showPalette.toggle()
     }
     var showConnect = false
@@ -494,7 +487,7 @@ final class AppModel {
     }
 
     func canFocusContent(of pane: PaneModel) -> Bool {
-        active === pane && !showGoTo && !showSearchPopup && !showPalette && !showTransfers && !showSettings
+        active === pane && !showGoTo && !showPalette && !showTransfers && !showSettings
     }
 
     func handlePaneFocusShortcut(_ event: NSEvent, from pane: PaneModel, isEditing: Bool = false) -> Bool {

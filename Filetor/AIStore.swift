@@ -96,90 +96,24 @@ enum AIStore {
 
 // MARK: - Asking in words
 
-/// A search described in words, turned into filters by the AI. Only this text and today's date are sent, never file names.
-nonisolated struct AIQuery: Equatable, Sendable {
-    var prompt = ""
+/// The model's reply, before resolving broad kinds into Filetor's search categories.
+nonisolated private struct AIQuery {
     var name: String?
+    var kinds: [String] = []
     var extensions: [String] = []
+    var tags: [String] = []
     var after: Date?
     var before: Date?
     var minBytes: Int64?
     var maxBytes: Int64?
 
-    static let resourceKeys: [URLResourceKey] = [.isDirectoryKey, .contentModificationDateKey, .fileSizeKey]
-
-    /// "October 2026" or "2025" when the range is a whole month or year, otherwise "1 Oct to 9 Nov 2026".
-    private static func period(_ start: Date, _ end: Date) -> String {
-        let calendar = Calendar.current
-        let last = end.addingTimeInterval(-1)
-        let f = DateFormatter()
-        if let month = calendar.dateInterval(of: .month, for: start), month.start == start, month.end == end {
-            f.dateFormat = "LLLL yyyy"
-            return f.string(from: start)
-        }
-        if let year = calendar.dateInterval(of: .year, for: start), year.start == start, year.end == end {
-            f.dateFormat = "yyyy"
-            return f.string(from: start)
-        }
-        return "\(day(start)) to \(day(last))"
-    }
-
-    private static func day(_ date: Date) -> String {
-        let f = DateFormatter()
-        f.dateFormat = "d MMM yyyy"
-        return f.string(from: date)
-    }
-
-    /// Short labels for the chips under the toolbar.
-    var chips: [String] {
-        var list: [String] = []
-        if let name, !name.isEmpty { list.append("Name contains \(name)") }
-        if !extensions.isEmpty {
-            let images: Set<String> = ["jpg", "jpeg", "png", "heic", "gif", "webp"]
-            if images.isSubset(of: Set(extensions)) {
-                list.append("Kind: Images")
-            } else {
-                let shown = extensions.prefix(3).map { $0.uppercased() }.joined(separator: ", ")
-                list.append("Kind: " + shown + (extensions.count > 3 ? " +\(extensions.count - 3)" : ""))
-            }
-        }
-        if let after, let before {
-            list.append("Modified: " + Self.period(after, before))
-        } else if let after {
-            list.append("Modified after \(Self.day(after))")
-        } else if let before {
-            list.append("Modified before \(Self.day(before.addingTimeInterval(-1)))")
-        }
-        if let minBytes { list.append("Larger than \(ByteCountFormatter.string(fromByteCount: minBytes, countStyle: .file))") }
-        if let maxBytes { list.append("Smaller than \(ByteCountFormatter.string(fromByteCount: maxBytes, countStyle: .file))") }
-        return list
-    }
-
-    var isEmpty: Bool { chips.isEmpty }
-
-    func matches(_ url: URL, _ values: URLResourceValues) -> Bool {
-        let isFolder = values.isDirectory == true
-        if let name, !name.isEmpty {
-            let file = url.lastPathComponent
-            for word in name.split(separator: " ") where file.range(of: String(word), options: [.caseInsensitive, .diacriticInsensitive]) == nil {
-                return false
-            }
-        }
-        if !extensions.isEmpty {
-            if isFolder || !extensions.contains(url.pathExtension.lowercased()) { return false }
-        }
-        if after != nil || before != nil {
-            guard let date = values.contentModificationDate else { return false }
-            if let after, date < after { return false }
-            if let before, date >= before { return false }
-        }
-        if minBytes != nil || maxBytes != nil {
-            if isFolder { return false }
-            let size = Int64(values.fileSize ?? 0)
-            if let minBytes, size < minBytes { return false }
-            if let maxBytes, size > maxBytes { return false }
-        }
-        return true
+    var filters: SavedSearch {
+        let images = SearchGroup.imageExtensions.isSubset(of: Set(extensions))
+        let specific = images ? extensions.filter { !SearchGroup.imageExtensions.contains($0) } : extensions
+        let groups = SearchGroup.all.map(\.key).filter { kinds.contains($0) || ($0 == "images" && images) }
+        return SavedSearch(nameContains: name ?? "", groups: groups,
+                           extensions: specific.joined(separator: ", "), tags: tags.isEmpty ? nil : tags,
+                           modifiedAfter: after, modifiedBefore: before, minBytes: minBytes, maxBytes: maxBytes)
     }
 }
 
@@ -188,58 +122,67 @@ extension AIStore {
         "type": "object",
         "properties": [
             "name": ["type": ["string", "null"]],
+            "kinds": ["type": "array", "items": ["type": "string", "enum": SearchGroup.all.map(\.key)]],
             "extensions": ["type": "array", "items": ["type": "string"]],
+            "tags": ["type": "array", "items": ["type": "string"]],
             "modified_after": ["type": ["string", "null"]],
             "modified_before": ["type": ["string", "null"]],
             "min_size_mb": ["type": ["number", "null"]],
             "max_size_mb": ["type": ["number", "null"]],
         ],
-        "required": ["name", "extensions", "modified_after", "modified_before", "min_size_mb", "max_size_mb"],
+        "required": ["name", "kinds", "extensions", "tags", "modified_after", "modified_before", "min_size_mb", "max_size_mb"],
     ]
 
     private static func instructions(today: String) -> String {
         """
-        You turn a request to find files into a JSON filter. The request may be in Slovenian or English. Today is \(today).
+        You turn a request to find files into a JSON filter. The request can be in any language. Today is \(today).
         Reply with JSON only, with exactly these keys:
-        {"name": string or null, "extensions": [strings], "modified_after": "YYYY-MM-DD" or null, "modified_before": "YYYY-MM-DD" or null, "min_size_mb": number or null, "max_size_mb": number or null}
+        {"name": string or null, "kinds": [strings], "extensions": [strings], "tags": [strings], "modified_after": "YYYY-MM-DD" or null, "modified_before": "YYYY-MM-DD" or null, "min_size_mb": number or null, "max_size_mb": number or null}
         Rules:
         - name: only the distinctive words that should appear in the file name (a company, a person, a project), separated by spaces. Leave out generic words such as file, document, invoice and their translations. null if there are none.
-        - extensions: lowercase, without a dot. Fill it only when the request names a kind of file (pdf, images, spreadsheets, videos). Images and photos are jpg, jpeg, png, heic, gif, webp. Otherwise [].
+        - kinds: use the general categories images, design, pdf, documents, video, folders. Photos are images. For an explicit format such as PNG, use extensions instead. Otherwise [].
+        - extensions: lowercase, without a dot. Use [] unless the request names a specific format or a kind with no general category.
+        - tags: Finder tag names explicitly mentioned in the request. Multiple tags match any of those names. Otherwise [].
         - Design files: vector files are svg, ai, eps, vectorcraft. Illustrator files are ai. Photoshop files are psd, psb. VectorCraft files are vectorcraft. FigCraft files are figcraft. Figma files are fig. Sketch files are sketch. InDesign files are indd, idml.
-        - modified_after is the first day of the period, modified_before is the last day, both inclusive. "last year" or "lani" means the previous calendar year, "last March" or "lanskega marca" means March of the previous calendar year, "this month" means the current month, "last week" means the previous week, "yesterday" or "včeraj" means the previous day (both dates the same day). A request may name several kinds of file at once; list all their extensions.
+        - modified_after is the first day of the period, modified_before is the last day, both inclusive. "last year" or "lani" means the previous calendar year, "last March" or "lanskega marca" means March of the previous calendar year, "this month" means the current month, "last week" means the previous week, "yesterday" or "včeraj" means the previous day (both dates the same day). A request can combine several kinds and specific extensions.
         - Sizes in megabytes. "večji od", "larger than", "bigger than", "over", "nad" set min_size_mb. "manjši od", "smaller than", "under", "pod" set max_size_mb.
         - Set a field only when the request says it. Never invent dates or sizes. Without a time expression both dates are null.
         Examples:
-        "pdf večji od 5 MB" -> {"name": null, "extensions": ["pdf"], "modified_after": null, "modified_before": null, "min_size_mb": 5, "max_size_mb": null}
-        "slike manjše od 2 MB" -> {"name": null, "extensions": ["jpg","jpeg","png","heic","gif","webp"], "modified_after": null, "modified_before": null, "min_size_mb": null, "max_size_mb": 2}
-        "račun za Elektro iz lanskega marca" (today 2026-11-21) -> {"name": "Elektro", "extensions": [], "modified_after": "2025-03-01", "modified_before": "2025-03-31", "min_size_mb": null, "max_size_mb": null}
-        "VectorCraft and Illustrator files from last week" (today 2026-11-21) -> {"name": null, "extensions": ["vectorcraft","ai"], "modified_after": "2026-11-09", "modified_before": "2026-11-15", "min_size_mb": null, "max_size_mb": null}
-        "Vector files from yesterday" (today 2026-11-21) -> {"name": null, "extensions": ["svg","ai","eps","vectorcraft"], "modified_after": "2026-11-20", "modified_before": "2026-11-20", "min_size_mb": null, "max_size_mb": null}
-        "Photos from last week" (today 2026-11-21) -> {"name": null, "extensions": ["jpg","jpeg","png","heic","gif","webp"], "modified_after": "2026-11-09", "modified_before": "2026-11-15", "min_size_mb": null, "max_size_mb": null}
-        "PDFs from last week" (today 2026-11-21) -> {"name": null, "extensions": ["pdf"], "modified_after": "2026-11-09", "modified_before": "2026-11-15", "min_size_mb": null, "max_size_mb": null}
-        "PSD files from yesterday" (today 2026-11-21) -> {"name": null, "extensions": ["psd"], "modified_after": "2026-11-20", "modified_before": "2026-11-20", "min_size_mb": null, "max_size_mb": null}
-        "PSD files with the name fitness" -> {"name": "fitness", "extensions": ["psd"], "modified_after": null, "modified_before": null, "min_size_mb": null, "max_size_mb": null}
-        "zip files from this month" (today 2026-11-21) -> {"name": null, "extensions": ["zip"], "modified_after": "2026-11-01", "modified_before": "2026-11-30", "min_size_mb": null, "max_size_mb": null}
+        "pdf večji od 5 MB" -> {"name": null, "kinds": ["pdf"], "extensions": [], "tags": [], "modified_after": null, "modified_before": null, "min_size_mb": 5, "max_size_mb": null}
+        "slike manjše od 2 MB" -> {"name": null, "kinds": ["images"], "extensions": [], "tags": [], "modified_after": null, "modified_before": null, "min_size_mb": null, "max_size_mb": 2}
+        "račun za Elektro iz lanskega marca" (today 2026-11-21) -> {"name": "Elektro", "kinds": [], "extensions": [], "tags": [], "modified_after": "2025-03-01", "modified_before": "2025-03-31", "min_size_mb": null, "max_size_mb": null}
+        "VectorCraft and Illustrator files from last week" (today 2026-11-21) -> {"name": null, "kinds": [], "extensions": ["vectorcraft","ai"], "tags": [], "modified_after": "2026-11-09", "modified_before": "2026-11-15", "min_size_mb": null, "max_size_mb": null}
+        "Vector files from yesterday" (today 2026-11-21) -> {"name": null, "kinds": [], "extensions": ["svg","ai","eps","vectorcraft"], "tags": [], "modified_after": "2026-11-20", "modified_before": "2026-11-20", "min_size_mb": null, "max_size_mb": null}
+        "Photos from last week" (today 2026-11-21) -> {"name": null, "kinds": ["images"], "extensions": [], "tags": [], "modified_after": "2026-11-09", "modified_before": "2026-11-15", "min_size_mb": null, "max_size_mb": null}
+        "PDFs from last week" (today 2026-11-21) -> {"name": null, "kinds": ["pdf"], "extensions": [], "tags": [], "modified_after": "2026-11-09", "modified_before": "2026-11-15", "min_size_mb": null, "max_size_mb": null}
+        "PSD files from yesterday" (today 2026-11-21) -> {"name": null, "kinds": [], "extensions": ["psd"], "tags": [], "modified_after": "2026-11-20", "modified_before": "2026-11-20", "min_size_mb": null, "max_size_mb": null}
+        "PSD files with the name fitness" -> {"name": "fitness", "kinds": [], "extensions": ["psd"], "tags": [], "modified_after": null, "modified_before": null, "min_size_mb": null, "max_size_mb": null}
+        "zip files from this month" (today 2026-11-21) -> {"name": null, "kinds": [], "extensions": ["zip"], "tags": [], "modified_after": "2026-11-01", "modified_before": "2026-11-30", "min_size_mb": null, "max_size_mb": null}
         """
     }
 
-    private static func parse(_ text: String, prompt: String) -> AIQuery? {
+    private static func parse(_ text: String) -> AIQuery? {
         guard let start = text.firstIndex(of: "{"), let end = text.lastIndex(of: "}"), start < end,
               let data = String(text[start...end]).data(using: .utf8),
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
         let day = DateFormatter()
         day.dateFormat = "yyyy-MM-dd"
-        var query = AIQuery(prompt: prompt)
+        var query = AIQuery()
         if let name = json["name"] as? String, !name.trimmingCharacters(in: .whitespaces).isEmpty {
             query.name = name.trimmingCharacters(in: .whitespaces)
         }
+        query.kinds = (json["kinds"] as? [String] ?? []).map { $0.lowercased() }
         query.extensions = (json["extensions"] as? [String] ?? []).map { $0.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ". ")) }.filter { !$0.isEmpty }
+        var seenTags = Set<String>()
+        query.tags = (json["tags"] as? [String] ?? [])
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && seenTags.insert($0.lowercased()).inserted }
         if let s = json["modified_after"] as? String, let d = day.date(from: s) { query.after = d }
         if let s = json["modified_before"] as? String, let d = day.date(from: s) {
             query.before = Calendar.current.date(byAdding: .day, value: 1, to: d)
         }
-        if let mb = json["min_size_mb"] as? Double { query.minBytes = Int64(mb * 1_000_000) }
-        if let mb = json["max_size_mb"] as? Double { query.maxBytes = Int64(mb * 1_000_000) }
+        if let mb = json["min_size_mb"] as? Double, mb >= 0 { query.minBytes = Int64(exactly: (mb * 1_000_000).rounded(.down)) }
+        if let mb = json["max_size_mb"] as? Double, mb >= 0 { query.maxBytes = Int64(exactly: (mb * 1_000_000).rounded(.down)) }
         return query
     }
 
@@ -255,7 +198,7 @@ extension AIStore {
                   let number = Range(match.range(at: 1), in: text), let unit = Range(match.range(at: 2), in: text),
                   let value = Double(text[number].replacingOccurrences(of: ",", with: ".")),
                   let factor = units[String(text[unit])] else { return nil }
-            return Int64(value * factor)
+            return Int64(exactly: (value * factor).rounded(.down))
         }
         let larger = size("večji|večja|večje|vecji|larger|bigger|greater|over|above|nad|more than|at least|vsaj")
         let smaller = size("manjši|manjša|manjše|manjsi|smaller|under|below|pod|less than|at most")
@@ -265,6 +208,7 @@ extension AIStore {
         }
         let timeWords = ["lani", "lansk", "last", "this", "ta mesec", "ta teden", "letos", "danes", "today", "včeraj", "yesterday", "week", "teden", "month", "mesec",
                          "year", "leto", "ago", "nazaj", "older", "newer", "starejš", "novejš", "since", "before", "after", "pred ", "po ",
+                         "вчера", "сегодня", "недел", "месяц", "год", "назад", "после", "до ", "прошл",
                          "jan", "feb", "mar", "apr", "maj", "jun", "jul", "avg", "aug", "sep", "okt", "oct", "nov", "dec"]
         let hasYear = text.range(of: "\\b(19|20)\\d\\d\\b", options: .regularExpression) != nil
         if !hasYear, !timeWords.contains(where: { text.contains($0) }) {
@@ -274,7 +218,7 @@ extension AIStore {
     }
 
     /// Asks the chosen AI to turn a sentence into filters. Returns the filters, or a short message when it fails.
-    static func interpret(_ prompt: String) async -> Result<AIQuery, AIFailure> {
+    static func interpret(_ prompt: String) async -> Result<SavedSearch, AIFailure> {
         let provider = AIProvider(rawValue: UserDefaults.standard.integer(forKey: "aiProvider")) ?? .off
         let today: String = {
             let f = DateFormatter()
@@ -285,7 +229,7 @@ extension AIStore {
         let reply: String
         switch provider {
         case .off:
-            return .failure(AIFailure(message: "AI is off. Turn it on in Settings, AI."))
+            return .failure(AIFailure(message: "AI is off. Turn it on in AI Search settings."))
         case .other:
             let key = apiKey()
             let model = (UserDefaults.standard.string(forKey: "aiOtherModel") ?? "").trimmingCharacters(in: .whitespaces)
@@ -335,14 +279,15 @@ extension AIStore {
                 return .failure(AIFailure(message: "Nothing is running at the local address."))
             }
         }
-        guard var query = parse(reply, prompt: prompt) else {
+        guard var query = parse(reply) else {
             return .failure(AIFailure(message: "Could not turn that into a search. Try describing the name, kind or date."))
         }
         applyRules(to: &query, prompt: prompt)
-        guard !query.isEmpty else {
+        let filters = query.filters
+        guard !filters.isEmpty else {
             return .failure(AIFailure(message: "Could not turn that into a search. Try describing the name, kind or date."))
         }
-        return .success(query)
+        return .success(filters)
     }
 }
 

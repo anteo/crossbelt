@@ -307,9 +307,9 @@ final class FileColumnState {
         } else {
             sorted = listings[FolderRequest(url: folders[column], showHidden: pane.showHidden)]?.items ?? []
         }
-        let filter = pane.filter
-        let visible = column == activeColumn && !filter.isEmpty
-            ? sorted.filter { $0.name.localizedCaseInsensitiveContains(filter) } : sorted
+        let term = pane.currentSearch.nameTerm
+        let visible = column == activeColumn && !term.isEmpty
+            ? sorted.filter { SavedSearch.matchesName($0.name, term: term) } : sorted
         return pane.applyingFolderSizes(to: visible)
     }
 

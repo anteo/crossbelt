@@ -1,5 +1,7 @@
+import AppKit
 import SwiftUI
 import Observation
+import UniformTypeIdentifiers
 
 /// File groups offered in a saved search. Design and Documents are lists of extensions, the others use Spotlight types.
 nonisolated enum SearchGroup {
@@ -10,9 +12,10 @@ nonisolated enum SearchGroup {
     static let designExtensions = ["psd", "psb", "ai", "eps", "svg", "fig", "sketch", "indd", "xd"]
     static let documentExtensions = ["doc", "docx", "pages", "txt", "rtf", "odt", "xls", "xlsx", "numbers", "csv",
                                      "ppt", "pptx", "key", "md"]
+    static let imageExtensions: Set<String> = ["jpg", "jpeg", "png", "heic", "gif", "webp"]
 
     static func extensionClauses(_ list: [String]) -> String {
-        list.map { "kMDItemFSName == \"*.\($0)\"c" }.joined(separator: " || ")
+        list.map { "kMDItemFSName == \"*.\(SavedSearch.escape($0))\"c" }.joined(separator: " || ")
     }
 
     static func clause(_ key: String) -> String? {
@@ -26,9 +29,22 @@ nonisolated enum SearchGroup {
         default: return nil
         }
     }
+
+    static func matches(_ key: String, item: FileItem, fileExtension ext: String) -> Bool {
+        if key == "folders" { return item.isDirectory && !item.isPackage }
+        guard !item.isDirectory else { return false }
+        switch key {
+        case "images": return UTType(filenameExtension: ext)?.conforms(to: .image) == true
+        case "pdf": return UTType(filenameExtension: ext)?.conforms(to: .pdf) == true
+        case "video": return UTType(filenameExtension: ext)?.conforms(to: .movie) == true
+        case "design": return designExtensions.contains(ext)
+        case "documents": return documentExtensions.contains(ext)
+        default: return false
+        }
+    }
 }
 
-/// A search that is kept in the sidebar and run through Spotlight whenever it is opened.
+/// File search conditions. The name and ID also let the same query be kept in the sidebar.
 nonisolated struct SavedSearch: Codable, Identifiable, Hashable {
     var id = UUID()
     var name = ""
@@ -40,8 +56,39 @@ nonisolated struct SavedSearch: Codable, Identifiable, Hashable {
     var extensions = ""
     /// Changed in the last N days; 0 means any time.
     var days = 0
-    /// Tag name; empty means any.
-    var tag = ""
+    /// Saved searches created before multiselect stored a single tag.
+    var tag: String?
+    var tags: [String]?
+    /// Saved folder searches include descendants unless explicitly limited to the folder.
+    var recursive: Bool?
+    var modifiedAfter: Date?
+    var modifiedBefore: Date?
+    var minBytes: Int64?
+    var maxBytes: Int64?
+
+    var selectedTags: [String] {
+        get { tags ?? [tag ?? ""].filter { !$0.isEmpty } }
+        set {
+            tag = nil
+            tags = newValue.isEmpty ? nil : newValue
+        }
+    }
+
+    var includesSubfolders: Bool { recursive ?? true }
+    var nameTerm: String { nameContains.trimmingCharacters(in: .whitespacesAndNewlines) }
+    func scopeDescription(relativeTo directory: URL) -> String? {
+        if folder.isEmpty { return "This Mac" }
+        let url = URL(fileURLWithPath: folder, isDirectory: true)
+        if FileReference(url).sameLocation(as: directory) {
+            return includesSubfolders ? "+ subfolders" : nil
+        }
+        let name = folder == "/" ? "/" : url.lastPathComponent
+        return includesSubfolders ? "\(name) + subfolders" : name
+    }
+    var hasFiltersBeyondName: Bool {
+        !groups.isEmpty || !extensionList.isEmpty || days > 0 || !selectedTags.isEmpty
+            || modifiedAfter != nil || modifiedBefore != nil || minBytes != nil || maxBytes != nil
+    }
 
     var extensionList: [String] {
         extensions.split(whereSeparator: { ", ;".contains($0) })
@@ -50,27 +97,55 @@ nonisolated struct SavedSearch: Codable, Identifiable, Hashable {
     }
 
     var isEmpty: Bool {
-        nameContains.trimmingCharacters(in: .whitespaces).isEmpty && groups.isEmpty && extensionList.isEmpty
-            && days == 0 && tag.isEmpty
+        nameTerm.isEmpty && !hasFiltersBeyondName
     }
 
     static func escape(_ text: String) -> String {
-        text.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+        text.replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+            .replacingOccurrences(of: "*", with: "\\*")
+            .replacingOccurrences(of: "?", with: "\\?")
     }
 
-    /// Spotlight query text. `tagAliases` are the names the chosen tag can have on disk.
+    /// Spotlight query text. `tagAliases` are the names the chosen tags can have on disk.
     func query(tagAliases: [String]) -> String {
         var parts: [String] = []
-        let n = nameContains.trimmingCharacters(in: .whitespaces)
+        let n = nameTerm
         if !n.isEmpty { parts.append("kMDItemFSName == \"*\(Self.escape(n))*\"cd") }
         var kinds = groups.compactMap { SearchGroup.clause($0) }
         if !extensionList.isEmpty { kinds.append(SearchGroup.extensionClauses(extensionList)) }
         if !kinds.isEmpty { parts.append("(" + kinds.joined(separator: " || ") + ")") }
         if days > 0 { parts.append("kMDItemFSContentChangeDate >= $time.today(-\(days))") }
+        if let modifiedAfter { parts.append("kMDItemFSContentChangeDate >= $time.iso(\(modifiedAfter.ISO8601Format()))") }
+        if let modifiedBefore { parts.append("kMDItemFSContentChangeDate < $time.iso(\(modifiedBefore.ISO8601Format()))") }
+        if let minBytes { parts.append("kMDItemFSSize >= \(minBytes)") }
+        if let maxBytes { parts.append("kMDItemFSSize <= \(maxBytes)") }
         if !tagAliases.isEmpty {
             parts.append("(" + tagAliases.map { "kMDItemUserTags == \"\(Self.escape($0))\"c" }.joined(separator: " || ") + ")")
         }
         return parts.map { "(\($0))" }.joined(separator: " && ")
+    }
+
+    static func matchesName(_ name: String, term: String) -> Bool {
+        term.isEmpty || name.range(of: term, options: [.caseInsensitive, .diacriticInsensitive]) != nil
+    }
+
+    var chips: [String] {
+        var result: [String] = []
+        if !nameTerm.isEmpty { result.append("Name: \(nameTerm)") }
+        for group in SearchGroup.all where groups.contains(group.key) { result.append(group.title) }
+        let extensions = extensionList.map { ".\($0)" }
+        if !extensions.isEmpty { result.append(extensions.joined(separator: ", ")) }
+        if days > 0 { result.append(days == 365 ? "Past year" : "Last \(days) days") }
+        if let modifiedAfter { result.append("From \(modifiedAfter.formatted(date: .numeric, time: .omitted))") }
+        if let modifiedBefore {
+            let lastDay = modifiedBefore.addingTimeInterval(-1)
+            result.append("To \(lastDay.formatted(date: .numeric, time: .omitted))")
+        }
+        if let minBytes { result.append("Min \(ByteCountFormatter.string(fromByteCount: minBytes, countStyle: .file))") }
+        if let maxBytes { result.append("Max \(ByteCountFormatter.string(fromByteCount: maxBytes, countStyle: .file))") }
+        result.append(contentsOf: selectedTags.map { "Tag: \($0)" })
+        return result
     }
 
     /// Name used when the user leaves the name empty.
@@ -81,14 +156,103 @@ nonisolated struct SavedSearch: Codable, Identifiable, Hashable {
         for g in SearchGroup.all where groups.contains(g.key) { bits.append(g.title) }
         bits.append(contentsOf: extensionList)
         if days > 0 { bits.append(days == 365 ? "1 year" : "\(days) days") }
-        if !tag.isEmpty { bits.append(tag) }
+        bits.append(contentsOf: selectedTags)
         return bits.isEmpty ? "Saved Search" : bits.joined(separator: ", ")
     }
 }
 
 extension SavedSearch {
-    @MainActor func makeQuery() -> String {
-        query(tagAliases: tag.isEmpty ? [] : TagStore.shared.aliases(of: tag))
+    @MainActor func results(showHidden: Bool) -> AsyncStream<FileSearchBatch> {
+        let tagNames = selectedTags.flatMap { TagStore.shared.aliases(of: $0) }
+        return AsyncStream { continuation in
+            let worker = Task.detached(priority: .userInitiated) {
+                defer { continuation.finish() }
+                guard !isEmpty else { return }
+                if folder.isEmpty {
+                    try? await Task.sleep(for: .milliseconds(150))
+                    guard !Task.isCancelled else { return }
+                    let urls = await SpotlightSearch.run(query(tagAliases: tagNames), onlyIn: "")
+                    guard !Task.isCancelled else { return }
+                    continuation.yield(FileSearchBatch(items: urls.compactMap { url in
+                        if !showHidden, (try? url.resourceValues(forKeys: [.isHiddenKey]))?.isHidden == true { return nil }
+                        var item = FileItem(url: url)
+                        item.folder = url.deletingLastPathComponent().path
+                        return item
+                    }, folders: 0))
+                } else {
+                    scan(showHidden: showHidden, tagNames: tagNames, into: continuation)
+                }
+            }
+            continuation.onTermination = { _ in worker.cancel() }
+        }
+    }
+
+    nonisolated private func scan(showHidden: Bool, tagNames: [String], into continuation: AsyncStream<FileSearchBatch>.Continuation) {
+        let root = URL(fileURLWithPath: folder, isDirectory: true).standardizedFileURL
+        let prefix = root.path == "/" ? "/" : root.path + "/"
+        var options: FileManager.DirectoryEnumerationOptions = [.skipsPackageDescendants]
+        if !includesSubfolders { options.insert(.skipsSubdirectoryDescendants) }
+        if !showHidden { options.insert(.skipsHiddenFiles) }
+        guard let entries = FileManager.default.enumerator(at: root, includingPropertiesForKeys: FileItem.keys, options: options) else { return }
+        let matcher = FileSearchMatcher(self, tagNames: tagNames)
+        var batch: [FileItem] = []
+        var folders = 0
+        var found = 0
+        let clock = ContinuousClock()
+        var nextBatch = clock.now + .milliseconds(150)
+        while let url = entries.nextObject() as? URL, !Task.isCancelled {
+            var item = FileItem(url: url)
+            if item.isDirectory { folders += 1 }
+            if matcher.matches(item) {
+                let parent = url.deletingLastPathComponent().path
+                if parent.hasPrefix(prefix) { item.folder = String(parent.dropFirst(prefix.count)) }
+                batch.append(item)
+                found += 1
+                if found >= 5000 { break }
+            }
+            if clock.now >= nextBatch {
+                continuation.yield(FileSearchBatch(items: batch, folders: folders))
+                batch = []
+                nextBatch = clock.now + .milliseconds(150)
+            }
+        }
+        continuation.yield(FileSearchBatch(items: batch, folders: folders))
+    }
+}
+
+nonisolated struct FileSearchBatch: Sendable {
+    let items: [FileItem]
+    let folders: Int
+}
+
+nonisolated struct FileSearchMatcher {
+    private let search: SavedSearch
+    private let extensions: Set<String>
+    private let tagNames: [String]
+    private let earliest: Date?
+
+    init(_ search: SavedSearch, tagNames: [String] = []) {
+        self.search = search
+        extensions = Set(search.extensionList)
+        self.tagNames = tagNames.isEmpty ? search.selectedTags : tagNames
+        let calendar = Calendar.current
+        let relative = search.days > 0 ? calendar.date(byAdding: .day, value: -search.days, to: calendar.startOfDay(for: .now)) : nil
+        earliest = [relative, search.modifiedAfter].compactMap { $0 }.max()
+    }
+
+    func matches(_ item: FileItem) -> Bool {
+        guard SavedSearch.matchesName(item.name, term: search.nameTerm) else { return false }
+        if let earliest, item.modified < earliest { return false }
+        if let latest = search.modifiedBefore, item.modified >= latest { return false }
+        if let min = search.minBytes, item.isDirectory || item.size < min { return false }
+        if let max = search.maxBytes, item.isDirectory || item.size > max { return false }
+        if !tagNames.isEmpty, !item.tags.contains(where: { tag in tagNames.contains { $0.caseInsensitiveCompare(tag) == .orderedSame } }) {
+            return false
+        }
+        guard !extensions.isEmpty || !search.groups.isEmpty else { return true }
+        let ext = item.url.pathExtension.lowercased()
+        return (!item.isDirectory && extensions.contains(ext))
+            || search.groups.contains { SearchGroup.matches($0, item: item, fileExtension: ext) }
     }
 }
 
@@ -231,79 +395,76 @@ struct SavedSearchSheet: View {
     }
 
     private var s: CGFloat { UIScale.value(textSize) }
-    private static let dayValues = [0, 7, 30, 365]
     private var isEditing: Bool { SavedSearchStore.shared.item(draft.id) != nil }
-    private var liveQuery: String { draft.isEmpty ? "" : draft.makeQuery() }
+    private var previewQuery: SavedSearch {
+        var query = draft
+        query.name = ""
+        return query
+    }
 
     private var folderChoices: [FolderChoice] {
-        var out = [FolderChoice(title: "This Mac", path: "")]
+        var out = [FolderChoice(title: folderTitle(""), path: "")]
         var seen: Set<String> = [""]
         for p in [draft.folder] + app.favorites.urls.map(\.path) where !p.isEmpty && !seen.contains(p) {
             seen.insert(p)
-            out.append(FolderChoice(title: p == "/" ? "Macintosh HD" : URL(fileURLWithPath: p).lastPathComponent, path: p))
+            out.append(FolderChoice(title: folderTitle(p), path: p))
         }
         return out
     }
 
-    private func row<C: View>(_ label: String, @ViewBuilder _ content: () -> C) -> some View {
-        HStack(spacing: 12) {
-            Text(label).foregroundStyle(.secondary).frame(width: 110 * s, alignment: .leading)
-            content().frame(maxWidth: .infinity, alignment: .leading)
-        }
+    private func folderTitle(_ path: String) -> String {
+        if path.isEmpty { return "This Mac" }
+        return path == "/" ? "Macintosh HD" : URL(fileURLWithPath: path).lastPathComponent
     }
 
-    private func groupBinding(_ key: String) -> Binding<Bool> {
-        Binding(
-            get: { draft.groups.contains(key) },
-            set: { on in
-                if on { if !draft.groups.contains(key) { draft.groups.append(key) } } else { draft.groups.removeAll { $0 == key } }
-            })
+    private func chooseFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Choose"
+        let start = draft.folder.isEmpty ? app.active.fileDirectory : URL(fileURLWithPath: draft.folder, isDirectory: true)
+        if let start, start.isFileURL { panel.directoryURL = start }
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        draft.folder = url.path
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text(isEditing ? "Edit Saved Search" : "New Saved Search").font(.system(size: 22 * s))
 
-            row("Name") {
+            SearchFilterRow("Name", scale: s) {
                 TextField(draft.suggestedName, text: $draft.name).textFieldStyle(PathsTextFieldStyle(scale: s))
             }
-            row("Search in") {
-                Picker("", selection: $draft.folder) {
-                    ForEach(folderChoices, id: \.self) { Text($0.title).tag($0.path) }
-                }
-                .labelsHidden()
-                .pickerStyle(.menu)
-                .fixedSize()
-            }
-            row("Name contains") {
-                TextField("", text: $draft.nameContains).textFieldStyle(PathsTextFieldStyle(scale: s))
-            }
-            row("Kind") {
-                ChipFlow(spacing: 6) {
-                    ForEach(SearchGroup.all, id: \.key) { g in
-                        ChipToggle(title: g.title, isOn: groupBinding(g.key), scale: s)
+            SearchFilterRow("Search in", scale: s) {
+                HStack(spacing: 12 * s) {
+                    Menu {
+                        Picker("Search in", selection: $draft.folder) {
+                            ForEach(folderChoices, id: \.self) { Text($0.title).tag($0.path) }
+                        }
+                        .pickerStyle(.inline)
+                        .labelsHidden()
+                        Divider()
+                        Button("Choose Folder…", action: chooseFolder)
+                    } label: {
+                        Text(folderTitle(draft.folder)).lineLimit(1)
+                    }
+                    .tint(Color.primary)
+                    .frame(maxWidth: 210 * s, alignment: .leading)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .accessibilityLabel("Search in")
+                    .accessibilityValue(Text(folderTitle(draft.folder)))
+                    .help(draft.folder.isEmpty ? "This Mac" : draft.folder)
+                    if !draft.folder.isEmpty {
+                        Toggle("Include subfolders", isOn: Binding(get: { draft.includesSubfolders }, set: { draft.recursive = $0 }))
+                            .fixedSize(horizontal: true, vertical: false)
                     }
                 }
             }
-            row("Extensions") {
-                TextField("psd, ai, svg", text: $draft.extensions).textFieldStyle(PathsTextFieldStyle(scale: s))
+            SearchFilterRow("Name contains", scale: s) {
+                TextField("", text: $draft.nameContains).textFieldStyle(PathsTextFieldStyle(scale: s))
             }
-            row("Modified") {
-                SegmentedChoice(options: ["Any", "7 days", "30 days", "1 year"],
-                                selection: Binding(
-                                    get: { Self.dayValues.firstIndex(of: draft.days) ?? 0 },
-                                    set: { draft.days = Self.dayValues[$0] }),
-                                scale: s, accent: true)
-            }
-            row("Tag") {
-                Picker("", selection: $draft.tag) {
-                    Text("Any").tag("")
-                    ForEach(TagStore.shared.all) { Text($0.name).tag($0.name) }
-                }
-                .labelsHidden()
-                .pickerStyle(.menu)
-                .fixedSize()
-            }
+            SearchFilterFields(draft: $draft, s: s)
 
             Text(draft.isEmpty ? "Set at least one condition." : count)
                 .font(.system(size: 12 * s)).foregroundStyle(.secondary)
@@ -330,14 +491,377 @@ struct SavedSearchSheet: View {
         .font(.system(size: 13 * s))
         .padding(28)
         .frame(width: 560 * s)
-        .task(id: liveQuery + "|" + draft.folder) {
-            guard !draft.isEmpty else { count = ""; return }
+        .task(id: previewQuery) {
+            let query = previewQuery
+            guard !query.isEmpty else { count = ""; return }
             count = "Searching…"
             try? await Task.sleep(for: .milliseconds(450))
             if Task.isCancelled { return }
-            let urls = await SpotlightSearch.run(liveQuery, onlyIn: draft.folder)
+            var matches = 0
+            for await batch in query.results(showHidden: app.active.showHidden) {
+                if Task.isCancelled { return }
+                matches += batch.items.count
+            }
             if Task.isCancelled { return }
-            count = urls.count >= 3000 ? "3000+ items found now" : (urls.count == 1 ? "1 item found now" : "\(urls.count) items found now")
+            let limit = query.folder.isEmpty ? 3000 : 5000
+            count = matches >= limit ? "\(limit)+ items found now" : (matches == 1 ? "1 item found now" : "\(matches) items found now")
         }
+    }
+}
+
+private struct SearchFilterRow<Content: View>: View {
+    let title: String
+    let scale: CGFloat
+    @ViewBuilder let content: () -> Content
+
+    init(_ title: String, scale: CGFloat, @ViewBuilder content: @escaping () -> Content) {
+        self.title = title
+        self.scale = scale
+        self.content = content
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Text(title).foregroundStyle(.secondary).frame(width: 110 * scale, alignment: .leading)
+            content().frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
+private struct SearchFilterFields: View {
+    private enum PeriodBound {
+        case from, through
+
+        var title: String { self == .from ? "From" : "Through" }
+    }
+
+    @Binding var draft: SavedSearch
+    let s: CGFloat
+    @State private var editingBound: PeriodBound?
+    private static let dayValues = [0, 7, 30, 365]
+
+    private func groupBinding(_ key: String) -> Binding<Bool> {
+        Binding(
+            get: { draft.groups.contains(key) },
+            set: { on in
+                if on { if !draft.groups.contains(key) { draft.groups.append(key) } } else { draft.groups.removeAll { $0 == key } }
+            })
+    }
+
+    private var tagChoices: [String] {
+        let store = TagStore.shared
+        let known = store.all.map(\.name)
+        return known + draft.selectedTags.filter { name in
+            !known.contains { store.matches($0, name) }
+        }
+    }
+
+    private func tagBinding(_ name: String) -> Binding<Bool> {
+        let store = TagStore.shared
+        return Binding(
+            get: { draft.selectedTags.contains { store.matches($0, name) } },
+            set: { selected in
+                var tags = draft.selectedTags
+                tags.removeAll { store.matches($0, name) }
+                if selected { tags.append(name) }
+                draft.selectedTags = tags
+            }
+        )
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SearchFilterRow("Kind", scale: s) {
+                ChipFlow(spacing: 6) {
+                    ForEach(SearchGroup.all, id: \.key) { g in
+                        ChipToggle(title: g.title, isOn: groupBinding(g.key), scale: s)
+                    }
+                }
+            }
+            SearchFilterRow("Extensions", scale: s) {
+                TextField("psd, ai, svg", text: $draft.extensions).textFieldStyle(PathsTextFieldStyle(scale: s))
+            }
+            SearchFilterRow("Modified", scale: s) {
+                SegmentedChoice(options: ["Any", "7 days", "30 days", "1 year"],
+                                selection: Binding(
+                                    get: { Self.dayValues.firstIndex(of: draft.days) ?? 0 },
+                                    set: { draft.days = Self.dayValues[$0] }),
+                                scale: s)
+            }
+            SearchFilterRow("Period", scale: s) {
+                HStack(spacing: 8 * s) {
+                    periodField(.from)
+                    rangeSeparator
+                    periodField(.through)
+                }
+            }
+            SearchFilterRow("Size (MB)", scale: s) {
+                HStack(spacing: 8 * s) {
+                    SearchSizeField(title: "Min", scale: s, bytes: $draft.minBytes)
+                    rangeSeparator
+                    SearchSizeField(title: "Max", scale: s, bytes: $draft.maxBytes)
+                }
+            }
+            SearchFilterRow("Tags", scale: s) {
+                ChipFlow(spacing: 6) {
+                    ForEach(tagChoices, id: \.self) { name in
+                        ChipToggle(title: name, isOn: tagBinding(name), scale: s)
+                    }
+                }
+            }
+        }
+    }
+
+    private var rangeSeparator: some View {
+        Text("–").foregroundStyle(.secondary).accessibilityHidden(true)
+    }
+
+    private var lastDay: Date? {
+        draft.modifiedBefore?.addingTimeInterval(-1)
+    }
+
+    private func periodField(_ bound: PeriodBound) -> some View {
+        let date = bound == .from ? draft.modifiedAfter : lastDay
+        let formatted = date?.formatted(date: .numeric, time: .omitted)
+        let shape = RoundedRectangle(cornerRadius: 7)
+        return HStack(spacing: 0) {
+            Button {
+                editingBound = editingBound == bound ? nil : bound
+            } label: {
+                HStack(spacing: 4 * s) {
+                    Text(formatted ?? bound.title)
+                        .foregroundStyle(formatted == nil ? Color.secondary : Color.primary)
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                    if formatted == nil {
+                        Image(systemName: "calendar").foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.leading, 10 * s)
+                .padding(.trailing, formatted == nil ? 10 * s : 0)
+                .padding(.vertical, 6 * s)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text("\(bound.title) date"))
+            .accessibilityValue(Text(formatted ?? "Any date"))
+            if date != nil {
+                Button {
+                    if bound == .from { draft.modifiedAfter = nil } else { draft.modifiedBefore = nil }
+                    if editingBound == bound { editingBound = nil }
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(.secondary)
+                        .frame(width: 24 * s, height: 24 * s)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text("Clear \(bound.title.lowercased()) date"))
+                .help("Clear \(bound.title.lowercased()) date")
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .background(shape.fill(Color(nsColor: .textBackgroundColor)))
+        .overlay(shape.strokeBorder(Color.primary.opacity(editingBound == bound ? 0.38 : 0.18)).allowsHitTesting(false))
+        .popover(isPresented: Binding(
+            get: { editingBound == bound },
+            set: { showing in
+                if showing { editingBound = bound }
+                else if editingBound == bound { editingBound = nil }
+            }
+        ), arrowEdge: .top) {
+            dateEditor(bound, initialDate: date)
+        }
+    }
+
+    private func dateEditor(_ bound: PeriodBound, initialDate: Date?) -> some View {
+        let calendar = Calendar.current
+        let minimum = bound == .through ? draft.modifiedAfter.map { calendar.startOfDay(for: $0) } : nil
+        let maximum = bound == .from ? lastDay.map { calendar.startOfDay(for: $0) } : nil
+        return SearchDateCalendar(
+            title: "\(bound.title) date",
+            initialDate: calendar.startOfDay(for: initialDate ?? minimum ?? maximum ?? .now),
+            minimum: minimum,
+            maximum: maximum
+        ) { date in
+            let day = calendar.startOfDay(for: date)
+            if bound == .from {
+                draft.modifiedAfter = day
+            } else {
+                draft.modifiedBefore = calendar.date(byAdding: .day, value: 1, to: day)
+            }
+            editingBound = nil
+        }
+        .fixedSize()
+        .padding(10 * s)
+    }
+}
+
+private struct SearchDateCalendar: NSViewRepresentable {
+    let title: String
+    let initialDate: Date
+    let minimum: Date?
+    let maximum: Date?
+    let choose: (Date) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(choose: choose) }
+
+    func makeNSView(context: Context) -> NSDatePicker {
+        let picker = NSDatePicker()
+        picker.datePickerStyle = .clockAndCalendar
+        picker.datePickerElements = .yearMonthDay
+        picker.isBezeled = false
+        picker.isBordered = false
+        picker.backgroundColor = .clear
+        picker.drawsBackground = false
+        picker.focusRingType = .none
+        picker.cell?.focusRingType = .none
+        picker.setAccessibilityLabel(title)
+        picker.minDate = minimum
+        picker.maxDate = maximum
+        var date = initialDate
+        if let minimum { date = max(date, minimum) }
+        if let maximum { date = min(date, maximum) }
+        picker.dateValue = date
+        picker.target = context.coordinator
+        picker.action = #selector(Coordinator.chooseDate(_:))
+        return picker
+    }
+
+    func updateNSView(_ picker: NSDatePicker, context: Context) {
+        context.coordinator.choose = choose
+        if picker.minDate != minimum { picker.minDate = minimum }
+        if picker.maxDate != maximum { picker.maxDate = maximum }
+    }
+
+    final class Coordinator: NSObject {
+        var choose: (Date) -> Void
+
+        init(choose: @escaping (Date) -> Void) { self.choose = choose }
+
+        @objc func chooseDate(_ picker: NSDatePicker) { choose(picker.dateValue) }
+    }
+}
+
+private struct SearchSizeField: View {
+    let title: String
+    let scale: CGFloat
+    @Binding var bytes: Int64?
+    @State private var text: String
+
+    init(title: String, scale: CGFloat, bytes: Binding<Int64?>) {
+        self.title = title
+        self.scale = scale
+        _bytes = bytes
+        _text = State(initialValue: bytes.wrappedValue.map { (Double($0) / 1_000_000).formatted(.number.grouping(.never)) } ?? "")
+    }
+
+    var body: some View {
+        TextField(title, text: $text)
+            .textFieldStyle(PathsTextFieldStyle(scale: scale))
+            .accessibilityLabel(Text("\(title) file size in megabytes"))
+            .onChange(of: text) { _, value in
+                let normalized = value.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")
+                guard !normalized.isEmpty else { bytes = nil; return }
+                if let size = Double(normalized), size >= 0, size < Double(Int64.max) / 1_000_000 {
+                    bytes = Int64(size * 1_000_000)
+                }
+            }
+    }
+}
+
+struct SearchOptionsPopover: View {
+    let app: AppModel
+    let pane: PaneModel
+    let scale: CGFloat
+    let showsAI: Bool
+    let close: () -> Void
+    @State private var draft: SavedSearch
+    @State private var historyVersion = 0
+
+    init(app: AppModel, pane: PaneModel, scale: CGFloat, showsAI: Bool, close: @escaping () -> Void) {
+        self.app = app
+        self.pane = pane
+        self.scale = scale
+        self.showsAI = showsAI
+        self.close = close
+        _draft = State(initialValue: pane.displayedSearch ?? pane.currentSearch)
+    }
+
+    private var scope: Binding<Int> {
+        Binding(
+            get: { draft.folder.isEmpty ? 2 : (draft.includesSubfolders ? 1 : 0) },
+            set: { choice in
+                draft.folder = choice == 2 ? "" : (pane.fileDirectory ?? pane.currentURL).path
+                draft.recursive = choice == 1
+            }
+        )
+    }
+
+    var body: some View {
+        let _ = historyVersion
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Search Options").font(.headline)
+            SearchFilterRow("Search in", scale: scale) {
+                Picker("Search in", selection: scope) {
+                    Text("This Folder").tag(0)
+                    Text("Folder and Subfolders").tag(1)
+                    Text("This Mac").tag(2)
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
+                .tint(Color.primary)
+                .fixedSize()
+            }
+            SearchFilterFields(draft: $draft, s: scale)
+                .id(draft.id)
+            if showsAI {
+                Divider()
+                ForEach(SearchHistory.suggestions, id: \.self) { prompt in
+                    Button(prompt) {
+                        close()
+                        pane.askAI(prompt)
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Color.filetor)
+                    .lineLimit(1)
+                    .help(prompt)
+                    .contextMenu {
+                        if SearchHistory.frequent(50).contains(prompt) {
+                            Button("Remove from Search History") {
+                                let command = CommandCatalog["removeSearchSuggestion"]
+                                if command.perform(in: CommandContext(app: app, sourcePane: pane, text: prompt)) {
+                                    historyVersion += 1
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            HStack {
+                Button("Clear") {
+                    pane.clearSearch()
+                    draft = pane.currentSearch
+                }
+                .tint(Color.primary)
+                Spacer()
+                Button("Save") {
+                    var query = draft
+                    query.id = UUID()
+                    query.name = ""
+                    close()
+                    app.savedSearchDialog = query
+                }
+                .disabled(draft.isEmpty)
+                Button("Apply") {
+                    pane.applySearch(draft)
+                    close()
+                    app.focusContent(of: pane)
+                }
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+        .font(.system(size: 13 * scale))
+        .padding(16)
     }
 }

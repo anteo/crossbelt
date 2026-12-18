@@ -45,13 +45,70 @@ final class PaneModel: Identifiable {
         let ascending = UserDefaults.standard.object(forKey: "sortAscending") as? Bool ?? true
         return [FileTableView.Coordinator.comparator(for: key, ascending: ascending)]
     }
-    var filter = "" { didSet { filterChanged() } }
+    var filter = "" {
+        didSet {
+            guard filter != oldValue else { return }
+            cancelSearchEdit()
+            filterChanged()
+        }
+    }
+    private var pendingSearchText: String?
+    @ObservationIgnored private var searchEditTask: Task<Void, Never>?
+    var searchText: String { pendingSearchText ?? filter }
+
+    func editSearchText(_ text: String) {
+        guard text != searchText else { return }
+        searchEditTask?.cancel()
+        searchEditTask = nil
+        if text.isEmpty || text == filter {
+            pendingSearchText = nil
+            filter = text
+            return
+        }
+
+        pendingSearchText = text
+        searchEditTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled else { return }
+            self?.submitSearchText()
+        }
+    }
+
+    func submitSearchText() {
+        if let pendingSearchText { filter = pendingSearchText }
+    }
+
+    private func cancelSearchEdit() {
+        searchEditTask?.cancel()
+        searchEditTask = nil
+        if pendingSearchText != nil { pendingSearchText = nil }
+    }
+
     /// Search the filter text in all subfolders instead of only filtering the current folder.
     var searchSubfolders = UserDefaults.standard.bool(forKey: "searchSubfolders") {
         didSet {
             UserDefaults.standard.set(searchSubfolders, forKey: "searchSubfolders")
-            restartSearch()
+            if !updatingSearch { restartSearch() }
         }
+    }
+    private var searchCriteria = SavedSearch()
+    private var searchWholeMac = false
+    private var usesInterpretedSearch = false
+    @ObservationIgnored private var updatingSearch = false
+
+    var currentSearch: SavedSearch {
+        var query = searchCriteria
+        if !usesInterpretedSearch { query.nameContains = filter }
+        query.folder = searchWholeMac ? "" : (searchDirectory ?? browsingDirectory).path
+        query.recursive = searchSubfolders
+        return query
+    }
+
+    var displayedSearch: SavedSearch? {
+        if let savedSearchID { return SavedSearchStore.shared.item(savedSearchID) }
+        guard tagFilter == nil else { return nil }
+        let query = currentSearch
+        return query.isEmpty ? nil : query
     }
     var searchResults: [FileItem] = []
     var searching = false
@@ -72,48 +129,37 @@ final class PaneModel: Identifiable {
 
     var fileContent: FileContent {
         if tagFilter != nil { return .tags }
-        return supportsRecursiveSearch && (aiQuery != nil || (searchSubfolders && !filter.isEmpty)) ? .search : .folder
+        guard supportsRecursiveSearch else { return .folder }
+        let query = currentSearch
+        let differentFolder = searchDirectory.map { !FileReference($0).sameLocation(as: browsingDirectory) } ?? false
+        return !query.isEmpty && (searchWholeMac || searchSubfolders || differentFolder || query.hasFiltersBeyondName)
+            ? .search : .folder
     }
 
     var searchActive: Bool { fileContent == .search }
-    /// A search the AI turned from a sentence into filters. Searches all subfolders of the current folder.
-    var aiQuery: AIQuery? { didSet { restartSearch() } }
     var aiAsking = false
     var aiMessage: String?
-    /// The sentence the AI last read, so Enter can tell whether the shown result is still current.
-    var lastAsked = ""
 
     @ObservationIgnored private var aiTask: Task<Void, Never>?
-    @ObservationIgnored private var aiDebounce: Task<Void, Never>?
 
-    /// Typing a sentence (two or more words) asks the AI after a short pause. A single word only filters by name.
     private func filterChanged() {
-        aiDebounce?.cancel()
+        guard !updatingSearch else { return }
+        let wasInterpreted = usesInterpretedSearch
+        if wasInterpreted { searchCriteria = SavedSearch() }
+        usesInterpretedSearch = false
         aiTask?.cancel()
         aiAsking = false
         aiMessage = nil
-        if aiQuery != nil { aiQuery = nil }
-        else if searchSubfolders { restartSearch() }
-
-        let aiOn = UserDefaults.standard.integer(forKey: "aiProvider") != 0
-        let words = filter.split(separator: " ").count
-        if aiOn && supportsRecursiveSearch && words >= 2 {
-            aiDebounce = Task { [weak self] in
-                try? await Task.sleep(for: .seconds(1))
-                guard !Task.isCancelled, let self else { return }
-                self.askAI(self.filter)
-            }
-        }
+        if searchActive || wasInterpreted || searchDirectory != nil { restartSearch() }
     }
 
     func askAI(_ text: String) {
         let prompt = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !prompt.isEmpty, supportsRecursiveSearch, let directory = fileDirectory else { return }
-        aiDebounce?.cancel()
+        if filter != prompt { filter = prompt }
         aiTask?.cancel()
         aiAsking = true
         aiMessage = nil
-        lastAsked = prompt
         let generation = navigationGeneration
         aiTask = Task { [weak self] in
             let result = await AIStore.interpret(prompt)
@@ -121,23 +167,58 @@ final class PaneModel: Identifiable {
             self.aiAsking = false
             guard self.navigationGeneration == generation else { return }
             switch result {
-            case .success(let query):
+            case .success(let conditions):
                 SearchHistory.record(prompt)
-                self.searchDirectory = directory
-                self.aiQuery = query
+                self.applyInterpretedSearch(conditions, in: directory)
             case .failure(let failure):
                 self.aiMessage = failure.message
             }
         }
     }
 
-    func clearAI() {
-        aiDebounce?.cancel()
+    func applyInterpretedSearch(_ conditions: SavedSearch, in directory: URL) {
+        if tagFilter != nil { clearTag() }
+        searchDirectory = directory
+        usesInterpretedSearch = true
+        searchCriteria = conditions
+        restartSearch()
+    }
+
+    func applySearch(_ query: SavedSearch) {
+        guard supportsRecursiveSearch else { return }
+        let root = searchDirectory ?? browsingDirectory
+        if tagFilter != nil { clearTag() }
+        clearSearchInput()
+        updatingSearch = true
+        filter = query.nameContains
+        searchCriteria = query
+        searchWholeMac = query.folder.isEmpty
+        searchSubfolders = query.includesSubfolders
+        searchDirectory = query.folder.isEmpty ? root : URL(fileURLWithPath: query.folder, isDirectory: true)
+        updatingSearch = false
+        restartSearch()
+    }
+
+    func clearSearch() {
+        if savedSearchID != nil && filter.isEmpty {
+            clearTag()
+            load()
+        }
+        clearSearchInput()
+        restartSearch()
+    }
+
+    private func clearSearchInput() {
+        cancelSearchEdit()
         aiTask?.cancel()
         aiAsking = false
         aiMessage = nil
-        aiQuery = nil
+        searchCriteria = SavedSearch()
+        searchWholeMac = false
+        usesInterpretedSearch = false
+        updatingSearch = true
         filter = ""
+        updatingSearch = false
     }
     /// 0 = list, 1 = icons, 2 = columns.
     var viewMode = 0 {
@@ -192,7 +273,9 @@ final class PaneModel: Identifiable {
     private func visibleRootFiles(ordered shouldSort: Bool) -> [FileItem] {
         let visible: [FileItem]
         switch fileContent {
-        case .folder: visible = filter.isEmpty ? items : items.filter { $0.name.localizedCaseInsensitiveContains(filter) }
+        case .folder:
+            let term = currentSearch.nameTerm
+            visible = term.isEmpty ? items : items.filter { SavedSearch.matchesName($0.name, term: term) }
         case .search: visible = searchResults
         case .tags: visible = filter.isEmpty ? tagResults : tagResults.filter { $0.name.localizedCaseInsensitiveContains(filter) }
         }
@@ -323,15 +406,13 @@ final class PaneModel: Identifiable {
             if target == currentURL { load(selecting: child); return }
         }
         guard target != currentURL else {
-            if searchActive { clearAI() }
+            if searchActive { clearSearch() }
             if let child { reveal(child) }
             return
         }
         folderLocation.recordNavigation(from: currentURL)
         replaceFolder(with: target)
-        filter = ""
-        aiQuery = nil
-        aiMessage = nil
+        clearSearchInput()
         load(selecting: child)
     }
 
@@ -357,6 +438,7 @@ final class PaneModel: Identifiable {
 
     func restoreFolder(to url: URL) {
         clearTag()
+        clearSearchInput()
         replaceFolder(with: url)
         load()
     }
@@ -536,6 +618,8 @@ final class PaneModel: Identifiable {
 
     func showSaved(_ search: SavedSearch) {
         showFolder()
+        stopSearch()
+        searchDirectory = nil
         navigationGeneration += 1
         resetFileViewState()
         savedSearchID = search.id
@@ -543,13 +627,15 @@ final class PaneModel: Identifiable {
         tagFilter = search.name
         tagResults = []
         selection.removeAll()
-        filter = ""
-        startTagQuery()
+        clearSearchInput()
+        startTagQuery(saved: search)
     }
 
     func showTag(_ name: String) {
         showFolder()
         let directory = fileDirectory ?? currentURL
+        stopSearch()
+        searchDirectory = nil
         navigationGeneration += 1
         resetFileViewState()
         savedSearchID = nil
@@ -557,7 +643,7 @@ final class PaneModel: Identifiable {
         tagFilter = name
         tagResults = []
         selection.removeAll()
-        filter = ""
+        clearSearchInput()
         startTagQuery()
     }
 
@@ -577,15 +663,30 @@ final class PaneModel: Identifiable {
     /// Folder to scan by hand if Spotlight cannot index its volume.
     @ObservationIgnored private var tagScanCandidate: URL?
 
-    private func startTagQuery(keepingResults: Bool = false) {
+    private func startTagQuery(keepingResults: Bool = false, saved: SavedSearch? = nil) {
         tagTask?.cancel()
         guard let name = tagFilter else { return }
         tagSearching = true
-        let saved = savedSearchID.flatMap { SavedSearchStore.shared.item($0) }
-        let query = saved.map { $0.makeQuery() }
-        let folder = saved?.folder ?? ""
-        let candidate = saved == nil ? tagScanCandidate : nil
         let generation = navigationGeneration
+        if let saved = saved ?? savedSearchID.flatMap({ SavedSearchStore.shared.item($0) }) {
+            let stream = saved.results(showHidden: showHidden)
+            tagTask = Task { [weak self] in
+                var refreshed: [FileItem] = []
+                for await batch in stream {
+                    guard let self, !Task.isCancelled, self.navigationGeneration == generation else { return }
+                    if keepingResults { refreshed.append(contentsOf: batch.items) }
+                    else { self.tagResults.append(contentsOf: batch.items) }
+                }
+                guard let self, !Task.isCancelled, self.navigationGeneration == generation else { return }
+                if keepingResults {
+                    self.tagResults = refreshed
+                    self.selection.formIntersection(refreshed.map(\.url))
+                }
+                self.tagSearching = false
+            }
+            return
+        }
+        let candidate = tagScanCandidate
         tagTask = Task { [weak self] in
             let volume = Task.detached(priority: .utility) { () -> URL? in
                 guard let candidate, !Task.isCancelled,
@@ -593,8 +694,7 @@ final class PaneModel: Identifiable {
                 return candidate
             }
             defer { volume.cancel() }
-            let urls: [URL]
-            if let query { urls = await SpotlightSearch.run(query, onlyIn: folder) } else { urls = await TagQuery.run(name) }
+            let urls = await TagQuery.run(name)
             guard !Task.isCancelled else { return }
             let items = await Self.tagItems(urls)
             guard let self, !Task.isCancelled, self.navigationGeneration == generation else { return }
@@ -638,6 +738,7 @@ final class PaneModel: Identifiable {
     // MARK: Search in subfolders
 
     func stopSearch() {
+        cancelSearchEdit()
         searchTask?.cancel()
         searching = false
     }
@@ -664,17 +765,8 @@ final class PaneModel: Identifiable {
         searching = true
         let root = (searchDirectory ?? browsingDirectory).standardizedFileURL
         searchDirectory = root
-        let query = filter
-        let ai = aiQuery
-        let hidden = showHidden
         let generation = navigationGeneration
-        let stream = AsyncStream<SearchBatch> { cont in
-            let worker = Task.detached(priority: .userInitiated) {
-                Self.scan(root: root, query: query, ai: ai, hidden: hidden, into: cont)
-                cont.finish()
-            }
-            cont.onTermination = { _ in worker.cancel() }
-        }
+        let stream = currentSearch.results(showHidden: showHidden)
         searchTask = Task { [weak self] in
             var refreshed: [FileItem] = []
             for await batch in stream {
@@ -690,41 +782,6 @@ final class PaneModel: Identifiable {
             }
             self.searching = false
         }
-    }
-
-    nonisolated private static func scan(root: URL, query: String, ai: AIQuery?, hidden: Bool, into cont: AsyncStream<SearchBatch>.Continuation) {
-        var options: FileManager.DirectoryEnumerationOptions = [.skipsPackageDescendants]
-        if !hidden { options.insert(.skipsHiddenFiles) }
-        guard let en = FileManager.default.enumerator(
-            at: root, includingPropertiesForKeys: AIQuery.resourceKeys, options: options) else { return }
-        var batch: [FileItem] = []
-        let rootPath = root.path
-        let prefix = rootPath == "/" ? rootPath : rootPath + "/"
-        var folders = 0
-        var found = 0
-        var last = Date()
-        while let url = en.nextObject() as? URL {
-            if Task.isCancelled { return }
-            let values = try? url.resourceValues(forKeys: Set(AIQuery.resourceKeys))
-            if values?.isDirectory == true { folders += 1 }
-            let hit: Bool
-            if let ai { hit = values.map { ai.matches(url, $0) } ?? false } else { hit = url.lastPathComponent.localizedCaseInsensitiveContains(query) }
-            if hit {
-                var item = FileItem(url: url)
-                let parent = url.deletingLastPathComponent().path
-                if parent.hasPrefix(prefix) { item.folder = String(parent.dropFirst(prefix.count)) }
-                else if parent != rootPath { item.folder = parent }
-                batch.append(item)
-                found += 1
-                if found >= 5000 { break }
-            }
-            if Date().timeIntervalSince(last) > 0.15 {
-                cont.yield(SearchBatch(items: batch, folders: folders))
-                batch = []
-                last = Date()
-            }
-        }
-        cont.yield(SearchBatch(items: batch, folders: folders))
     }
 
     // MARK: Watching the folder for changes made outside the app
@@ -1009,9 +1066,4 @@ private struct FolderContents {
     var signature: Int?
     var error: String?
     var showsProgress = false
-}
-
-nonisolated struct SearchBatch: Sendable {
-    var items: [FileItem]
-    var folders: Int
 }

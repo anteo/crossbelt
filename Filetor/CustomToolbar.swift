@@ -39,6 +39,135 @@ private struct ToolbarMenuAnchor: NSViewRepresentable {
     func updateNSView(_ nsView: AnchorView, context: Context) {}
 }
 
+private struct SearchOptionsButton: NSViewRepresentable {
+    let app: AppModel
+    let pane: PaneModel
+    let scale: CGFloat
+    let showsAI: Bool
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeNSView(context: Context) -> NSButton {
+        let button = ButtonView()
+        button.isBordered = false
+        button.setButtonType(.momentaryPushIn)
+        button.imagePosition = .imageOnly
+        button.contentTintColor = .secondaryLabelColor
+        button.toolTip = "Search filters and scope"
+        button.setAccessibilityLabel("Search Options")
+        button.target = context.coordinator
+        button.action = #selector(Coordinator.press(_:))
+        button.image = icon
+        return button
+    }
+
+    func updateNSView(_ button: NSButton, context: Context) {
+        let coordinator = context.coordinator
+        let previous = coordinator.parent
+        coordinator.parent = self
+        button.isEnabled = isEnabled
+        if previous.scale != scale { button.image = icon }
+        if previous.pane !== pane || !isEnabled || !app.showSearchOptions { coordinator.close() }
+    }
+
+    static func dismantleNSView(_ nsView: NSButton, coordinator: Coordinator) {
+        coordinator.close()
+    }
+
+    private var icon: NSImage? {
+        NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 14 * scale, weight: .regular))
+    }
+
+    private final class ButtonView: NSButton {
+        override var mouseDownCanMoveWindow: Bool { false }
+    }
+
+    final class Coordinator: NSObject, NSPopoverDelegate {
+        var parent: SearchOptionsButton
+        private var popover: NSPopover?
+        private var monitor: Any?
+        private var deactivation: NSObjectProtocol?
+
+        init(_ parent: SearchOptionsButton) { self.parent = parent }
+
+        @objc func press(_ sender: NSButton) {
+            if popover?.isShown == true { close(); return }
+            guard sender.window != nil else { return }
+            parent.pane.submitSearchText()
+
+            let popover = NSPopover()
+            let controller = NSHostingController(rootView: SearchOptionsPopover(
+                app: parent.app, pane: parent.pane, scale: parent.scale, showsAI: parent.showsAI,
+                close: { [weak self] in self?.close() }
+            )
+            .frame(width: 470 * parent.scale)
+            .fixedSize(horizontal: false, vertical: true)
+            .tint(Color.filetor))
+            popover.behavior = .applicationDefined
+            popover.delegate = self
+            popover.contentViewController = controller
+            popover.contentSize = controller.view.fittingSize
+            self.popover = popover
+            parent.app.showSearchOptions = true
+            popover.show(relativeTo: sender.bounds, of: sender, preferredEdge: sender.isFlipped ? .maxY : .minY)
+            if popover.isShown { trackDismissal(from: sender) }
+            else { close() }
+        }
+
+        private func trackDismissal(from button: NSButton) {
+            monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown]) { [weak self, weak button] event in
+                guard let self, let button, let panel = self.popover?.contentViewController?.view.window else { return event }
+                var window = event.window
+                while let current = window, current !== panel { window = current.parent }
+                let insidePopover = window === panel
+                if event.type == .keyDown {
+                    if insidePopover, event.window !== panel { return event }
+                    if event.keyCode == 53, insidePopover || event.window === button.window || event.window == nil,
+                       event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty {
+                        self.close()
+                        _ = self.parent.app.focusActivePane()
+                        return nil
+                    }
+                } else if !insidePopover {
+                    let isButtonClick = event.window === button.window && button.bounds.contains(button.convert(event.locationInWindow, from: nil))
+                    if !isButtonClick { self.close() }
+                }
+                return event
+            }
+            deactivation = NotificationCenter.default.addObserver(
+                forName: NSApplication.didResignActiveNotification, object: NSApp, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.close() }
+            }
+        }
+
+        func close() {
+            guard let popover else { return }
+            self.popover = nil
+            stopTrackingDismissal()
+            popover.delegate = nil
+            popover.close()
+            parent.app.showSearchOptions = false
+        }
+
+        func popoverDidClose(_ notification: Notification) {
+            popover = nil
+            stopTrackingDismissal()
+            DispatchQueue.main.async { [weak self] in
+                if let self, self.popover == nil { self.parent.app.showSearchOptions = false }
+            }
+        }
+
+        private func stopTrackingDismissal() {
+            if let monitor { NSEvent.removeMonitor(monitor); self.monitor = nil }
+            if let deactivation { NotificationCenter.default.removeObserver(deactivation); self.deactivation = nil }
+        }
+    }
+
+}
+
 // MARK: - Button style
 
 private struct ToolButtonBody: View {
@@ -73,12 +202,24 @@ struct ToolButtonStyle: ButtonStyle {
 // MARK: - Toolbar
 
 struct CustomToolbar: View {
+    private static let aiIconGradient = LinearGradient(
+        colors: [
+            Color(red: 0.23, green: 0.51, blue: 0.96),
+            Color(red: 0.55, green: 0.36, blue: 0.96),
+            Color(red: 0.93, green: 0.28, blue: 0.60),
+        ],
+        startPoint: .topLeading,
+        endPoint: .bottomTrailing
+    )
+
     let app: AppModel
     @AppStorage("textSize") private var textSize = 1
     @AppStorage("aiProvider") private var aiProvider = 0
     @State private var moreMenuAnchor = ToolbarMenuAnchor.AnchorView()
     @State private var viewMenuAnchor = ToolbarMenuAnchor.AnchorView()
     @State private var searchRevealed = false
+    @State private var speech = SpeechInput()
+    @State private var dictationID: UUID?
     @FocusState private var searchFocused: Bool
 
     private var model: ToolbarModel { app.toolbarModel }
@@ -129,7 +270,7 @@ struct CustomToolbar: View {
             let transfersWidth = app.transfers.showsIndicator ? buttonWidth + spacing : 0
             let wideToolbar = toolbarWidth >= 740 * s
             let showsSearchField = wideToolbar
-                || searchRevealed || searchFocused || !app.active.filter.isEmpty
+                || searchRevealed || searchFocused || app.showSearchOptions || !app.active.currentSearch.isEmpty
             let contentWidth = toolbarWidth - buttonWidth - 2 * spacing
             // Only navigation items that already come first sit next to the sidebar.
             let leadingEntries = model.entries.prefix { $0.kind == "backfwd" || $0.kind == "title" }
@@ -244,38 +385,51 @@ struct CustomToolbar: View {
     }
 
     private func searchControl(expanded: Bool, width: CGFloat) -> some View {
-        ZStack(alignment: .top) {
-            // Keep the focus target mounted while switching between the icon and the field.
-            itemLabel("Search", width: width) {
-                capsule { searchField }
-                    .overlay {
-                        Capsule()
-                            .strokeBorder(searchFocused ? Color.filetor.opacity(0.6) : .clear, lineWidth: 1)
-                            .allowsHitTesting(false)
+        let pane = app.active
+        let hasOptions = pane.supportsRecursiveSearch
+        return itemLabel("Search", width: width) {
+            capsule {
+                HStack(spacing: expanded ? 4 * s : 0) {
+                    if hasOptions {
+                        SearchOptionsButton(app: app, pane: pane, scale: s, showsAI: aiProvider != 0)
+                            .frame(width: expanded ? 30 * s : width, height: controlHeight)
+                            .overlay(alignment: .trailing) {
+                                Image(systemName: "chevron.down")
+                                    .font(.system(size: 7 * s, weight: .semibold))
+                                    .foregroundStyle(.secondary)
+                                    .padding(.trailing, 1 * s)
+                                    .allowsHitTesting(false)
+                                    .accessibilityHidden(true)
+                            }
+                    } else if expanded {
+                        Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                            .help("Search by file name")
+                    } else {
+                        Button { searchRevealed = true } label: {
+                            Image(systemName: "magnifyingglass")
+                                .frame(width: width, height: controlHeight)
+                        }
+                        .buttonStyle(ToolButtonStyle())
+                        .accessibilityLabel("Search")
+                        .help("Show the search field")
                     }
-            }
-            .opacity(expanded ? 1 : 0)
-            .disabled(!expanded)
-            .allowsHitTesting(expanded)
-            .accessibilityHidden(!expanded)
-
-            if !expanded {
-                Button { searchRevealed = true } label: {
-                    capsule {
-                        Image(systemName: "magnifyingglass")
-                            .font(.system(size: 15 * s))
-                            .foregroundStyle(Color.primary.opacity(0.8))
-                            .frame(width: width, height: controlHeight)
-                    }
+                    searchField(in: pane, aiEnabled: aiProvider != 0 && hasOptions)
+                        .frame(width: expanded ? nil : 0)
+                        .clipped()
+                        .opacity(expanded ? 1 : 0)
+                        .disabled(!expanded)
+                        .allowsHitTesting(expanded)
+                        .accessibilityHidden(!expanded)
                 }
-                .buttonStyle(ToolButtonStyle())
-                .accessibilityLabel("Search")
-                .help("Filter selected pane")
+                .font(.system(size: 12.5 * s))
+                .padding(.horizontal, expanded ? 8 * s : 0)
+                .frame(width: width, height: controlHeight)
             }
-        }
-        .onChange(of: expanded, initial: true) { _, isExpanded in
-            app.searchFieldVisible = isExpanded
-            if isExpanded { app.showFilterBar = false }
+            .overlay {
+                Capsule()
+                    .strokeBorder(searchFocused ? Color.filetor.opacity(0.6) : .clear, lineWidth: 1)
+                    .allowsHitTesting(false)
+            }
         }
         .onChange(of: searchRevealed) { _, revealed in
             guard revealed else { return }
@@ -284,63 +438,107 @@ struct CustomToolbar: View {
             }
         }
         .onChange(of: searchFocused) { _, focused in
-            if !focused { searchRevealed = false }
+            if !focused {
+                searchRevealed = false
+                stopDictation()
+            }
         }
         .onChange(of: app.filterFocusRequest) { _, _ in
             if expanded { searchFocused = true }
+            else { searchRevealed = true }
         }
-        .onChange(of: app.active.isFolderLocation) { _, isFolder in
-            if !isFolder { searchFocused = false }
+        .onChange(of: pane.id) { _, _ in
+            app.showSearchOptions = false
+            stopDictation()
+        }
+        .onChange(of: pane.isFolderLocation) { _, isFolder in
+            if !isFolder {
+                searchFocused = false
+                app.showSearchOptions = false
+            }
         }
         .disabled(!PaneCommandRequirement.directory(.list).allows(app))
-        .onDisappear { app.searchFieldVisible = false }
+        .onDisappear { stopDictation() }
     }
 
-    private var searchField: some View {
-        @Bindable var pane = app.active
-        let supportsRecursiveSearch = pane.supportsRecursiveSearch
-        let aiEnabled = aiProvider != 0 && supportsRecursiveSearch
+    private func searchField(in pane: PaneModel, aiEnabled: Bool) -> some View {
+        let query = Binding(get: { pane.searchText }, set: { text in
+            if app.active === pane { pane.editSearchText(text) }
+        })
 
         return HStack(spacing: 4 * s) {
-            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-            TextField(aiEnabled ? "Filter or ask AI" : "Filter selected pane", text: $pane.filter)
+            TextField(aiEnabled ? "Filter or ask AI" : "Filter selected pane", text: query)
                 .textFieldStyle(.plain)
                 .focused($searchFocused)
-                .onKeyPress(.escape) {
-                    searchFocused = false
-                    return .handled
-                }
                 .onSubmit {
-                    if aiEnabled, !pane.filter.isEmpty { pane.askAI(pane.filter) }
+                    pane.submitSearchText()
+                    focusActivePane()
                 }
                 .background {
-                    FilePaneFocusHandler(app: app) { searchFocused }
+                    FilePaneFocusHandler(app: app, isFocused: { searchFocused }, onEscape: {
+                        pane.clearSearch()
+                        focusActivePane()
+                    })
                 }
                 .frame(minWidth: 0, maxWidth: .infinity)
-            if !pane.filter.isEmpty {
-                Button { pane.filter = "" } label: { Image(systemName: "xmark.circle.fill") }
+                .id(pane.id)
+            if !pane.currentSearch.isEmpty || !pane.searchText.isEmpty {
+                Button { clearSearch(in: pane) } label: { Image(systemName: "xmark.circle.fill") }
                     .buttonStyle(.plain)
                     .foregroundStyle(.secondary)
-                    .help("Clear search")
-                if aiEnabled {
-                    Button { pane.askAI(pane.filter) } label: { Image(systemName: "sparkles") }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(Color.filetor)
-                        .help("Ask AI (↩)")
-                }
+                    .accessibilityLabel("Clear Search")
+                    .help("Clear search (Esc)")
             }
-            if supportsRecursiveSearch {
-                Button { pane.searchSubfolders.toggle() } label: {
-                    Image(systemName: pane.searchSubfolders ? "folder.fill" : "folder")
+            if aiEnabled {
+                Button { toggleDictation(in: pane) } label: {
+                    Image(systemName: speech.listening ? "mic.fill" : "mic")
                 }
                 .buttonStyle(.plain)
-                .foregroundStyle(pane.searchSubfolders ? Color.filetor : Color.secondary)
-                .help(pane.searchSubfolders ? "Searching subfolders" : "Search subfolders")
+                .foregroundStyle(speech.listening ? Color.filetor : Color.secondary)
+                .accessibilityLabel(speech.listening ? "Stop Dictation" : "Dictate Search")
+                .help(speech.listening ? "Stop dictation" : "Dictate search")
+                if !pane.searchText.isEmpty {
+                    Button {
+                        stopDictation()
+                        pane.askAI(pane.searchText)
+                    } label: {
+                        Image(systemName: "sparkles")
+                            .foregroundStyle(Self.aiIconGradient)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Search with AI")
+                    .help("Search with AI")
+                }
             }
         }
-        .font(.system(size: 12.5 * s))
-        .padding(.horizontal, 8 * s)
-        .frame(height: controlHeight)
+    }
+
+    private func focusActivePane() {
+        stopDictation()
+        searchFocused = false
+        _ = app.focusActivePane()
+    }
+
+    private func clearSearch(in pane: PaneModel) {
+        stopDictation()
+        pane.clearSearch()
+    }
+
+    private func stopDictation() {
+        dictationID = nil
+        speech.stop()
+    }
+
+    private func toggleDictation(in pane: PaneModel) {
+        if speech.listening { stopDictation(); return }
+        searchFocused = true
+        let session = UUID()
+        dictationID = session
+        speech.start(onText: { text in
+            if dictationID == session, app.active === pane { pane.editSearchText(text) }
+        }, onFailure: { message in
+            if dictationID == session, app.active === pane { pane.aiMessage = message }
+        })
     }
 
     private func commandItem(_ command: AppCommand, anchor: ToolbarMenuAnchor.AnchorView) -> NSMenuItem {
@@ -480,7 +678,10 @@ struct CustomToolbar: View {
     private func capsule<Content: View>(@ViewBuilder content: () -> Content) -> some View {
         content()
             .background(Color.primary.opacity(0.075), in: Capsule())
-            .overlay { Capsule().strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.5) }
+            .overlay {
+                Capsule().strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.5)
+                    .allowsHitTesting(false)
+            }
             .clipShape(Capsule())
     }
 

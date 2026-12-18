@@ -3,7 +3,7 @@ import ServiceManagement
 import UniformTypeIdentifiers
 
 enum SettingsPage: String, CaseIterable, Identifiable {
-    case general = "General", shortcuts = "Shortcuts", appearance = "Appearance", rows = "Rows", window = "Window", sorting = "Sorting", folderAccess = "Folder Access", ai = "AI", about = "About"
+    case general = "General", shortcuts = "Shortcuts", appearance = "Appearance", rows = "Rows", window = "Window", sorting = "Sorting", folderAccess = "Folder Access", ai = "AI Search", about = "About"
     var id: String { rawValue }
     var symbol: String {
         switch self {
