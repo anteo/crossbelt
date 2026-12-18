@@ -494,16 +494,17 @@ final class AppModel {
     }
 
     func canFocusContent(of pane: PaneModel) -> Bool {
-        active === pane && !showGoTo && !showSearchPopup && !showPalette && !showTransfers
+        active === pane && !showGoTo && !showSearchPopup && !showPalette && !showTransfers && !showSettings
     }
 
-    func handlePaneTab(_ event: NSEvent, from pane: PaneModel, isEditing: Bool = false) -> Bool {
-        guard canFocusContent(of: pane) else { return false }
+    func handlePaneFocusShortcut(_ event: NSEvent, from pane: PaneModel, isEditing: Bool = false) -> Bool {
+        guard canFocusContent(of: pane),
+              let command = CommandCatalog.command(for: event, scope: .pane),
+              command.isPaneFocusCommand else { return false }
         let context = CommandContext(app: self, sourcePane: pane)
-        if event.isShiftTab { return !isEditing && CommandCatalog["focusDropStack"].perform(in: context) }
-        guard event.isPlainTab, dual else { return false }
-        if isEditing || event.isARepeat { return true }
-        return CommandCatalog["switchPane"].perform(in: context)
+        guard command.canRun(in: context) else { return false }
+        if isEditing { return command.id == "switchPane" && event.isUnmodifiedTab }
+        return event.isARepeat || command.perform(in: context)
     }
 
     func newTab(in pane: PaneModel) {

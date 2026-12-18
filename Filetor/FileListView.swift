@@ -217,7 +217,7 @@ struct FilterBar: View {
                     .onSubmit { if aiEnabled, !pane.filter.isEmpty { pane.askAI(pane.filter) } }
                     .onKeyPress(.escape) { close(); return .handled }
                     .background {
-                        PlainTabHandler { focused && app.focusActivePane() }
+                        FilePaneFocusHandler(app: app) { focused }
                     }
                 if !pane.filter.isEmpty {
                     Button { pane.filter = "" } label: { Image(systemName: "xmark.circle.fill") }
@@ -257,23 +257,25 @@ struct FilterBar: View {
 }
 
 extension NSEvent {
-    var isPlainTab: Bool {
-        CommandCatalog["switchPane"].shortcuts.contains { $0.matches(self) }
-    }
-
-    var isShiftTab: Bool {
-        CommandCatalog["focusDropStack"].shortcuts.contains { $0.matches(self) }
+    var isUnmodifiedTab: Bool {
+        keyCode == 48 && modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty
     }
 }
 
-/// Handles Tab before AppKit's field editor or focus traversal consumes it.
-struct PlainTabHandler: NSViewRepresentable {
-    let action: () -> Bool
+/// Handles Focus File Pane before AppKit's field editor receives the keystroke.
+struct FilePaneFocusHandler: NSViewRepresentable {
+    let app: AppModel
+    let isFocused: () -> Bool
 
     func makeNSView(context: Context) -> MonitorView { MonitorView() }
 
     func updateNSView(_ view: MonitorView, context: Context) {
-        view.action = action
+        view.handleKey = { event in
+            guard isFocused() else { return false }
+            let command = CommandCatalog["focusActivePane"]
+            guard event.isUnmodifiedTab || command.activeShortcuts.contains(where: { $0.matches(event) }) else { return false }
+            return command.perform(in: CommandContext(app: app))
+        }
     }
 
     static func dismantleNSView(_ view: MonitorView, coordinator: ()) {
@@ -281,7 +283,7 @@ struct PlainTabHandler: NSViewRepresentable {
     }
 
     final class MonitorView: NSView {
-        var action: (() -> Bool)?
+        var handleKey: ((NSEvent) -> Bool)?
         private var monitor: Any?
 
         override func viewDidMoveToWindow() {
@@ -289,8 +291,7 @@ struct PlainTabHandler: NSViewRepresentable {
             stopMonitoring()
             guard window != nil else { return }
             monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-                guard let self, event.window === self.window, event.isPlainTab,
-                      self.action?() == true else { return event }
+                guard let self, event.window === self.window, self.handleKey?(event) == true else { return event }
                 return nil
             }
         }

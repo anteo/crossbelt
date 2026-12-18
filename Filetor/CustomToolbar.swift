@@ -314,7 +314,7 @@ struct CustomToolbar: View {
                     if aiEnabled, !pane.filter.isEmpty { pane.askAI(pane.filter) }
                 }
                 .background {
-                    PlainTabHandler { searchFocused && app.focusActivePane() }
+                    FilePaneFocusHandler(app: app) { searchFocused }
                 }
                 .frame(minWidth: 0, maxWidth: .infinity)
             if !pane.filter.isEmpty {

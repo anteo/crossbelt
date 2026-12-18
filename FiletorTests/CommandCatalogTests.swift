@@ -1,5 +1,7 @@
+import AppKit
 import Foundation
 import Testing
+import SwiftUI
 @testable import Filetor
 
 @Test @MainActor func theCatalogKeepsDistinctActionsAndAllShortcutAliases() {
@@ -20,6 +22,48 @@ import Testing
     #expect(ToolCatalog.command("copy")?.id == "copyToPane")
     #expect(ToolCatalog.command("info")?.id == "toggleInfoPanel")
     #expect(ToolCatalog.command("connect")?.id == "goToFolder")
+}
+
+@Test @MainActor func shortcutOverridesKeepThreeBindingsAndRestoreDefaults() throws {
+    let suite = "ShortcutPreferencesTests.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let preferences = ShortcutPreferences(defaults: defaults)
+    let command = CommandCatalog["reload"]
+    let keys = [KeyEquivalent("1"), KeyEquivalent("2"), KeyEquivalent("3")]
+    let bindings = keys.map { ShortcutAssignment(CommandShortcut($0, .control)) }
+    preferences.set(bindings, for: command)
+    #expect(ShortcutPreferences(defaults: defaults).bindings(for: command).map(\.text) == ["⌃ 1", "⌃ 2", "⌃ 3"])
+
+    preferences.set([], for: command)
+    #expect(ShortcutPreferences(defaults: defaults).bindings(for: command).isEmpty)
+
+    preferences.restoreAll()
+    #expect(ShortcutPreferences(defaults: defaults).bindings(for: command).map(\.text) == command.shortcuts.map(\.text))
+}
+
+@Test @MainActor func rebindingSwitchPanePreservesTabInOtherContexts() throws {
+    let suite = "PaneShortcutsTests.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let preferences = ShortcutPreferences(defaults: defaults)
+    let switchPane = CommandCatalog["switchPane"]
+    let focusDropStack = CommandCatalog["focusDropStack"]
+    let focusFilePane = CommandCatalog["focusActivePane"]
+    #expect([switchPane, focusDropStack, focusFilePane].allSatisfy(\.canEditShortcuts))
+
+    preferences.set([ShortcutAssignment(CommandShortcut("j", .control, scope: .pane))], for: switchPane)
+    #expect(preferences.bindings(for: switchPane).map(\.text) == ["⌃ J"])
+    #expect(preferences.bindings(for: focusDropStack).map(\.text) == ["⇧ Tab"])
+    #expect(preferences.bindings(for: focusFilePane).map(\.text) == ["Tab"])
+
+    let backtab = "\u{19}"
+    let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .shift, timestamp: 0,
+                                            windowNumber: 0, context: nil, characters: backtab,
+                                            charactersIgnoringModifiers: backtab, isARepeat: false, keyCode: 48))
+    let recorded = try #require(CommandShortcut(recording: event, scope: .dropStack, showsInMenu: false))
+    #expect(recorded.canRecord)
+    #expect(ShortcutAssignment(recorded).shortcut?.matches(event) == true)
 }
 
 @Test @MainActor func paneFocusCommandsTargetFixedSides() {
@@ -45,6 +89,16 @@ import Testing
     app.dual = false
     #expect(!focusRight.perform(in: context))
     #expect(app.active === left)
+}
+
+@Test(arguments: ["a", "ф", "q"])
+@MainActor func recordingUsesTheEnglishKeyRegardlessOfInputLayout(_ input: String) throws {
+    let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .control, timestamp: 0,
+                                            windowNumber: 0, context: nil, characters: input,
+                                            charactersIgnoringModifiers: input, isARepeat: false, keyCode: 0))
+    let binding = try #require(CommandShortcut(recording: event, scope: .menu, showsInMenu: true))
+    #expect(ShortcutAssignment(binding).key == "a")
+    #expect(binding.text == "⌃ A")
 }
 
 @Test @MainActor func copyToPaneUsesTheFocusedSourceAndTheMatchingDestination() async throws {

@@ -40,7 +40,12 @@ enum FileContextMenu {
 
     private static func action(_ command: AppCommand, in context: CommandContext, title: String? = nil) -> NSMenuItem? {
         guard command.canRun(in: context) else { return nil }
-        return PaneMenuAction.item(title ?? command.title(in: context)) { command.perform(in: context) }
+        let item = PaneMenuAction.item(title ?? command.title(in: context)) { command.perform(in: context) }
+        if let binding = command.menuBinding {
+            item.keyEquivalent = binding.keyString
+            item.keyEquivalentModifierMask = binding.menuModifiers
+        }
+        return item
     }
 
     private static func addGroup(_ items: [NSMenuItem], to menu: NSMenu) {

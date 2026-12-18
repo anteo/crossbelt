@@ -221,7 +221,7 @@ struct NetworkListView: View {
 
     private func handleItemKey(_ event: NSEvent, servers: [NetworkServer], gridColumns: Int?) -> Bool {
         guard !event.modifierFlags.contains(.shift), let key = PaneNavigationKey(event) else { return false }
-        if CommandCatalog["connectToServer"].shortcuts.contains(where: { $0.scope == .network && $0.matches(event) }) {
+        if CommandCatalog["connectToServer"].activeShortcuts.contains(where: { $0.scope == .network && $0.matches(event) }) {
             if let selectedServer { connect(selectedServer) }
             return true
         }

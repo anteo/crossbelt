@@ -59,9 +59,11 @@ struct ShortcutsPanel: View {
                         .onTapGesture { selected = g.title }
                 }
                 Spacer(minLength: 0)
-                Text("⌥ ⌘ K to close")
-                    .font(.system(size: 12 * s))
-                    .foregroundStyle(Color.primary.opacity(0.5))
+                Button("Edit Shortcuts…") {
+                    app.settingsPage = .shortcuts
+                    app.showSettings = true
+                }
+                .controlSize(.small)
                 Button { app.showShortcuts = false } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 9 * s, weight: .bold))

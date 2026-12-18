@@ -380,7 +380,7 @@ struct FileTableView: NSViewRepresentable {
                     window?.makeFirstResponder(table)
                     return nil
                 }
-                if event.isPlainTab, let editor = field.currentEditor(), window?.firstResponder === editor {
+                if event.isUnmodifiedTab, let editor = field.currentEditor(), window?.firstResponder === editor {
                     confirmInlineRename(edit, name: editor.string, endFieldEditing: true)
                     return nil
                 }
@@ -1083,12 +1083,13 @@ final class QLTableView: PaneTableView {
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        if window?.firstResponder === self, fileCommands.handleKey(event) { return true }
+        if window?.firstResponder === self,
+           paneFocus.handleShortcut(event, isEditing: qlSource?.renaming == true) || fileCommands.handleKey(event) { return true }
         return super.performKeyEquivalent(with: event)
     }
 
     override func keyDown(with event: NSEvent) {
-        if paneFocus.handleTab(event, isEditing: qlSource?.renaming == true) { return }
+        if paneFocus.handleShortcut(event, isEditing: qlSource?.renaming == true) { return }
         guard qlSource?.isCurrent == true else { return }
         if fileCommands.handleKey(event) { return }
         if event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty {

@@ -3,11 +3,12 @@ import ServiceManagement
 import UniformTypeIdentifiers
 
 enum SettingsPage: String, CaseIterable, Identifiable {
-    case general = "General", appearance = "Appearance", rows = "Rows", window = "Window", sorting = "Sorting", folderAccess = "Folder Access", ai = "AI", about = "About"
+    case general = "General", shortcuts = "Shortcuts", appearance = "Appearance", rows = "Rows", window = "Window", sorting = "Sorting", folderAccess = "Folder Access", ai = "AI", about = "About"
     var id: String { rawValue }
     var symbol: String {
         switch self {
         case .general: "gearshape"
+        case .shortcuts: "command"
         case .appearance: "circle.lefthalf.filled"
         case .rows: "list.bullet"
         case .window: "sidebar.left"
@@ -336,6 +337,8 @@ struct SettingsSheet: View {
         @Bindable var tb = app.toolbarModel
         @Bindable var am = app
         switch page {
+        case .shortcuts:
+            EmptyView()
         case .general:
             group {
                 switchRow("Launch at login", isOn: Binding(
@@ -559,10 +562,14 @@ struct SettingsSheet: View {
             sidebar
             VStack(alignment: .leading, spacing: 16 * s) {
                 Text(page.rawValue).font(.system(size: 22 * s, weight: .semibold))
-                ScrollView(.vertical) {
-                    VStack(alignment: .leading, spacing: 22 * s) { pageContent }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.bottom, 4)
+                if page == .shortcuts {
+                    ShortcutEditor(app: app)
+                } else {
+                    ScrollView(.vertical) {
+                        VStack(alignment: .leading, spacing: 22 * s) { pageContent }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.bottom, 4)
+                    }
                 }
             }
             .padding(26)

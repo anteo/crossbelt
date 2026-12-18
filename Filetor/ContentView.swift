@@ -16,10 +16,10 @@ struct ContentView: View {
     private var windowShortcutAliases: some View {
         let context = CommandContext(app: app)
         return ForEach(CommandCatalog.all) { command in
-            ForEach(command.shortcuts.filter { $0.scope == .window }, id: \.text) { binding in
-                Button(command.title) { command.perform(in: CommandContext(app: app)) }
+            ForEach(command.extraWindowShortcuts, id: \.text) { binding in
+                Button(command.title) { command.perform(in: CommandContext.focused(app)) }
                     .keyboardShortcut(binding.keyboardShortcut)
-                    .disabled(!command.canRun(in: context))
+                    .disabled(app.showSettings || !command.canRun(in: context))
             }
         }
         .opacity(0)

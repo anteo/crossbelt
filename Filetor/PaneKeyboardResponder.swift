@@ -52,7 +52,7 @@ struct PaneKeyboardResponder: NSViewRepresentable {
         }
 
         override func keyDown(with event: NSEvent) {
-            if paneFocus.handleTab(event) { return }
+            if paneFocus.handleShortcut(event) { return }
             if fileCommands.handleKey(event) { return }
             if event.modifierFlags.intersection([.command, .option, .control]).isEmpty,
                paneFocus.canTakeFocus, handle?(event) == true { return }
@@ -60,7 +60,8 @@ struct PaneKeyboardResponder: NSViewRepresentable {
         }
 
         override func performKeyEquivalent(with event: NSEvent) -> Bool {
-            if window?.firstResponder === self, fileCommands.handleKey(event) { return true }
+            if window?.firstResponder === self,
+               paneFocus.handleShortcut(event) || fileCommands.handleKey(event) { return true }
             return super.performKeyEquivalent(with: event)
         }
 
@@ -115,9 +116,9 @@ final class PaneFocus {
         if let app, let pane { app.activate(pane) }
     }
 
-    func handleTab(_ event: NSEvent, isEditing: Bool = false) -> Bool {
+    func handleShortcut(_ event: NSEvent, isEditing: Bool = false) -> Bool {
         guard let app, let pane else { return false }
-        return app.handlePaneTab(event, from: pane, isEditing: isEditing)
+        return app.handlePaneFocusShortcut(event, from: pane, isEditing: isEditing)
     }
 
     func request(in view: NSView) {

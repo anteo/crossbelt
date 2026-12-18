@@ -84,7 +84,7 @@ final class FilePaneCommands: NSObject, QLPreviewPanelDataSource, QLPreviewPanel
 
     func handleKey(_ event: NSEvent) -> Bool {
         guard let command = CommandCatalog.command(for: event, scope: .pane),
-              command.id != "switchPane", command.id != "focusDropStack" else { return false }
+              !command.isPaneFocusCommand else { return false }
         return perform(command.id)
     }
 

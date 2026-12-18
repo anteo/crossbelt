@@ -181,9 +181,14 @@ struct NetworkServerTable: NSViewRepresentable {
             return super.menu(for: event)
         }
 
+        override func performKeyEquivalent(with event: NSEvent) -> Bool {
+            if window?.firstResponder === self, paneFocus.handleShortcut(event) { return true }
+            return super.performKeyEquivalent(with: event)
+        }
+
         override func keyDown(with event: NSEvent) {
-            if paneFocus.handleTab(event) { return }
-            if CommandCatalog["connectToServer"].shortcuts.contains(where: { $0.scope == .network && $0.matches(event) }) {
+            if paneFocus.handleShortcut(event) { return }
+            if CommandCatalog["connectToServer"].activeShortcuts.contains(where: { $0.scope == .network && $0.matches(event) }) {
                 openSelection?()
                 return
             }

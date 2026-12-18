@@ -10,7 +10,7 @@ enum CommandMenuLocation: Equatable {
 }
 
 struct CommandShortcut {
-    enum Scope: Equatable { case menu, window, pane, dropStack, network, system }
+    enum Scope: String, Codable { case menu, window, pane, dropStack, network, system }
 
     let key: KeyEquivalent
     let modifiers: EventModifiers
@@ -30,6 +30,17 @@ struct CommandShortcut {
     }
 
     var keyboardShortcut: KeyboardShortcut { KeyboardShortcut(key, modifiers: modifiers) }
+    var keyString: String { String(key.character) }
+
+    private static let modifierPairs: [(EventModifiers, NSEvent.ModifierFlags)] = [
+        (.command, .command), (.option, .option), (.control, .control), (.shift, .shift)
+    ]
+
+    var menuModifiers: NSEvent.ModifierFlags {
+        Self.modifierPairs.reduce(into: []) { flags, pair in
+            if modifiers.contains(pair.0) { flags.insert(pair.1) }
+        }
+    }
 
     var text: String {
         var parts: [String] = []
@@ -42,18 +53,17 @@ struct CommandShortcut {
             (.delete, "⌫"), (.deleteForward, "⌦"), (.return, "Return"), (.space, "Space"), (.tab, "Tab"),
             (.escape, "Esc"), (.f2, "F2"), (.f5, "F5"), (.f6, "F6"), (.f9, "F9")
         ]
-        parts.append(names.first { $0.0.character == key.character }?.1 ?? String(key.character).uppercased())
+        let value = keyString.unicodeScalars.first?.value ?? 0
+        let function = (0xF704...0xF726).contains(value) ? "F\(value - 0xF703)" : nil
+        parts.append(names.first { $0.0.character == key.character }?.1 ?? function ?? keyString.uppercased())
         return parts.joined(separator: " ")
     }
 
     func matches(_ event: NSEvent) -> Bool {
-        let flags: [(EventModifiers, NSEvent.ModifierFlags)] = [
-            (.command, .command), (.option, .option), (.control, .control), (.shift, .shift)
-        ]
-        guard flags.allSatisfy({ modifiers.contains($0.0) == event.modifierFlags.contains($0.1) }) else { return false }
+        guard Self.modifierPairs.allSatisfy({ modifiers.contains($0.0) == event.modifierFlags.contains($0.1) }) else { return false }
         if keyCodes.contains(event.keyCode) { return true }
         let characters = event.charactersIgnoringModifiers?.lowercased() ?? ""
-        if characters == String(key.character).lowercased() { return true }
+        if characters == keyString.lowercased() { return true }
         return event.keyCode == nonLatinKeyCode && characters.unicodeScalars.contains { !$0.isASCII }
     }
 }
@@ -130,14 +140,32 @@ struct AppCommand: Identifiable {
     var inPalette = true
     var inShortcuts = true
     var toolbar: CommandToolbar? = nil
+    var isMenuSubcommand = false
     var requirement: PaneCommandRequirement = .none
     var isEnabled: (CommandContext) -> Bool = { _ in true }
     var state: ((CommandContext) -> Bool)? = nil
     var displayTitle: ((CommandContext) -> String)? = nil
     var run: ((CommandContext) -> Void)? = nil
 
-    var keys: String { shortcuts.map(\.text).joined(separator: " / ") }
-    var menuBinding: CommandShortcut? { shortcuts.first(where: \.showsInMenu) }
+    var canEditShortcuts: Bool {
+        inShortcuts && run != nil && !["selectAll", "copyToClipboard", "paste", "openWith", "share"].contains(id)
+    }
+
+    var isPaneFocusCommand: Bool { id == "switchPane" || id == "focusDropStack" }
+
+    var activeShortcuts: [CommandShortcut] { ShortcutPreferences.shared.bindings(for: self) }
+    var usesMenuShortcut: Bool { isMenuSubcommand || (menu != nil && id != "convert") }
+    var extraWindowShortcuts: [CommandShortcut] {
+        let menu = usesMenuShortcut ? menuBinding.map { ShortcutAssignment($0) } : nil
+        return activeShortcuts.filter {
+            [.window, .menu].contains($0.scope) && ShortcutAssignment($0) != menu
+        }
+    }
+    var keys: String { activeShortcuts.map(\.text).joined(separator: " / ") }
+    var menuBinding: CommandShortcut? {
+        let bindings = activeShortcuts
+        return bindings.first(where: \.showsInMenu) ?? bindings.first { $0.scope == .window }
+    }
     var menuShortcut: KeyboardShortcut? { menuBinding?.keyboardShortcut }
 
     func title(in context: CommandContext) -> String { displayTitle?(context) ?? title }
@@ -392,7 +420,7 @@ struct AppCommand: Identifiable {
             $0.app.addToDropStack($0.urls.sorted { $0.path < $1.path })
         }),
         .init(id: "removeFromDropStack", title: "Remove from Drop Stack", section: .files,
-              shortcuts: [.init(.delete, [], scope: .pane, keyCodes: [51]), .init(.deleteForward, [], scope: .pane, keyCodes: [117])],
+              shortcuts: [.init(.delete, [], scope: .dropStack, keyCodes: [51]), .init(.deleteForward, [], scope: .dropStack, keyCodes: [117])],
               inPalette: false, isEnabled: { $0.dropStack?.isEmpty == false }, run: { c in
             let removed = Set(c.dropStack ?? [])
             c.app.dropStack.removeAll { removed.contains($0) }
@@ -558,7 +586,7 @@ struct AppCommand: Identifiable {
     }
 
     static func command(for event: NSEvent, scope: CommandShortcut.Scope) -> AppCommand? {
-        all.first { command in command.shortcuts.contains { $0.scope == scope && $0.matches(event) } }
+        all.first { command in command.activeShortcuts.contains { $0.scope == scope && $0.matches(event) } }
     }
 
     private static func viewMode(_ id: String, _ title: String, _ mode: Int, _ symbol: String) -> AppCommand {
@@ -567,7 +595,7 @@ struct AppCommand: Identifiable {
     }
 
     private static func conversion(_ id: String, _ format: String, _ ext: String) -> AppCommand {
-        .init(id: id, title: "Convert Image to \(format)", section: .tools, requirement: .localSelection,
+        .init(id: id, title: "Convert Image to \(format)", section: .tools, isMenuSubcommand: true, requirement: .localSelection,
               isEnabled: { image($0) && (format != "WebP" || FileTools.canWriteWebP) }, run: {
             $0.app.convertImages($0.urls, format: format.lowercased(), ext: ext)
         })

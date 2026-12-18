@@ -22,7 +22,7 @@ struct DropStackList: NSViewRepresentable {
     final class StackTable: NSTableView {
         var onDelete: (() -> Void)?
         var commandSelection: (() -> [URL])?
-        var onTab: (() -> Bool)?
+        var focusFilePane: (() -> Bool)?
         var selectStack: (() -> Void)?
         var onFocusChange: ((Bool) -> Void)?
 
@@ -50,14 +50,23 @@ struct DropStackList: NSViewRepresentable {
             else { super.selectAll(sender) }
         }
 
+        override func performKeyEquivalent(with event: NSEvent) -> Bool {
+            if window?.firstResponder === self, handleFilePaneFocus(event) { return true }
+            return super.performKeyEquivalent(with: event)
+        }
+
         override func keyDown(with event: NSEvent) {
-            if CommandCatalog["focusActivePane"].shortcuts.contains(where: { $0.matches(event) }),
-               event.isARepeat || onTab?() == true { return }
-            if CommandCatalog["removeFromDropStack"].shortcuts.contains(where: { $0.matches(event) }) {
+            if handleFilePaneFocus(event) { return }
+            if CommandCatalog["removeFromDropStack"].activeShortcuts.contains(where: { $0.matches(event) }) {
                 onDelete?()
                 return
             }
             super.keyDown(with: event)
+        }
+
+        private func handleFilePaneFocus(_ event: NSEvent) -> Bool {
+            CommandCatalog["focusActivePane"].activeShortcuts.contains { $0.matches(event) }
+                && (event.isARepeat || focusFilePane?() == true)
         }
     }
 
@@ -84,7 +93,7 @@ struct DropStackList: NSViewRepresentable {
         table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
         table.commandSelection = { [weak c] in c?.selectedURLs ?? [] }
         table.onDelete = { [weak c] in c?.removeSelected() }
-        table.onTab = { [weak c] in
+        table.focusFilePane = { [weak c] in
             guard let c else { return false }
             return CommandCatalog["focusActivePane"].perform(in: CommandContext(app: c.parent.app, dropStack: c.selectedURLs))
         }
