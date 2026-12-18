@@ -50,7 +50,8 @@ import SwiftUI
     let switchPane = CommandCatalog["switchPane"]
     let focusDropStack = CommandCatalog["focusDropStack"]
     let focusFilePane = CommandCatalog["focusActivePane"]
-    #expect([switchPane, focusDropStack, focusFilePane].allSatisfy(\.canEditShortcuts))
+    let canEditFocusShortcuts = [switchPane, focusDropStack, focusFilePane].allSatisfy(\.canEditShortcuts)
+    #expect(canEditFocusShortcuts)
 
     preferences.set([ShortcutAssignment(CommandShortcut("j", .control, scope: .pane))], for: switchPane)
     #expect(preferences.bindings(for: switchPane).map(\.text) == ["⌃ J"])
