@@ -340,25 +340,50 @@ struct SidebarView: View {
         .task(id: tick) { await refreshMountedDevices() }
     }
 
-    private func sectionHeader(_ title: String) -> some View {
+    private func sectionHeader(_ title: String, addCommand: AppCommand? = nil) -> some View {
         HStack(spacing: 4) {
-            Text(title)
-                .font(.system(size: 11.5 * s, weight: .semibold))
-            Image(systemName: isCollapsed(title) ? "chevron.right" : "chevron.down")
-                .font(.system(size: 8 * s, weight: .bold))
-            Spacer(minLength: 0)
+            Button {
+                withAnimation(.easeInOut(duration: 0.15)) { toggleCollapsed(title) }
+            } label: {
+                HStack(spacing: 4) {
+                    Text(title)
+                        .font(.system(size: 11.5 * s, weight: .semibold))
+                    Image(systemName: isCollapsed(title) ? "chevron.right" : "chevron.down")
+                        .font(.system(size: 8 * s, weight: .bold))
+                        .accessibilityHidden(true)
+                    Spacer(minLength: 0)
+                }
+                .frame(minHeight: addCommand == nil ? 0 : 18 * s)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text(isCollapsed(title) ? "Expand \(title)" : "Collapse \(title)"))
             if hoveredHeader == title && title != "Locations" {
-                Text("Hide")
+                Button("Hide") { setHidden(title, true) }
+                    .buttonStyle(.plain)
                     .font(.system(size: 11.5 * s))
-                    .onTapGesture { setHidden(title, true) }
+                    .modifier(SidebarHeaderActionHover())
                     .help("Hide \(title) from the sidebar. Show it again with a right-click in the sidebar.")
             }
+            if let addCommand {
+                let context = CommandContext(app: app)
+                Button { addCommand.perform(in: context) } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 12.5 * s))
+                        .frame(width: 18 * s, height: 18 * s)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .modifier(SidebarHeaderActionHover())
+                .disabled(!addCommand.canRun(in: context))
+                .accessibilityLabel(Text(addCommand.title))
+                .help(addCommand.title)
+            }
         }
-        .foregroundStyle(Color.primary.opacity(0.4))
+        .foregroundStyle(Color.secondary)
         .padding(.horizontal, 8)
         .padding(.bottom, 2 * s)
         .contentShape(Rectangle())
-        .onTapGesture { withAnimation(.easeInOut(duration: 0.15)) { toggleCollapsed(title) } }
         .onHover { hoveredHeader = $0 ? title : (hoveredHeader == title ? nil : hoveredHeader) }
         .onDrag {
             draggingSection = title
@@ -434,20 +459,8 @@ struct SidebarView: View {
     private var searchesSection: some View {
         let store = SavedSearchStore.shared
         return VStack(alignment: .leading, spacing: 2 * s) {
-            sectionHeader("Searches")
+            sectionHeader("Searches", addCommand: CommandCatalog["savedSearch"])
             if !isCollapsed("Searches") {
-                HStack(spacing: 8 * s) {
-                    Image(systemName: "plus")
-                        .font(.system(size: 12.5 * s))
-                        .foregroundStyle(Color.filetor)
-                        .frame(width: 20 * s)
-                    Text("New Saved Search…").font(.system(size: 13 * s))
-                    Spacer(minLength: 0)
-                }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 5 * s)
-                .contentShape(Rectangle())
-                .onTapGesture { CommandCatalog["savedSearch"].perform(in: CommandContext(app: app)) }
                 ForEach(store.items) { search in
                     let on = app.active.savedSearchID == search.id
                     HStack(spacing: 8 * s) {
@@ -595,6 +608,17 @@ struct SidebarView: View {
             Button("Clear") { CommandCatalog["clearDropStack"].perform(in: CommandContext(app: app)) }
         }
         .buttonStyle(.plain)
+    }
+}
+
+private struct SidebarHeaderActionHover: ViewModifier {
+    @Environment(\.isEnabled) private var isEnabled
+    @State private var hovered = false
+
+    func body(content: Content) -> some View {
+        content
+            .foregroundStyle(hovered && isEnabled ? Color.primary : Color.secondary)
+            .onHover { hovered = $0 }
     }
 }
 
