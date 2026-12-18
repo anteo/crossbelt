@@ -270,7 +270,7 @@ nonisolated final class S3FileSystem: RemoteFileEditor, Sendable {
         let encoded = field(result, "EncodingType") == "url"
         func decode(_ value: String?) -> String? {
             guard let value else { return nil }
-            return encoded ? value.removingPercentEncoding : value
+            return encoded ? value.replacingOccurrences(of: "+", with: " ").removingPercentEncoding : value
         }
         let prefixes = children(result, "CommonPrefixes").compactMap { decode(field($0, "Prefix")) }
         let objects = children(result, "Contents").compactMap { element -> Listing.Object? in

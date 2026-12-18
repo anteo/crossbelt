@@ -4,6 +4,22 @@ import Testing
 @testable import Filetor
 
 struct S3FileSystemTests {
+    @Test func listingDecodesSpacesWithoutLosingLiteralPlusSigns() async throws {
+        let host = "names.s3.example.invalid"
+        let provider = try makeS3Provider(host: host)
+        let listing = try #require(try await provider.list(FileReference(provider.root), hidden: true, unlessUnchanged: nil))
+        #expect(Set(listing.items.map(\.name)) == ["untitled file.txt", "a+b.txt", "escaped space.txt", "my folder", "raw"])
+        for item in listing.items where !item.isDirectory {
+            _ = try await provider.item(item.reference)
+        }
+        let raw = provider.root.appending(path: "raw", directoryHint: .isDirectory)
+        let rawListing = try #require(try await provider.list(FileReference(raw), hidden: true, unlessUnchanged: nil))
+        #expect(rawListing.items.map(\.name) == ["raw+plus.txt"])
+        let paths = S3StubProtocol.log.requests(for: host).filter { $0.httpMethod == "HEAD" }
+            .compactMap { $0.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false)?.percentEncodedPath } }
+        #expect(Set(paths) == ["/test-bucket/untitled%20file.txt", "/test-bucket/a%2Bb.txt", "/test-bucket/escaped%20space.txt"])
+    }
+
     @Test func openStagesTheObjectAndSavesAgainstItsETag() async throws {
         let provider = try makeS3Provider()
         let systems = FileSystems(additional: [provider])
@@ -66,27 +82,45 @@ struct S3FileSystemTests {
     }
 }
 
-private func makeS3Provider() throws -> S3FileSystem {
+private func makeS3Provider(host: String = "s3.example.invalid") throws -> S3FileSystem {
     let configuration = URLSessionConfiguration.ephemeral
     configuration.protocolClasses = [S3StubProtocol.self]
     return try S3FileSystem(connection: .init(kind: .s3, bucket: "test-bucket", pathStyle: true),
                             credentials: .init(accessKey: "test", password: "test"),
-                            endpoint: URL(string: "https://s3.example.invalid")!, configuration: configuration)
+                            endpoint: URL(string: "https://\(host)")!, configuration: configuration)
+}
+
+private final class S3RequestLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var entries: [String: [URLRequest]] = [:]
+
+    func record(_ request: URLRequest, host: String) {
+        lock.withLock { entries[host, default: []].append(request) }
+    }
+
+    func requests(for host: String) -> [URLRequest] {
+        lock.withLock { entries[host] ?? [] }
+    }
 }
 
 private final class S3StubProtocol: URLProtocol, @unchecked Sendable {
     static let originalETag = "\"original\""
     static let editedETag = "\"edited\""
+    static let log = S3RequestLog()
 
-    override class func canInit(with request: URLRequest) -> Bool { request.url?.host == "s3.example.invalid" }
+    override class func canInit(with request: URLRequest) -> Bool {
+        guard let host = request.url?.host else { return false }
+        return host == "s3.example.invalid" || host.hasSuffix(".s3.example.invalid")
+    }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func stopLoading() {}
 
     override func startLoading() {
-        guard let url = request.url, url.pathComponents.dropFirst().first == "test-bucket" else {
+        guard let url = request.url, let host = url.host, url.pathComponents.dropFirst().first == "test-bucket" else {
             client?.urlProtocol(self, didFailWithError: URLError(.badURL))
             return
         }
+        Self.log.record(request, host: host)
         let etag = request.value(forHTTPHeaderField: "If-Match")
         let serverETag = url.lastPathComponent == "changed.txt" ? Self.editedETag : Self.originalETag
         var status = 200
@@ -96,7 +130,11 @@ private final class S3StubProtocol: URLProtocol, @unchecked Sendable {
         case "HEAD":
             if url.lastPathComponent == "unverified.txt" { headers.removeValue(forKey: "ETag") }
         case "GET":
-            body = Data("original".utf8)
+            if let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems {
+                (status, body) = Self.listing(query)
+            } else {
+                body = Data("original".utf8)
+            }
             headers["Content-Length"] = String(body.count)
         case "PUT":
             let digest = SHA256.hash(data: Data("edited".utf8)).map { String(format: "%02x", $0) }.joined()
@@ -111,5 +149,24 @@ private final class S3StubProtocol: URLProtocol, @unchecked Sendable {
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         if !body.isEmpty { client?.urlProtocol(self, didLoad: body) }
         client?.urlProtocolDidFinishLoading(self)
+    }
+
+    private static func listing(_ query: [URLQueryItem]) -> (Int, Data) {
+        let prefix = query.first(where: { $0.name == "prefix" })?.value
+        func object(_ key: String, etag: String = originalETag) -> String {
+            "<Contents><Key>\(key)</Key><ETag>\(etag)</ETag><Size>1</Size></Contents>"
+        }
+        let payload: String
+        let encoding = prefix == "raw/" ? "" : "<EncodingType>url</EncodingType>"
+        switch prefix {
+        case "":
+            payload = object("untitled+file.txt") + object("a%2Bb.txt") + object("escaped%20space.txt")
+                + "<CommonPrefixes><Prefix>my+folder%2F</Prefix></CommonPrefixes><CommonPrefixes><Prefix>raw%2F</Prefix></CommonPrefixes>"
+        case "raw/":
+            payload = object("raw/raw+plus.txt")
+        default:
+            return (400, Data())
+        }
+        return (200, Data("<ListBucketResult>\(encoding)\(payload)</ListBucketResult>".utf8))
     }
 }
