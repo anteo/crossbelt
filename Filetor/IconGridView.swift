@@ -258,7 +258,11 @@ struct PaneFileIcon: View {
 
     private func load(tint: FolderTint) async {
         guard url.isFileURL else {
-            image = item.map { FileTableView.Coordinator.rowIcon(for: $0) }
+            if themedFolders, item?.isDirectory != false {
+                image = ThemedFolderIcon.image(.plain, side: side, glyph: false, tint: tint)
+            } else {
+                image = item.map { FileTableView.Coordinator.rowIcon(for: $0) }
+            }
             return
         }
         if themedFolders {

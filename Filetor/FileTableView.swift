@@ -487,7 +487,12 @@ struct FileTableView: NSViewRepresentable {
         }
 
         private func loadRowIcon(for item: FileItem, into icon: NSImageView) {
-            guard item.url.isFileURL else { return }
+            guard item.url.isFileURL else {
+                if parent.themed, item.isDirectory {
+                    icon.image = ThemedFolderIcon.image(.plain, side: iconSide, glyph: false, tint: parent.tint)
+                }
+                return
+            }
             let themed = parent.themed
             let tint = parent.tint
             let side = iconSide
