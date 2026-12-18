@@ -20,6 +20,54 @@ struct S3FileSystemTests {
         #expect(Set(paths) == ["/test-bucket/untitled%20file.txt", "/test-bucket/a%2Bb.txt", "/test-bucket/escaped%20space.txt"])
     }
 
+    @Test func renameCopiesOnTheServerBeforeDeletingTheOriginal() async throws {
+        let host = "rename.s3.example.invalid"
+        let provider = try makeS3Provider(host: host)
+        let systems = FileSystems(additional: [provider])
+        let source = provider.root.appending(path: "old+ name.txt", directoryHint: .notDirectory)
+        #expect(systems.allows(.rename, at: source))
+        _ = try await systems.rename([(source, "new+ name.txt")])
+
+        let requests = S3StubProtocol.log.requests(for: host)
+        #expect(requests.compactMap(\.httpMethod) == ["HEAD", "HEAD", "PUT", "DELETE"])
+        let copy = try #require(requests.first(where: { $0.httpMethod == "PUT" }))
+        #expect(copy.url?.lastPathComponent == "new+ name.txt")
+        #expect(copy.value(forHTTPHeaderField: "x-amz-copy-source") == "/test-bucket/old%2B%20name.txt")
+        #expect(copy.value(forHTTPHeaderField: "x-amz-copy-source-if-match") == S3StubProtocol.originalETag)
+        #expect(copy.value(forHTTPHeaderField: "If-None-Match") == "*")
+        let delete = requests.last
+        #expect(delete?.url?.lastPathComponent == "old+ name.txt")
+        #expect(delete?.value(forHTTPHeaderField: "If-Match") == S3StubProtocol.originalETag)
+    }
+
+    @Test func renameLeavesTheOriginalWhenTheDestinationExistsOrTheCopyFails() async throws {
+        let host = "rename-refused.s3.example.invalid"
+        let provider = try makeS3Provider(host: host)
+        let systems = FileSystems(additional: [provider])
+        let source = provider.root.appending(path: "old+ name.txt", directoryHint: .notDirectory)
+        let collision = await #expect(throws: CocoaError.self) {
+            try await systems.rename([(source, "existing.txt")])
+        }
+        #expect(collision?.code == .fileWriteFileExists)
+        #expect(S3StubProtocol.log.requests(for: host).compactMap(\.httpMethod) == ["HEAD", "HEAD"])
+
+        let failedCopy = await #expect(throws: ConnectionError.self) {
+            try await systems.rename([(source, "copy-error.txt")])
+        }
+        #expect(failedCopy?.message == "Copy failed on the server.")
+        #expect(S3StubProtocol.log.requests(for: host).last?.httpMethod == "PUT")
+    }
+
+    @Test func renameReportsTheNewNameWhenDeletionOfTheOriginalFails() async throws {
+        let provider = try makeS3Provider()
+        let systems = FileSystems(additional: [provider])
+        let source = provider.root.appending(path: "blocked-deletion.txt", directoryHint: .notDirectory)
+        let error = await #expect(throws: PartialTransferError.self) {
+            try await systems.rename([(source, "new+ name.txt")])
+        }
+        #expect(error?.message.contains("Copied to \"new+ name.txt\"") == true)
+    }
+
     @Test func openStagesTheObjectAndSavesAgainstItsETag() async throws {
         let provider = try makeS3Provider()
         let systems = FileSystems(additional: [provider])
@@ -61,6 +109,7 @@ struct S3FileSystemTests {
         #expect(systems.canDeleteWithoutTrash(files))
         #expect(!systems.allows(.delete, at: provider.root))
         #expect(!systems.allows(.delete, at: folder))
+        #expect(!systems.allows(.rename, at: folder))
 
         for file in files {
             let snapshot = try await systems.snapshot(file, for: .delete)
@@ -129,6 +178,7 @@ private final class S3StubProtocol: URLProtocol, @unchecked Sendable {
         switch request.httpMethod {
         case "HEAD":
             if url.lastPathComponent == "unverified.txt" { headers.removeValue(forKey: "ETag") }
+            if ["new+ name.txt", "copy-error.txt"].contains(url.lastPathComponent) { status = 404 }
         case "GET":
             if let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems {
                 (status, body) = Self.listing(query)
@@ -136,12 +186,21 @@ private final class S3StubProtocol: URLProtocol, @unchecked Sendable {
                 body = Data("original".utf8)
             }
             headers["Content-Length"] = String(body.count)
+        case "PUT" where request.value(forHTTPHeaderField: "x-amz-copy-source") != nil:
+            let xml = url.lastPathComponent == "copy-error.txt"
+                ? "<Error><Code>InternalError</Code><Message>Copy failed on the server.</Message></Error>"
+                : "<CopyObjectResult><ETag>\(Self.editedETag)</ETag></CopyObjectResult>"
+            body = Data(xml.utf8)
         case "PUT":
             let digest = SHA256.hash(data: Data("edited".utf8)).map { String(format: "%02x", $0) }.joined()
             if etag != serverETag || request.value(forHTTPHeaderField: "X-Amz-Content-Sha256") != digest { status = 412 }
             headers["ETag"] = Self.editedETag
         case "DELETE":
-            status = etag == nil || etag == serverETag ? 204 : 412
+            if url.lastPathComponent == "blocked-deletion.txt" {
+                status = 403
+            } else {
+                status = etag == nil || etag == serverETag ? 204 : 412
+            }
         default:
             status = 405
         }

@@ -41,7 +41,7 @@ nonisolated final class S3FileSystem: RemoteFileEditor, Sendable {
 
     func capabilities(at reference: FileReference) -> Set<FileOperation> {
         if reference.url.hasDirectoryPath { return [.list, .read, .write, .createFile, .createDirectory, .copy] }
-        return [.read, .copy, .delete]
+        return [.read, .copy, .rename, .delete]
     }
 
     func connect() async throws {
@@ -162,6 +162,48 @@ nonisolated final class S3FileSystem: RemoteFileEditor, Sendable {
                              headers: ["if-match": etag], reportBytes: reportBytes)
     }
 
+    func rename(_ pairs: [(URL, String)]) async throws -> FileUndoWork? {
+        guard let (url, name) = pairs.first else { return nil }
+        guard pairs.count == 1, !url.hasDirectoryPath, !FileReference(url).sameLocation(as: root) else {
+            throw CocoaError(.featureUnsupported)
+        }
+        guard SavedConnection.validSegment(name) else { throw CocoaError(.fileWriteInvalidFileName) }
+        let source = FileReference(url)
+        let sourceKey = try key(source)
+        let target = FileReference(source.parentDirectory.appending(path: name, directoryHint: .notDirectory))
+        let targetKey = try key(target)
+        guard !targetKey.utf8.elementsEqual(sourceKey.utf8) else { return nil }
+
+        let snapshot = try await snapshot(source)
+        let etag = try Self.requireETag(snapshot.version)
+        let (_, targetResponse) = try await session.data(for: signed("HEAD", key: targetKey))
+        if (targetResponse as? HTTPURLResponse)?.statusCode != 404 {
+            _ = try Self.checked(targetResponse)
+            throw CocoaError(.fileWriteFileExists)
+        }
+        let headers = ["x-amz-copy-source": Self.encode("/\(bucket)/\(sourceKey)", keepingSlash: true),
+                       "x-amz-copy-source-if-match": etag, "if-none-match": "*"]
+        let (data, response) = try await session.data(for: signed("PUT", key: targetKey, extraHeaders: headers))
+        if let status = (response as? HTTPURLResponse)?.statusCode, [409, 412].contains(status) {
+            throw ConnectionError("The S3 object changed or the new name is already in use.")
+        }
+        _ = try Self.checked(response)
+        // CopyObject can return an error in the body of an HTTP 200 response.
+        let document = try XMLDocument(data: data, options: [.nodeLoadExternalEntitiesNever])
+        guard let result = document.rootElement(), (result.localName ?? result.name) == "CopyObjectResult",
+              Self.element("ETag", in: result)?.stringValue?.isEmpty == false else {
+            let detail = document.rootElement().flatMap { Self.element("Message", in: $0)?.stringValue }
+            throw ConnectionError(detail ?? "The S3 endpoint did not confirm the copy.")
+        }
+        do {
+            try Task.checkCancellation()
+            try await delete(snapshot)
+        } catch {
+            throw PartialTransferError(message: "Copied to \"\(name)\". Deletion of the original could not be confirmed. \(error.localizedDescription)")
+        }
+        return nil
+    }
+
     func snapshot(_ reference: FileReference) async throws -> FileMutationItem {
         guard !reference.url.hasDirectoryPath, !reference.sameLocation(as: root) else { throw CocoaError(.fileWriteNoPermission) }
         let snapshot = try await replacementSnapshot(reference)
@@ -248,6 +290,10 @@ nonisolated final class S3FileSystem: RemoteFileEditor, Sendable {
         let prefixes: [String]
         let objects: [Object]
         let cursor: String?
+    }
+
+    private static func element(_ name: String, in element: XMLElement) -> XMLElement? {
+        element.elements(forName: name).first ?? element.elements(forLocalName: name, uri: element.uri).first
     }
 
     private func page(prefix: String, cursor: String? = nil, limit: Int? = nil) async throws -> Listing {
