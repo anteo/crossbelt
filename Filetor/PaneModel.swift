@@ -207,6 +207,10 @@ final class PaneModel: Identifiable {
         restartSearch()
     }
 
+    var canClearSearch: Bool {
+        isFolderLocation && (savedSearchID != nil || !searchText.isEmpty || !currentSearch.isEmpty || aiAsking || aiMessage != nil)
+    }
+
     func clearSearch() {
         if savedSearchID != nil && filter.isEmpty {
             clearTag()
@@ -276,7 +280,7 @@ final class PaneModel: Identifiable {
 
     var canGoBack: Bool { location.canGoBack }
     var canGoForward: Bool { location.canGoForward }
-    var canGoUp: Bool { location.canGoUp(in: self) }
+    var canGoUp: Bool { canClearSearch || location.canGoUp(in: self) }
 
     private func visibleRootFiles(ordered shouldSort: Bool) -> [FileItem] {
         let visible: [FileItem]
@@ -426,7 +430,10 @@ final class PaneModel: Identifiable {
 
     func goBack() { location.goBack(in: self) }
     func goForward() { location.goForward(in: self) }
-    func goUp() { location.goUp(in: self) }
+    func goUp() {
+        if canClearSearch { clearSearch() }
+        else { location.goUp(in: self) }
+    }
     func reloadCurrentLocation() { location.reload(in: self) }
 
     func fileSystemClosed(at root: URL, backedBy backingItem: URL?) {

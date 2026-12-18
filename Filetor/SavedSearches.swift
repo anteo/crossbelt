@@ -844,7 +844,8 @@ struct SearchOptionsPopover: View {
             HStack {
                 Button("Clear") {
                     pane.clearSearch()
-                    draft = pane.currentSearch
+                    close()
+                    app.focusContent(of: pane)
                 }
                 .tint(Color.primary)
                 Spacer()

@@ -609,11 +609,19 @@ private final class PaneBackgroundRows: NSObject, NSTableViewDataSource, NSTable
     try #require(folderSearchFinished)
     #expect(pane.visibleFiles().map(\.name) == ["first.png"])
 
-    pane.clearSearch()
+    let context = CommandContext(app: app, sourcePane: pane)
+    let exitedSearch = CommandCatalog["enclosing"].perform(in: context)
+    #expect(exitedSearch)
+    #expect(pane.currentURL == root)
+    #expect(pane.currentSearch.isEmpty)
+
     pane.filter = "first"
     #expect(pane.fileContent == .folder)
     #expect(pane.displayedSearch?.chips == ["Name: first"])
     #expect(pane.displayedSearch?.scopeDescription(relativeTo: root) == nil)
+    let clearedSearch = CommandCatalog["clearSearch"].perform(in: context)
+    #expect(clearedSearch)
+    #expect(pane.currentSearch.isEmpty)
 }
 
 @Test @MainActor func anExistingPaneCanOpenANewProviderWithItsOwnIdentity() async throws {
