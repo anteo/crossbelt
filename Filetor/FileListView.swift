@@ -280,9 +280,15 @@ struct SearchSummaryBar: View {
                         Text(message).foregroundStyle(.secondary)
                     }
                     Spacer(minLength: 0)
-                    Button("Clear") { pane.clearSearch() }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(Color.filetor)
+                    Button { pane.clearSearch() } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .frame(width: rowHeight, height: rowHeight)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel("Clear Search")
+                    .help("Clear Search")
                 }
                 .font(.system(size: 12.5 * scale))
                 .frame(minHeight: rowHeight)

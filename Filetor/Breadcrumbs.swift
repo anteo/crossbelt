@@ -161,6 +161,7 @@ struct FolderPaneHeader: View {
                 .accessibilityHidden(true)
             Button("Stop") { command.perform(in: context) }
                 .controlSize(.mini)
+                .tint(Color.primary)
                 .accessibilityLabel(Text(command.title))
                 .disabled(!command.canRun(in: context))
         }
