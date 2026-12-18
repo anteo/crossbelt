@@ -15,7 +15,7 @@ nonisolated struct ConnectionDiagnostic: LocalizedError {
     var errorDescription: String? { summary }
 
     var report: String {
-        var lines = ["Filetor connection diagnostics", "Protocol: \(kind.title)", "Stage: \(stage)"]
+        var lines = ["Filetor+ connection diagnostics", "Protocol: \(kind.title)", "Stage: \(stage)"]
         if let port { lines.append("Port: \(port)") }
         lines += ["Cause: \(reason)", summary]
         return lines.joined(separator: "\n")

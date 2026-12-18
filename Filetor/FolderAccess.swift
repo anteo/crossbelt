@@ -85,8 +85,8 @@ struct FolderAccessBox: View {
 
     private var detail: String {
         switch status {
-        case .on: return "Filetor can open all folders without asking."
-        case .lost: return "Filetor had Full Disk Access, but macOS drops it after an update."
+        case .on: return "Filetor+ can open all folders without asking."
+        case .lost: return "Filetor+ had Full Disk Access, but macOS drops it after an update."
         case .off: return "Full Disk Access stops the prompts for Desktop, Documents, Downloads, external and network disks."
         }
     }
@@ -94,8 +94,8 @@ struct FolderAccessBox: View {
     private var action: String? {
         switch status {
         case .on: return nil
-        case .lost: return "Open Privacy Settings, remove Filetor from the list, drag Filetor.app in again and restart Filetor."
-        case .off: return "Open Privacy Settings, drag Filetor.app into the list and restart Filetor."
+        case .lost: return "Open Privacy Settings, remove Filetor+ from the list, drag Filetor+.app in again and restart Filetor+."
+        case .off: return "Open Privacy Settings, drag Filetor+.app into the list and restart Filetor+."
         }
     }
 }
@@ -109,9 +109,9 @@ struct FolderAccessPrompt: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12 * s) {
             Text("Allow access to your folders").font(.system(size: 22 * s))
-            Text("macOS asks for permission every time Filetor opens Desktop, Documents, Downloads, an external disk or a network disk.")
-            Text("To stop the prompts, add Filetor to **Full Disk Access**: click Open Privacy Settings, drag Filetor.app into the list and restart Filetor.")
-            Text("Filetor does not send anything anywhere. You can change this later in Settings, under Folder access.")
+            Text("macOS asks for permission every time Filetor+ opens Desktop, Documents, Downloads, an external disk or a network disk.")
+            Text("To stop the prompts, add Filetor+ to **Full Disk Access**: click Open Privacy Settings, drag Filetor+.app into the list and restart Filetor+.")
+            Text("Filetor+ does not send anything anywhere. You can change this later in Settings, under Folder access.")
                 .foregroundStyle(.secondary)
             HStack(spacing: 12) {
                 Spacer()

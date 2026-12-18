@@ -25,7 +25,7 @@ final class SpeechInput {
             let authorized = await Self.authorized()
             guard startRequest == request else { return }
             guard authorized else {
-                onFailure("Allow Microphone and Speech Recognition for Filetor in System Settings > Privacy & Security.")
+                onFailure("Allow Microphone and Speech Recognition for Filetor+ in System Settings > Privacy & Security.")
                 return
             }
             begin(onText: onText, onFailure: onFailure)

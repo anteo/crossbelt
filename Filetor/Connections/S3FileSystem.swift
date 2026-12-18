@@ -63,17 +63,17 @@ nonisolated final class S3FileSystem: RemoteFileEditor, Sendable {
             } else if let urlError = error as? URLError {
                 let summary: String
                 switch urlError.code {
-                case .cannotFindHost, .dnsLookupFailed: summary = "Filetor couldn’t resolve the S3 endpoint."
+                case .cannotFindHost, .dnsLookupFailed: summary = "Filetor+ couldn’t resolve the S3 endpoint."
                 case .timedOut: summary = "The S3 endpoint took too long to respond."
                 case .secureConnectionFailed, .serverCertificateUntrusted, .serverCertificateHasUnknownRoot,
                      .serverCertificateHasBadDate, .serverCertificateNotYetValid:
                     summary = "The TLS connection to the S3 endpoint failed."
-                default: summary = "Filetor couldn’t reach the S3 endpoint."
+                default: summary = "Filetor+ couldn’t reach the S3 endpoint."
                 }
                 diagnostic = ConnectionDiagnostic(kind: .s3, stage: "HTTP connection", summary: summary,
                                                   reason: ConnectionDiagnostic.errorCode(urlError), port: port)
             } else {
-                diagnostic = ConnectionDiagnostic(kind: .s3, stage: "List bucket", summary: "Filetor couldn’t read the S3 bucket listing.",
+                diagnostic = ConnectionDiagnostic(kind: .s3, stage: "List bucket", summary: "Filetor+ couldn’t read the S3 bucket listing.",
                                                   reason: ConnectionDiagnostic.errorCode(error), port: port)
             }
             throw diagnostic.recorded()

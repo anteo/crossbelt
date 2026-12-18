@@ -279,7 +279,7 @@ struct SettingsSheet: View {
 
     private var aboutLine: String {
         let copyright = Bundle.main.infoDictionary?["NSHumanReadableCopyright"] as? String ?? ""
-        return "Filetor \(app.updater.installed)" + (copyright.isEmpty ? "" : " · \(copyright)")
+        return "Filetor+ \(app.updater.installed)" + (copyright.isEmpty ? "" : " · \(copyright)")
     }
 
     // MARK: Pages
@@ -407,7 +407,7 @@ struct SettingsSheet: View {
                 row("Style", last: !themedFolders) {
                     HStack(spacing: 10) {
                         folderCard("Finder", "The Mac's own folder", NSWorkspace.shared.icon(for: .folder), selected: !themedFolders) { themedFolders = false }
-                        folderCard("Glass", "Filetor's themed folders", ThemedFolderIcon.image(.plain, side: 44, glyph: false), selected: themedFolders) { themedFolders = true }
+                        folderCard("Glass", "Filetor+'s themed folders", ThemedFolderIcon.image(.plain, side: 44, glyph: false), selected: themedFolders) { themedFolders = true }
                     }
                 }
                 if themedFolders {

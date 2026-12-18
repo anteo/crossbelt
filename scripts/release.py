@@ -6,11 +6,12 @@ import subprocess
 from pathlib import Path
 
 
-REPO = "anteo/filetor"
+APP_NAME = "Filetor+"
+REPO = "anteo/filetor-plus"
 GITHUB = f"https://github.com/{REPO}"
 PROJECT = Path("Filetor.xcodeproj/project.xcproj")
-APP_INFO = Path("build/Build/Products/Release/Filetor.app/Contents/Info.plist")
-ARCHIVE = Path("build/Filetor.zip")
+APP_INFO = Path(f"build/Build/Products/Release/{APP_NAME}.app/Contents/Info.plist")
+ARCHIVE = Path(f"build/{APP_NAME}.zip")
 BUILD_SETTING = re.compile(r'(?m)^([ \t]*"CURRENT_PROJECT_VERSION": ")[0-9]+(",)$')
 
 
@@ -90,13 +91,14 @@ def release():
     version = setting(project, "MARKETING_VERSION", r"[0-9]+\.[0-9]+\.[0-9]+")
     previous_build = int(setting(project, "CURRENT_PROJECT_VERSION", r"[0-9]+"))
     subject = output("git", "log", "-1", "--format=%s", head)
-    resuming = subject == f"chore(release): prepare Filetor {version}+{previous_build}"
+    resuming = subject == f"chore(release): prepare {APP_NAME} {version}+{previous_build}"
     tag_prefix = f"v{version}+"
     used_builds = output("git", "tag", "--list", f"{tag_prefix}*").splitlines()
     used_numbers = [int(tag[len(tag_prefix):]) for tag in used_builds if tag[len(tag_prefix):].isdigit()]
     build = previous_build if resuming else max([previous_build, *used_numbers]) + 1
-    title = f"{version}+{build}"
-    tag = f"v{title}"
+    release_version = f"{version}+{build}"
+    title = f"{APP_NAME} {release_version}"
+    tag = f"v{release_version}"
     existing_tag = output("git", "tag", "--list", tag)
     if existing_tag and (not resuming or output("git", "rev-parse", f"{tag}^{{commit}}") != head):
         raise SystemExit(f"{tag} already points to another release. Update local before retrying.")
@@ -124,7 +126,7 @@ def release():
         updated = BUILD_SETTING.sub(rf"\g<1>{build}\2", project)
         PROJECT.write_text(updated, encoding="utf-8")
         try:
-            run("git", "commit", "--only", "-m", f"chore(release): prepare Filetor {title}", "--", str(PROJECT))
+            run("git", "commit", "--only", "-m", f"chore(release): prepare {title}", "--", str(PROJECT))
         except (subprocess.CalledProcessError, KeyboardInterrupt):
             if output("git", "rev-parse", "HEAD") == head and PROJECT.read_text(encoding="utf-8") == updated:
                 PROJECT.write_text(project, encoding="utf-8")
@@ -132,7 +134,7 @@ def release():
         head = output("git", "rev-parse", "HEAD")
 
     if not existing_tag:
-        run("git", "tag", "-a", tag, head, "-m", title)
+        run("git", "tag", "-a", tag, head, "-m", release_version)
     run("git", "push", "--atomic", "origin", f"{head}:refs/heads/local", f"refs/tags/{tag}")
 
     if not existing_release:
@@ -149,7 +151,7 @@ if __name__ == "__main__":
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            raise SystemExit("A Filetor release is already running.")
+            raise SystemExit(f"A {APP_NAME} release is already running.")
         try:
             release()
         except subprocess.CalledProcessError as error:

@@ -388,7 +388,7 @@ final class NetworkBrowser: NSObject, NetServiceBrowserDelegate, NetServiceDeleg
     }
 
     nonisolated private static func bonjourFailure(_ kind: ConnectionKind) -> ConnectionDiagnostic {
-        ConnectionDiagnostic(kind: kind, stage: "Resolve Bonjour service", summary: "Filetor couldn’t find the shared server’s address.",
+        ConnectionDiagnostic(kind: kind, stage: "Resolve Bonjour service", summary: "Filetor+ couldn’t find the shared server’s address.",
                              reason: "Bonjour resolution failed").recorded()
     }
 }

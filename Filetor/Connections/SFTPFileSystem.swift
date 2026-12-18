@@ -58,7 +58,7 @@ nonisolated final class SFTPFileSystem: RemoteFileEditor, @unchecked Sendable {
             let data: Data
             do { data = try Data(contentsOf: keyFile) }
             catch {
-                throw ConnectionDiagnostic(kind: .sftp, stage: "Read private key", summary: "Filetor couldn’t read the SSH private key.",
+                throw ConnectionDiagnostic(kind: .sftp, stage: "Read private key", summary: "Filetor+ couldn’t read the SSH private key.",
                                            reason: ConnectionDiagnostic.errorCode(error), port: port).recorded()
             }
             guard let key = try? Curve25519.Signing.PrivateKey(sshEd25519: data, decryptionKey: passphrase) else {
@@ -109,7 +109,7 @@ nonisolated final class SFTPFileSystem: RemoteFileEditor, @unchecked Sendable {
             if let diagnostic = error as? ConnectionDiagnostic { throw diagnostic.recorded() }
             let summary = stage == "Start SFTP subsystem"
                 ? "SSH login succeeded, but the server couldn’t start SFTP."
-                : "Filetor couldn’t open the starting folder over SFTP."
+                : "Filetor+ couldn’t open the starting folder over SFTP."
             let status = sftpStatus(error)
             throw ConnectionDiagnostic(kind: .sftp, stage: stage, summary: summary,
                                        reason: status.map { "SFTP status \($0.errorCode.rawValue)" }
@@ -139,7 +139,7 @@ nonisolated final class SFTPFileSystem: RemoteFileEditor, @unchecked Sendable {
         case "none", "aes128-ctr", "aes256-ctr":
             break
         default:
-            return failure("Filetor doesn’t support this private key’s encryption. Use an OpenSSH Ed25519 key encrypted with AES-CTR.",
+            return failure("Filetor+ doesn’t support this private key’s encryption. Use an OpenSSH Ed25519 key encrypted with AES-CTR.",
                            "Unsupported private key cipher")
         }
 
@@ -147,7 +147,7 @@ nonisolated final class SFTPFileSystem: RemoteFileEditor, @unchecked Sendable {
               var options = buffer.readLengthPrefixedSlice(as: UInt32.self),
               options.readLengthPrefixedSlice(as: UInt32.self) != nil,
               let rounds = options.readInteger(as: UInt32.self), rounds >= 32 else { return fallback }
-        return failure("Filetor can open keys with up to 31 bcrypt rounds. This private key uses \(rounds).",
+        return failure("Filetor+ can open keys with up to 31 bcrypt rounds. This private key uses \(rounds).",
                        "Unsupported bcrypt round count")
     }
 
@@ -161,16 +161,16 @@ nonisolated final class SFTPFileSystem: RemoteFileEditor, @unchecked Sendable {
             if hostVerified {
                 return failure("SSH authentication", "The SSH connection closed during login.", reason)
             }
-            return failure("SSH connection", "The connection closed before Filetor could verify the server’s SSH key.", reason)
+            return failure("SSH connection", "The connection closed before Filetor+ could verify the server’s SSH key.", reason)
         }
 
         if let ssh = error as? NIOSSHError {
             let reason = String(describing: ssh.type)
             switch ssh.type {
             case .keyExchangeNegotiationFailure, .unknownPublicKey, .unknownSignature:
-                return failure("SSH handshake", "Filetor and the server couldn’t agree on compatible SSH algorithms.", reason)
+                return failure("SSH handshake", "Filetor+ and the server couldn’t agree on compatible SSH algorithms.", reason)
             case .unsupportedVersion:
-                return failure("SSH handshake", "The server uses an SSH version that Filetor doesn’t support.", reason)
+                return failure("SSH handshake", "The server uses an SSH version that Filetor+ doesn’t support.", reason)
             case .tcpShutdown:
                 return closed("TCP connection closed")
             default:
@@ -202,7 +202,7 @@ nonisolated final class SFTPFileSystem: RemoteFileEditor, @unchecked Sendable {
             case ECONNREFUSED: summary = "The server refused the TCP connection. Check the SSH port and whether the service is running."
             case ETIMEDOUT: summary = "Connecting to the SSH port timed out."
             case EHOSTUNREACH, ENETUNREACH: summary = "The SSH server is unreachable from this network."
-            default: summary = "Filetor couldn’t connect to the SSH port."
+            default: summary = "Filetor+ couldn’t connect to the SSH port."
             }
             return failure("TCP connection", summary, "POSIX \(io.errnoCode)")
         }
@@ -220,7 +220,7 @@ nonisolated final class SFTPFileSystem: RemoteFileEditor, @unchecked Sendable {
         }
         if let connection, connection.connectionErrors.isEmpty,
            connection.dnsAError != nil || connection.dnsAAAAError != nil {
-            return failure("DNS lookup", "Filetor couldn’t resolve the SSH server name.", "Address lookup failed")
+            return failure("DNS lookup", "Filetor+ couldn’t resolve the SSH server name.", "Address lookup failed")
         }
         let reason = ConnectionDiagnostic.errorCode(attempted)
         if reason.hasPrefix("Citadel.ClientHandshakeHandler."), reason.hasSuffix(".Disconnected") {

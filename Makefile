@@ -1,8 +1,9 @@
 CONFIGURATION ?= Release
-APP := build/Build/Products/$(CONFIGURATION)/Filetor.app
+APP_BUNDLE := Filetor+.app
+APP := build/Build/Products/$(CONFIGURATION)/$(APP_BUNDLE)
 INSTALL_CONFIGURATION ?= Debug
-INSTALL_APP := build/Build/Products/$(INSTALL_CONFIGURATION)/Filetor.app
-INSTALLED_APP := /Applications/Filetor.app
+INSTALL_APP := build/Build/Products/$(INSTALL_CONFIGURATION)/$(APP_BUNDLE)
+INSTALLED_APP := /Applications/$(APP_BUNDLE)
 
 ifneq ($(strip $(DEVELOPMENT_TEAM)),)
 SIGNING_ARGS := DEVELOPMENT_TEAM="$(DEVELOPMENT_TEAM)" CODE_SIGN_IDENTITY="Apple Development"
@@ -30,7 +31,7 @@ install:
 	swift scripts/install.swift "$(INSTALL_APP)" "$(INSTALLED_APP)"
 
 zip: build
-	ditto -c -k --sequesterRsrc --keepParent "$(APP)" build/Filetor.zip
+	ditto -c -k --sequesterRsrc --keepParent "$(APP)" "build/Filetor+.zip"
 
 release:
 	python3 scripts/release.py

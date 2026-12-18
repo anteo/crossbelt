@@ -275,7 +275,7 @@ nonisolated final class TransferEngine: @unchecked Sendable {
         guard !workspace.isInsideServiceDirectory(src), !workspace.isInsideServiceDirectory(dstDir),
               !move || !workspace.containsPrimaryServiceDirectory(src) else {
             throw NSError(domain: "Filetor.Transfer", code: 2,
-                          userInfo: [NSLocalizedDescriptionKey: "Filetor's service files cannot be transferred."])
+                          userInfo: [NSLocalizedDescriptionKey: "Filetor+'s service files cannot be transferred."])
         }
         let name = src.lastPathComponent
         control.setName(name)

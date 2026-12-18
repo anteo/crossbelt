@@ -147,7 +147,7 @@ final class DownloadsSorter {
         } catch {
             if report || !unreadable.contains(downloads.path) {
                 let hint = (error as NSError).code == NSFileReadNoPermissionError
-                    ? " Allow Filetor access in System Settings > Privacy & Security (Files and Folders or Full Disk Access)."
+                    ? " Allow Filetor+ access in System Settings > Privacy & Security (Files and Folders or Full Disk Access)."
                     : ""
                 onNote?("Cannot read \(downloads.lastPathComponent).\(hint)")
             }

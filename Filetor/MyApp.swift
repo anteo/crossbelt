@@ -73,7 +73,7 @@ struct FiletorCommands: Commands {
     var body: some Commands {
         CommandGroup(after: .newItem) { menuItems(.file) }
         CommandGroup(replacing: .appInfo) {
-            Button("About Filetor") {
+            Button("About Filetor+") {
                 let repo = "github.com/\(UpdateChecker.repo)"
                 let credits = NSMutableAttributedString(
                     string: "\(FiletorApp.forkCredit)\n\(repo)",

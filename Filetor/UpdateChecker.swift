@@ -38,7 +38,7 @@ final class UpdateChecker {
         }
     }
 
-    static let repo = "anteo/filetor"
+    static let repo = "anteo/filetor-plus"
     private static let installedVersion: Version? = {
         let info = Bundle.main.infoDictionary
         guard let version = info?["CFBundleShortVersionString"] as? String,
@@ -117,7 +117,7 @@ final class UpdateChecker {
         switch state {
         case .idle: return ""
         case .checking: return "Checking…"
-        case .upToDate: return "Filetor is up to date."
+        case .upToDate: return "Filetor+ is up to date."
         case .available(let v, _): return "Version \(v) is available."
         case .failed(let m): return m
         }

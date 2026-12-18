@@ -47,7 +47,7 @@ struct ContentView: View {
                         InfoPanel(app: app)
                     }
                 }
-                    .alert("Filetor", isPresented: Binding(
+                    .alert("Filetor+", isPresented: Binding(
                         get: { app.alert != nil },
                         set: { if !$0 { app.alert = nil } }
                     )) {
@@ -580,7 +580,7 @@ private struct AppAlerts: ViewModifier {
                 Text("\(selection) will be deleted right away. You can't undo this.")
             }
         }
-        .alert("Filetor \(app.updater.promptVersion ?? "") is available", isPresented: Binding(
+        .alert("Filetor+ \(app.updater.promptVersion ?? "") is available", isPresented: Binding(
             get: { app.updater.promptVersion != nil },
             set: { if !$0 { app.updater.promptVersion = nil } }
         )) {
