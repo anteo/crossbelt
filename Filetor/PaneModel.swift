@@ -1023,9 +1023,12 @@ final class PaneModel: Identifiable {
         }
     }
 
-    func calculateFolderSizes(for items: [FileItem]) {
-        guard isFolderLocation, currentURL.isFileURL else { return }
-        enqueueFolderSizes(items.filter(\.isDirectory).map(\.url), manually: true)
+    func canCalculateFolderSize(_ item: FileItem) -> Bool {
+        isFolderLocation && item.isDirectory && (item.url.isFileURL || (!item.isLink && fileSystems.allows(.list, at: item.url)))
+    }
+
+    func calculateFolderSizes(for items: [FileItem], reportFailure: ((String) -> Void)? = nil) {
+        enqueueFolderSizes(items.filter { canCalculateFolderSize($0) }.map(\.url), manually: true, reportFailure: reportFailure)
     }
 
     /// Calculates the total size of every folder in the background when "Calculate all folder sizes" is on.
@@ -1034,7 +1037,8 @@ final class PaneModel: Identifiable {
         enqueueFolderSizes(items.filter(\.isDirectory).map(\.url), manually: false)
     }
 
-    private func enqueueFolderSizes(_ urls: [URL], manually: Bool) {
+    private func enqueueFolderSizes(_ urls: [URL], manually: Bool, reportFailure: ((String) -> Void)? = nil) {
+        guard !urls.isEmpty else { return }
         var pending: [URL: FolderSize] = [:]
         for url in urls where folderSizes[url] != .pending && (manually || folderSizes[url] == nil) {
             pending[url] = .pending
@@ -1056,15 +1060,25 @@ final class PaneModel: Identifiable {
         if !pending.isEmpty { folderSizes.merge(pending) { _, new in new } }
 
         guard sizeTask == nil, !folderSizeQueue.isEmpty else { return }
-        sizeTask = Task { [weak self] in
+        sizeTask = Task { [weak self, fileSystems] in
             var results: [URL: FolderSize] = [:]
             var lastPublished = ContinuousClock.now
             while !Task.isCancelled, let url = self?.folderSizeQueue.popLast() {
                 let priority: TaskPriority = self?.requestedFolderSizes.contains(url) == true ? .userInitiated : .utility
-                let scan = Task.detached(priority: priority) { FileTools.size(of: url) }
-                let size = await withTaskCancellationHandler { await scan.value } onCancel: { scan.cancel() }
+                let scan = Task.detached(priority: priority) {
+                    if url.isFileURL { return FileTools.size(of: url) }
+                    return try await fileSystems.remoteFolderSize(at: url)
+                }
+                let result = await withTaskCancellationHandler { await scan.result } onCancel: { scan.cancel() }
                 guard let self, !Task.isCancelled else { return }
-                results[url] = .calculated(size)
+                switch result {
+                case .success(let size):
+                    results[url] = .calculated(size)
+                case .failure(let error):
+                    self.folderSizes.removeValue(forKey: url)
+                    self.requestedFolderSizes.remove(url)
+                    reportFailure?("\(url.lastPathComponent): \(error.localizedDescription)")
+                }
                 let requested = !self.requestedFolderSizes.isDisjoint(with: results.keys)
                 // Batch automatic results to limit redraws when a folder contains many subfolders.
                 if requested || self.folderSizeQueue.isEmpty || ContinuousClock.now - lastPublished > .seconds(1) {

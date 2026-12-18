@@ -775,3 +775,33 @@ private final class PaneBackgroundRows: NSObject, NSTableViewDataSource, NSTable
     }
     #expect(recalculated)
 }
+
+@Test @MainActor func calculateFolderSizesUsesRemoteListingsInTheSizeColumn() async throws {
+    let remote = MemoryProvider("folder-sizes", permissions: [.list])
+    let folder = await remote.seed("folder")
+    let other = await remote.seed("other")
+    await remote.seed("folder/nested")
+    await remote.seed("folder/document", data: Data(repeating: 1, count: 13))
+    await remote.seed("folder/nested/.hidden", data: Data(repeating: 1, count: 7))
+    await remote.seed("folder/link", data: Data(repeating: 1, count: 30), isLink: true)
+    await remote.seed("other/document", data: Data(repeating: 1, count: 5))
+    let app = AppModel(fileSystems: FileSystems(additional: [remote]))
+    let pane = app.active
+    pane.navigate(to: remote.root)
+    let loaded = try await waitForPane { pane.visibleFiles().contains { $0.url == folder } }
+    try #require(loaded)
+    let row = try #require(pane.visibleFiles().first { $0.url == folder })
+
+    let context = CommandContext(app: app, sourcePane: pane, selection: [row])
+    #expect(CommandCatalog["calculateFolderSizes"].perform(in: context))
+
+    let published = try await waitForPane {
+        pane.visibleFiles().contains { $0.url == folder && $0.sizeCalculated }
+    }
+    try #require(published)
+    let sized = try #require(pane.visibleFiles().first { $0.url == folder })
+    #expect(sized.size == 20)
+    #expect(pane.visibleFiles().first { $0.url == other }?.sizeCalculated == false)
+    let exports = await remote.exportCount
+    #expect(exports == 0)
+}

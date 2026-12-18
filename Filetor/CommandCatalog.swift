@@ -239,8 +239,8 @@ struct AppCommand: Identifiable {
         .init(id: "getInfo", title: "Get Info", section: .files, shortcuts: [.init("i")], menu: .file, group: 2,
               requirement: .localSelection, run: { $0.app.getInfo($0.urls) }),
         .init(id: "calculateFolderSizes", title: "Calculate Folder Sizes", section: .tools, shortcuts: [.init("s", [.command, .shift])],
-              menu: .file, group: 2, requirement: .localSelection, isEnabled: { $0.items.contains(where: \.isDirectory) }, run: {
-            $0.pane.calculateFolderSizes(for: $0.items)
+              menu: .file, group: 2, isEnabled: { c in c.items.contains { c.pane.canCalculateFolderSize($0) } }, run: { c in
+            c.pane.calculateFolderSizes(for: c.items) { [weak app = c.app] message in app?.alert = message }
         }),
         .init(id: "copyPath", title: "Copy Path", section: .files, menu: .file, group: 2,
               toolbar: .init("copyPath", "link"), isEnabled: { $0.targetURL != nil || $0.pane.fileDirectory != nil }, run: { c in

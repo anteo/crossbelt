@@ -395,11 +395,17 @@ nonisolated final class FileSystems: @unchecked Sendable {
         let children: [TransferPlan]?
     }
 
-    private func scanFolderTree(of item: FileItem, workspace: LocalFileWorkspace,
+    @concurrent
+    func remoteFolderSize(at url: URL) async throws -> Int64 {
+        let folder = FileItem(reference: FileReference(url), isDirectory: true)
+        return try await scanFolderTree(of: folder, workspace: .shared, keepingCopyPlan: false, cancelled: { false }).size
+    }
+
+    private func scanFolderTree(of item: FileItem, workspace: LocalFileWorkspace, keepingCopyPlan: Bool,
                                 cancelled: @Sendable () -> Bool) async throws -> TransferPlan {
         guard !cancelled() else { throw CancellationError() }
         try Task.checkCancellation()
-        guard Self.canStage(item), Self.validName(item.name) else { throw CocoaError(.featureUnsupported) }
+        if keepingCopyPlan, !Self.canStage(item) || !Self.validName(item.name) { throw CocoaError(.featureUnsupported) }
         guard item.isDirectory else { return TransferPlan(url: item.url, size: max(0, item.size), children: nil) }
         guard let listing = try await list(item.url, hidden: true), listing.error == nil else {
             throw CocoaError(.fileReadUnknown)
@@ -407,13 +413,14 @@ nonisolated final class FileSystems: @unchecked Sendable {
         var children: [TransferPlan] = []
         var size: Int64 = 0
         for child in listing.items where !workspace.isServiceDirectory(child.url) {
-            let plan = try await scanFolderTree(of: child, workspace: workspace, cancelled: cancelled)
+            if !keepingCopyPlan && child.isLink { continue }
+            let plan = try await scanFolderTree(of: child, workspace: workspace, keepingCopyPlan: keepingCopyPlan, cancelled: cancelled)
             let (total, overflow) = size.addingReportingOverflow(plan.size)
             guard !overflow else { throw CocoaError(.fileReadCorruptFile) }
             size = total
-            children.append(plan)
+            if keepingCopyPlan { children.append(plan) }
         }
-        return TransferPlan(url: item.url, size: size, children: children)
+        return TransferPlan(url: item.url, size: size, children: keepingCopyPlan ? children : nil)
     }
 
     private func existingItem(at url: URL, using writer: any FileSystemProvider) async throws -> FileItem? {
@@ -533,7 +540,7 @@ nonisolated final class FileSystems: @unchecked Sendable {
             let folderPlan: TransferPlan
             if let plan { folderPlan = plan }
             else {
-                folderPlan = try await scanFolderTree(of: item, workspace: workspace, cancelled: cancelled)
+                folderPlan = try await scanFolderTree(of: item, workspace: workspace, keepingCopyPlan: true, cancelled: cancelled)
                 progress?.planFolder(folderPlan.size)
             }
             guard let children = folderPlan.children else { throw CocoaError(.fileReadCorruptFile) }
