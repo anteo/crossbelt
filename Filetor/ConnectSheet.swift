@@ -14,7 +14,6 @@ struct ConnectSheet: View {
     @State private var username: String
     @State private var remember: Bool
     @State private var save: Bool
-    @State private var showAdvanced = false
     @State private var pickKey = false
     @State private var error: String?
     @State private var diagnostic: ConnectionDiagnostic?
@@ -41,7 +40,6 @@ struct ConnectSheet: View {
         _error = State(initialValue: request.error)
         _diagnostic = State(initialValue: request.diagnostic)
         _verification = State(initialValue: request.verification)
-        _showAdvanced = State(initialValue: request.connection.pathStyle || stored?.sessionToken.isEmpty == false)
     }
 
     private var scale: CGFloat { UIScale.value(textSize) }
@@ -191,10 +189,8 @@ struct ConnectSheet: View {
                     } else if draft.kind == .s3 {
                         TextField("Access Key ID", text: $secrets.accessKey)
                         SecureField("Secret Access Key", text: $secrets.password)
-                        DisclosureGroup("Advanced", isExpanded: $showAdvanced) {
-                            SecureField("Session Token", text: $secrets.sessionToken)
-                            if editable { Toggle("Use path-style addressing", isOn: $draft.pathStyle) }
-                        }
+                        SecureField("Session Token", text: $secrets.sessionToken)
+                        if editable { Toggle("Use path-style addressing", isOn: $draft.pathStyle) }
                     }
                 }
                 if usesSecrets {
