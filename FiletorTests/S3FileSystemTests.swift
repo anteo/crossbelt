@@ -29,12 +29,40 @@ struct S3FileSystemTests {
         #expect(saved.version == S3StubProtocol.editedETag)
 
         let changed = provider.root.appending(path: "changed.txt", directoryHint: .notDirectory)
-        let staleSnapshot = FileMutationItem(url: changed, version: try #require(snapshot.version))
+        let staleSnapshot = try await systems.snapshot(changed, for: .delete)
         let error = await #expect(throws: ConnectionError.self) {
             try await editor.replaceFile(staleSnapshot, with: copy.url, version: version)
         }
         #expect(error?.message == "The destination object changed before it could be replaced.")
         #expect(try Data(contentsOf: copy.url) == Data("edited".utf8))
+    }
+
+    @Test func deleteOffersConfirmationForFilesAndUsesTheConfirmedETag() async throws {
+        let provider = try makeS3Provider()
+        let systems = FileSystems(additional: [provider])
+        let files = Set(["note.txt", "other.txt"].map { provider.root.appending(path: $0, directoryHint: .notDirectory) })
+        let folder = provider.root.appending(path: "folder", directoryHint: .isDirectory)
+        #expect(systems.canDeleteWithoutTrash(files))
+        #expect(!systems.allows(.delete, at: provider.root))
+        #expect(!systems.allows(.delete, at: folder))
+
+        for file in files {
+            let snapshot = try await systems.snapshot(file, for: .delete)
+            #expect(snapshot.version == S3StubProtocol.originalETag)
+            try await systems.delete(snapshot)
+        }
+    }
+
+    @Test func deleteRejectsAChangedObjectAndAnObjectWithoutAnETag() async throws {
+        let provider = try makeS3Provider()
+        let systems = FileSystems(additional: [provider])
+        let changed = provider.root.appending(path: "changed.txt", directoryHint: .notDirectory)
+        let snapshot = try await systems.snapshot(changed, for: .delete)
+        let error = await #expect(throws: ConnectionError.self) { try await systems.delete(snapshot) }
+        #expect(error?.message == "The S3 object changed or disappeared before it could be deleted.")
+
+        let unverified = provider.root.appending(path: "unverified.txt", directoryHint: .notDirectory)
+        await #expect(throws: ConnectionError.self) { try await systems.snapshot(unverified, for: .delete) }
     }
 }
 
@@ -66,7 +94,7 @@ private final class S3StubProtocol: URLProtocol, @unchecked Sendable {
         var body = Data()
         switch request.httpMethod {
         case "HEAD":
-            break
+            if url.lastPathComponent == "unverified.txt" { headers.removeValue(forKey: "ETag") }
         case "GET":
             body = Data("original".utf8)
             headers["Content-Length"] = String(body.count)
@@ -74,6 +102,8 @@ private final class S3StubProtocol: URLProtocol, @unchecked Sendable {
             let digest = SHA256.hash(data: Data("edited".utf8)).map { String(format: "%02x", $0) }.joined()
             if etag != serverETag || request.value(forHTTPHeaderField: "X-Amz-Content-Sha256") != digest { status = 412 }
             headers["ETag"] = Self.editedETag
+        case "DELETE":
+            status = etag == nil || etag == serverETag ? 204 : 412
         default:
             status = 405
         }

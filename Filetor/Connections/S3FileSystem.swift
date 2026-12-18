@@ -41,7 +41,7 @@ nonisolated final class S3FileSystem: RemoteFileEditor, Sendable {
 
     func capabilities(at reference: FileReference) -> Set<FileOperation> {
         if reference.url.hasDirectoryPath { return [.list, .read, .write, .createFile, .createDirectory, .copy] }
-        return [.read, .copy]
+        return [.read, .copy, .delete]
     }
 
     func connect() async throws {
@@ -160,6 +160,28 @@ nonisolated final class S3FileSystem: RemoteFileEditor, Sendable {
         let reference = FileReference(target.url)
         return try await put(reference, key: key(reference), contentsOf: staged, payloadHash: payloadHash,
                              headers: ["if-match": etag], reportBytes: reportBytes)
+    }
+
+    func snapshot(_ reference: FileReference) async throws -> FileMutationItem {
+        guard !reference.url.hasDirectoryPath, !reference.sameLocation(as: root) else { throw CocoaError(.fileWriteNoPermission) }
+        let snapshot = try await replacementSnapshot(reference)
+        let etag = try Self.requireETag(snapshot?.version)
+        return FileMutationItem(url: reference.url, version: etag)
+    }
+
+    func delete(_ item: FileMutationItem) async throws {
+        let reference = FileReference(item.url)
+        guard !reference.url.hasDirectoryPath, !reference.sameLocation(as: root) else { throw CocoaError(.fileWriteNoPermission) }
+        try await deleteObject(key(reference), etag: Self.requireETag(item.version))
+    }
+
+    private func deleteObject(_ key: String, etag: String) async throws {
+        try Task.checkCancellation()
+        let (_, response) = try await session.data(for: signed("DELETE", key: key, extraHeaders: ["if-match": etag]))
+        if let status = (response as? HTTPURLResponse)?.statusCode, [404, 409, 412].contains(status) {
+            throw ConnectionError("The S3 object changed or disappeared before it could be deleted.")
+        }
+        _ = try Self.checked(response)
     }
 
     private static func requireETag(_ value: String?) throws -> String {
