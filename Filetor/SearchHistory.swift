@@ -52,7 +52,7 @@ enum SearchHistory {
               let entries = try? JSONDecoder().decode([Entry].self, from: data) else { return [] }
         var seen = Set<String>()
         return entries.sorted { $0.last > $1.last }.filter { entry in
-            guard kind == .ai || entry.query?.nameTerm.isEmpty != true else { return false }
+            guard kind == .ai || entry.query?.textTerm.isEmpty != true else { return false }
             return seen.insert(entry.text.lowercased()).inserted
         }
     }
@@ -64,7 +64,7 @@ enum SearchHistory {
     }
 
     static func record(_ query: SavedSearch, kind: Kind, prompt: String? = nil) {
-        let text = (kind == .ai ? prompt ?? "" : query.nameTerm).trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = (kind == .ai ? prompt ?? "" : query.textTerm).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !query.isEmpty else { return }
         var entries = load(kind).filter { $0.text.caseInsensitiveCompare(text) != .orderedSame }
         entries.insert(Entry(text: text, last: .now, query: query), at: 0)

@@ -286,8 +286,8 @@ final class PaneModel: Identifiable {
         let visible: [FileItem]
         switch fileContent {
         case .folder:
-            let term = currentSearch.nameTerm
-            visible = term.isEmpty ? items : items.filter { SavedSearch.matchesName($0.name, term: term) }
+            let term = currentSearch.textTerm
+            visible = term.isEmpty ? items : items.filter { SavedSearch.contains(term, in: $0.name) }
         case .search: visible = searchResults
         case .tags: visible = filter.isEmpty ? tagResults : tagResults.filter { $0.name.localizedCaseInsensitiveContains(filter) }
         }

@@ -564,13 +564,13 @@ private final class PaneBackgroundRows: NSObject, NSTableViewDataSource, NSTable
     pane.filter = editorText
 
     #expect(pane.currentSearch.groups == ["images"])
-    #expect(pane.currentSearch.nameTerm.isEmpty)
+    #expect(pane.currentSearch.textTerm.isEmpty)
     #expect(pane.visibleFiles().map(\.name) == ["photo.png"])
     #expect(pane.navigationGeneration == generation)
 
     pane.filter = "photo"
     #expect(pane.currentSearch.groups.isEmpty)
-    #expect(pane.currentSearch.nameTerm == "photo")
+    #expect(pane.currentSearch.textTerm == "photo")
 }
 
 @Test @MainActor func liveAndSavedSearchUseTheSameKindAndScope() async throws {
@@ -622,6 +622,35 @@ private final class PaneBackgroundRows: NSObject, NSTableViewDataSource, NSTable
     let clearedSearch = CommandCatalog["clearSearch"].perform(in: context)
     #expect(clearedSearch)
     #expect(pane.currentSearch.isEmpty)
+}
+
+@Test @MainActor func searchContentsUsesTheTextInsteadOfTheFilename() async throws {
+    let root = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let child = root.appending(path: "child", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: child, withIntermediateDirectories: false)
+    let term = "search-needle"
+    let boundaryMatch = String(repeating: " ", count: 64 * 1024 - 4) + term.uppercased()
+    try Data(boundaryMatch.utf8).write(to: root.appending(path: "first.txt"))
+    try Data("Different content".utf8).write(to: root.appending(path: "\(term).txt"))
+    try Data(term.utf8).write(to: child.appending(path: "second.txt"))
+
+    var query = SavedSearch(folder: root.path, nameContains: term, searchContents: true, recursive: false)
+    let decoded = try JSONDecoder().decode(SavedSearch.self, from: JSONEncoder().encode(query))
+    #expect(decoded.matchesContents)
+
+    var names = Set<String>()
+    for await batch in decoded.results(showHidden: false) {
+        names.formUnion(batch.items.map(\.name))
+    }
+    #expect(names == ["first.txt"])
+
+    query.recursive = true
+    names.removeAll()
+    for await batch in query.results(showHidden: false) {
+        names.formUnion(batch.items.map(\.name))
+    }
+    #expect(names == ["first.txt", "second.txt"])
 }
 
 @Test @MainActor func anExistingPaneCanOpenANewProviderWithItsOwnIdentity() async throws {

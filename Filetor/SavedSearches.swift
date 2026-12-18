@@ -50,7 +50,9 @@ nonisolated struct SavedSearch: Codable, Identifiable, Hashable {
     var name = ""
     /// Folder to search in; empty means the whole Mac.
     var folder = ""
+    /// Text from the search field. By default it is matched against the file name.
     var nameContains = ""
+    var searchContents: Bool?
     var groups: [String] = []
     /// File extensions as typed, for example "psd, ai, svg".
     var extensions = ""
@@ -75,7 +77,8 @@ nonisolated struct SavedSearch: Codable, Identifiable, Hashable {
     }
 
     var includesSubfolders: Bool { recursive ?? true }
-    var nameTerm: String { nameContains.trimmingCharacters(in: .whitespacesAndNewlines) }
+    var textTerm: String { nameContains.trimmingCharacters(in: .whitespacesAndNewlines) }
+    var matchesContents: Bool { searchContents == true && !textTerm.isEmpty }
     func scopeDescription(relativeTo directory: URL) -> String? {
         if folder.isEmpty { return "This Mac" }
         let url = URL(fileURLWithPath: folder, isDirectory: true)
@@ -86,7 +89,7 @@ nonisolated struct SavedSearch: Codable, Identifiable, Hashable {
         return includesSubfolders ? "\(name) + subfolders" : name
     }
     var hasFiltersBeyondName: Bool {
-        !groups.isEmpty || !extensionList.isEmpty || days > 0 || !selectedTags.isEmpty
+        matchesContents || !groups.isEmpty || !extensionList.isEmpty || days > 0 || !selectedTags.isEmpty
             || modifiedAfter != nil || modifiedBefore != nil || minBytes != nil || maxBytes != nil
     }
 
@@ -97,7 +100,7 @@ nonisolated struct SavedSearch: Codable, Identifiable, Hashable {
     }
 
     var isEmpty: Bool {
-        nameTerm.isEmpty && !hasFiltersBeyondName
+        textTerm.isEmpty && !hasFiltersBeyondName
     }
 
     static func escape(_ text: String) -> String {
@@ -110,8 +113,11 @@ nonisolated struct SavedSearch: Codable, Identifiable, Hashable {
     /// Spotlight query text. `tagAliases` are the names the chosen tags can have on disk.
     func query(tagAliases: [String]) -> String {
         var parts: [String] = []
-        let n = nameTerm
-        if !n.isEmpty { parts.append("kMDItemFSName == \"*\(Self.escape(n))*\"cd") }
+        let term = textTerm
+        if !term.isEmpty {
+            let attribute = matchesContents ? "kMDItemTextContent" : "kMDItemFSName"
+            parts.append("\(attribute) == \"*\(Self.escape(term))*\"cd")
+        }
         var kinds = groups.compactMap { SearchGroup.clause($0) }
         if !extensionList.isEmpty { kinds.append(SearchGroup.extensionClauses(extensionList)) }
         if !kinds.isEmpty { parts.append("(" + kinds.joined(separator: " || ") + ")") }
@@ -126,13 +132,13 @@ nonisolated struct SavedSearch: Codable, Identifiable, Hashable {
         return parts.map { "(\($0))" }.joined(separator: " && ")
     }
 
-    static func matchesName(_ name: String, term: String) -> Bool {
-        term.isEmpty || name.range(of: term, options: [.caseInsensitive, .diacriticInsensitive]) != nil
+    static func contains(_ term: String, in text: String) -> Bool {
+        term.isEmpty || text.range(of: term, options: [.caseInsensitive, .diacriticInsensitive]) != nil
     }
 
     var chips: [String] {
         var result: [String] = []
-        if !nameTerm.isEmpty { result.append("Name: \(nameTerm)") }
+        if !textTerm.isEmpty { result.append("\(matchesContents ? "Contents" : "Name"): \(textTerm)") }
         for group in SearchGroup.all where groups.contains(group.key) { result.append(group.title) }
         let extensions = extensionList.map { ".\($0)" }
         if !extensions.isEmpty { result.append(extensions.joined(separator: ", ")) }
@@ -151,7 +157,7 @@ nonisolated struct SavedSearch: Codable, Identifiable, Hashable {
     /// Name used when the user leaves the name empty.
     var suggestedName: String {
         var bits: [String] = []
-        let n = nameContains.trimmingCharacters(in: .whitespaces)
+        let n = textTerm
         if !n.isEmpty { bits.append(n) }
         for g in SearchGroup.all where groups.contains(g.key) { bits.append(g.title) }
         bits.append(contentsOf: extensionList)
@@ -180,21 +186,34 @@ extension SavedSearch {
                         return item
                     }, folders: 0))
                 } else {
-                    scan(showHidden: showHidden, tagNames: tagNames, into: continuation)
+                    let indexedPaths: Set<String>
+                    if matchesContents {
+                        let urls = await SpotlightSearch.run(query(tagAliases: tagNames), onlyIn: folder, limit: .max)
+                        guard !Task.isCancelled else { return }
+                        indexedPaths = Set(urls.map { $0.standardizedFileURL.path })
+                    } else {
+                        indexedPaths = []
+                    }
+                    scan(showHidden: showHidden, tagNames: tagNames, indexedPaths: indexedPaths, into: continuation)
                 }
             }
             continuation.onTermination = { _ in worker.cancel() }
         }
     }
 
-    nonisolated private func scan(showHidden: Bool, tagNames: [String], into continuation: AsyncStream<FileSearchBatch>.Continuation) {
+    nonisolated private func scan(
+        showHidden: Bool, tagNames: [String], indexedPaths: Set<String>,
+        into continuation: AsyncStream<FileSearchBatch>.Continuation
+    ) {
         let root = URL(fileURLWithPath: folder, isDirectory: true).standardizedFileURL
         let prefix = root.path == "/" ? "/" : root.path + "/"
         var options: FileManager.DirectoryEnumerationOptions = [.skipsPackageDescendants]
         if !includesSubfolders { options.insert(.skipsSubdirectoryDescendants) }
         if !showHidden { options.insert(.skipsHiddenFiles) }
-        guard let entries = FileManager.default.enumerator(at: root, includingPropertiesForKeys: FileItem.keys, options: options) else { return }
+        let keys = matchesContents ? FileItem.keys + PlainTextSearch.resourceKeys : FileItem.keys
+        guard let entries = FileManager.default.enumerator(at: root, includingPropertiesForKeys: keys, options: options) else { return }
         let matcher = FileSearchMatcher(self, tagNames: tagNames)
+        let contentTerm = matchesContents ? textTerm : ""
         var batch: [FileItem] = []
         var folders = 0
         var found = 0
@@ -203,7 +222,9 @@ extension SavedSearch {
         while let url = entries.nextObject() as? URL, !Task.isCancelled {
             var item = FileItem(url: url)
             if item.isDirectory { folders += 1 }
-            if matcher.matches(item) {
+            if matcher.matches(item), contentTerm.isEmpty || (!item.isDirectory && (
+                indexedPaths.contains(url.standardizedFileURL.path) || PlainTextSearch.matches(item, term: contentTerm)
+            )) {
                 let parent = url.deletingLastPathComponent().path
                 if parent.hasPrefix(prefix) { item.folder = String(parent.dropFirst(prefix.count)) }
                 batch.append(item)
@@ -227,12 +248,14 @@ nonisolated struct FileSearchBatch: Sendable {
 
 nonisolated struct FileSearchMatcher {
     private let search: SavedSearch
+    private let nameTerm: String
     private let extensions: Set<String>
     private let tagNames: [String]
     private let earliest: Date?
 
     init(_ search: SavedSearch, tagNames: [String] = []) {
         self.search = search
+        nameTerm = search.matchesContents ? "" : search.textTerm
         extensions = Set(search.extensionList)
         self.tagNames = tagNames.isEmpty ? search.selectedTags : tagNames
         let calendar = Calendar.current
@@ -241,7 +264,7 @@ nonisolated struct FileSearchMatcher {
     }
 
     func matches(_ item: FileItem) -> Bool {
-        guard SavedSearch.matchesName(item.name, term: search.nameTerm) else { return false }
+        guard SavedSearch.contains(nameTerm, in: item.name) else { return false }
         if let earliest, item.modified < earliest { return false }
         if let latest = search.modifiedBefore, item.modified >= latest { return false }
         if let min = search.minBytes, item.isDirectory || item.size < min { return false }
@@ -256,13 +279,74 @@ nonisolated struct FileSearchMatcher {
     }
 }
 
-/// Runs a Spotlight query with mdfind in the background.
-enum SpotlightSearch {
-    static func run(_ query: String, onlyIn folder: String) async -> [URL] {
-        await Task.detached(priority: .userInitiated) { search(query, folder) }.value
+/// Reads text in folder searches even when Spotlight has no match for the file.
+nonisolated private enum PlainTextSearch {
+    static let resourceKeys: [URLResourceKey] = [.isRegularFileKey, .contentTypeKey]
+
+    static func matches(_ item: FileItem, term: String) -> Bool {
+        guard !item.isLink, !Task.isCancelled,
+              let values = try? item.url.resourceValues(forKeys: Set(resourceKeys)),
+              values.isRegularFile == true,
+              values.contentType?.conforms(to: .text) == true || item.url.pathExtension.isEmpty,
+              let file = try? FileHandle(forReadingFrom: item.url) else { return false }
+        defer { try? file.close() }
+
+        let overlap = max(8, term.utf8.count * 4)
+        var buffer = Data()
+        var encoding: TextEncoding?
+        while !Task.isCancelled, let chunk = try? file.read(upToCount: 64 * 1024), !chunk.isEmpty {
+            if encoding == nil { encoding = TextEncoding.detect(in: chunk) }
+            guard let encoding else { return false }
+            buffer.append(chunk)
+            if SavedSearch.contains(term, in: encoding.decode(buffer)) { return true }
+
+            // Keep enough text for a match to cross a read boundary. Keep UTF-16 code units aligned.
+            let consumed = max(0, buffer.count - overlap)
+            buffer.removeFirst(consumed - consumed % 2)
+        }
+        return false
     }
 
-    nonisolated private static func search(_ query: String, _ folder: String) -> [URL] {
+    private enum TextEncoding {
+        case utf8, utf16(littleEndian: Bool)
+
+        static func detect(in bytes: Data) -> Self? {
+            if bytes.starts(with: [0xFF, 0xFE]) { return .utf16(littleEndian: true) }
+            if bytes.starts(with: [0xFE, 0xFF]) { return .utf16(littleEndian: false) }
+            return bytes.contains(0) ? nil : .utf8
+        }
+
+        func decode(_ data: Data) -> String {
+            switch self {
+            case .utf8:
+                return String(decoding: data, as: UTF8.self)
+            case .utf16(let littleEndian):
+                let units = data.withUnsafeBytes { bytes in
+                    stride(from: 0, to: bytes.count - 1, by: 2).map { offset in
+                        let first = UInt16(bytes[offset])
+                        let second = UInt16(bytes[offset + 1])
+                        return littleEndian ? first | (second << 8) : (first << 8) | second
+                    }
+                }
+                return String(decoding: units, as: UTF16.self)
+            }
+        }
+    }
+}
+
+/// Runs a Spotlight query with mdfind in the background.
+enum SpotlightSearch {
+    static func run(_ query: String, onlyIn folder: String, limit: Int = 3000) async -> [URL] {
+        let execution = Execution()
+        let worker = Task.detached(priority: .userInitiated) { search(query, folder, limit: limit, execution: execution) }
+        return await withTaskCancellationHandler { await worker.value } onCancel: {
+            worker.cancel()
+            execution.cancel()
+        }
+    }
+
+    nonisolated private static func search(_ query: String, _ folder: String, limit: Int, execution: Execution) -> [URL] {
+        guard !Task.isCancelled else { return [] }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/mdfind")
         process.arguments = ["-0"] + (folder.isEmpty ? [] : ["-onlyin", folder]) + [query]
@@ -270,10 +354,34 @@ enum SpotlightSearch {
         process.standardOutput = pipe
         process.standardError = FileHandle.nullDevice
         do { try process.run() } catch { return [] }
+        if !execution.register(process), process.isRunning { process.terminate() }
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
-        return data.split(separator: 0).prefix(3000).compactMap { chunk in
+        guard !Task.isCancelled else { return [] }
+        return data.split(separator: 0).prefix(limit).compactMap { chunk in
             String(data: Data(chunk), encoding: .utf8).map { URL(fileURLWithPath: $0) }
+        }
+    }
+
+    nonisolated private final class Execution: @unchecked Sendable {
+        private let lock = NSLock()
+        private var cancelled = false
+        private var process: Process?
+
+        func register(_ process: Process) -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            guard !cancelled else { return false }
+            self.process = process
+            return true
+        }
+
+        func cancel() {
+            lock.lock()
+            cancelled = true
+            let process = self.process
+            lock.unlock()
+            if let process, process.isRunning { process.terminate() }
         }
     }
 }
@@ -453,7 +561,6 @@ struct SavedSearchSheet: View {
                     }
                     .tint(Color.primary)
                     .frame(maxWidth: 210 * s, alignment: .leading)
-                    .fixedSize(horizontal: true, vertical: false)
                     .accessibilityLabel("Search in")
                     .accessibilityValue(Text(folderTitle(draft.folder)))
                     .help(draft.folder.isEmpty ? "This Mac" : draft.folder)
@@ -461,9 +568,10 @@ struct SavedSearchSheet: View {
                         Toggle("Include subfolders", isOn: Binding(get: { draft.includesSubfolders }, set: { draft.recursive = $0 }))
                             .fixedSize(horizontal: true, vertical: false)
                     }
+                    SearchContentsToggle(searchContents: $draft.searchContents)
                 }
             }
-            SearchFilterRow("Name contains", scale: s) {
+            SearchFilterRow(draft.searchContents == true ? "Contents contain" : "Name contains", scale: s) {
                 TextField("", text: $draft.nameContains).textFieldStyle(PathsTextFieldStyle(scale: s))
             }
             SearchFilterFields(draft: $draft, s: s)
@@ -527,6 +635,19 @@ private struct SearchFilterRow<Content: View>: View {
             Text(title).foregroundStyle(.secondary).frame(width: 110 * scale, alignment: .leading)
             content().frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+}
+
+private struct SearchContentsToggle: View {
+    @Binding var searchContents: Bool?
+
+    var body: some View {
+        Toggle("By contents", isOn: Binding(
+            get: { searchContents == true },
+            set: { searchContents = $0 ? true : nil }
+        ))
+        .fixedSize(horizontal: true, vertical: false)
+        .accessibilityLabel("Search by file contents")
     }
 }
 
@@ -816,15 +937,18 @@ struct SearchOptionsPopover: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Search Options").font(.headline)
             SearchFilterRow("Search in", scale: scale) {
-                Picker("Search in", selection: scope) {
-                    Text(folderName ?? "This Folder").tag(0)
-                    Text(folderName.map { "\($0) + subfolders" } ?? "Folder and Subfolders").tag(1)
-                    Text("This Mac").tag(2)
+                HStack(spacing: 12 * scale) {
+                    Picker("Search in", selection: scope) {
+                        Text(folderName ?? "This Folder").tag(0)
+                        Text(folderName.map { "\($0) + subfolders" } ?? "Folder and Subfolders").tag(1)
+                        Text("This Mac").tag(2)
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .tint(Color.primary)
+                    .lineLimit(1)
+                    SearchContentsToggle(searchContents: $draft.searchContents)
                 }
-                .labelsHidden()
-                .pickerStyle(.menu)
-                .tint(Color.primary)
-                .fixedSize()
             }
             SearchFilterFields(draft: $draft, s: scale)
                 .id(draft.id)

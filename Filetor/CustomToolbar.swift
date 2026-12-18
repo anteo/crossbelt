@@ -465,9 +465,12 @@ struct CustomToolbar: View {
         let query = Binding(get: { pane.searchText }, set: { text in
             if app.active === pane { pane.editSearchText(text) }
         })
+        let placeholder = pane.currentSearch.searchContents == true
+            ? "Search file contents"
+            : (aiEnabled ? "Filter or ask AI" : "Filter selected pane")
 
         return HStack(spacing: 4 * s) {
-            TextField(aiEnabled ? "Filter or ask AI" : "Filter selected pane", text: query)
+            TextField(placeholder, text: query)
                 .textFieldStyle(.plain)
                 .focused($searchFocused)
                 .onSubmit {
