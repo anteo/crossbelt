@@ -34,13 +34,9 @@
           ],
         },
       ],
-    }, {
-      "kind": "folder",
-      "path": "FiletorTests",
-      "target-membership": [
-        "FiletorTests",
-      ],
-    }, {
+    },
+    { "kind": "folder", "path": "FiletorTests", "target-membership": [ "FiletorTests" ] },
+    {
       "kind": "group",
       "name": "Products",
       "children": [
