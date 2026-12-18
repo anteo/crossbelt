@@ -369,6 +369,7 @@ final class PaneModel: Identifiable {
         children.removeAll()
         expandedDirectories.removeAll()
         directoryRevisions.removeAll()
+        completedDirectoryRevisions.removeAll()
         clearFolderSizes()
         stopSearch()
         searchDirectory = nil
@@ -731,13 +732,19 @@ final class PaneModel: Identifiable {
     nonisolated struct DirectoryWatch: Hashable, Sendable {
         enum Slot: Hashable, Sendable { case root, tree, column }
 
+        nonisolated struct Revision: Hashable, Sendable {
+            let id = UUID()
+            let requestedAt = ContinuousClock.now
+        }
+
         let url: URL
         let slot: Slot
         let showHidden: Bool
-        let revision: UUID?
+        let revision: Revision?
     }
 
-    private var directoryRevisions: [FileReference: UUID] = [:]
+    private var directoryRevisions: [FileReference: DirectoryWatch.Revision] = [:]
+    @ObservationIgnored private var completedDirectoryRevisions: [DirectoryWatch.Slot: [FileReference: UUID]] = [:]
 
     var directoryWatches: [DirectoryWatch] {
         guard isFolderLocation, fileContent == .folder else { return [] }
@@ -769,7 +776,7 @@ final class PaneModel: Identifiable {
         guard isFolderLocation else { return }
         switch fileContent {
         case .folder:
-            let revision = UUID()
+            let revision = DirectoryWatch.Revision()
             for watch in directoryWatches {
                 if paths?.contains(where: { $0.sameLocation(as: watch.url) }) ?? true {
                     directoryRevisions[FileReference(watch.url)] = revision
@@ -785,12 +792,21 @@ final class PaneModel: Identifiable {
         }
     }
 
+    func pendingDirectoryRefreshTime(for watch: DirectoryWatch) -> ContinuousClock.Instant? {
+        let directory = FileReference(watch.url)
+        guard let revision = watch.revision, directoryRevisions[directory] == revision,
+              completedDirectoryRevisions[watch.slot]?[directory] != revision.id else { return nil }
+        return revision.requestedAt
+    }
+
     /// One task per represented directory. A sleeping share does not delay the other columns or panes.
     func watchDirectory(_ watch: DirectoryWatch) async {
         let request = FileColumnState.FolderRequest(url: watch.url, showHidden: watch.showHidden)
-        var force = watch.revision != nil
+        let directory = FileReference(watch.url)
         var firstRead = true
         while !Task.isCancelled, isWatching(watch) {
+            let notBefore = pendingDirectoryRefreshTime(for: watch)
+            let force = notBefore != nil
             let signature: Int?
             switch watch.slot {
             case .root: signature = folder.signature
@@ -801,15 +817,20 @@ final class PaneModel: Identifiable {
                 let generation = loadGeneration
                 let previous = force ? nil : signature
                 var listing = await fileSystems.reads.read(watch.url, using: fileSystems, hidden: watch.showHidden,
-                                                           unlessUnchanged: previous, notBefore: force ? .now : nil,
+                                                           unlessUnchanged: previous, notBefore: notBefore,
                                                            priority: force ? .userInitiated : .utility)
                 if watch.slot == .column, let items = listing?.items, listing?.error == nil, !Task.isCancelled {
                     listing?.items = await Task.detached(priority: .utility) { FileColumnState.columnOrder(items) }.value
                 }
                 guard !Task.isCancelled, isWatching(watch) else { return }
                 if loadGeneration == generation, !isRenaming {
-                    if let listing { publishListing(listing, for: watch, request: request) }
-                    force = false
+                    let completesRefresh = force && pendingDirectoryRefreshTime(for: watch) != nil
+                    if let listing, !force || completesRefresh {
+                        publishListing(listing, for: watch, request: request)
+                    }
+                    if completesRefresh, let revision = watch.revision {
+                        completedDirectoryRevisions[watch.slot, default: [:]][directory] = revision.id
+                    }
                     firstRead = false
                 }
             }

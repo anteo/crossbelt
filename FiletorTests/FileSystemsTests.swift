@@ -264,6 +264,7 @@ func temporaryDirectory() throws -> URL {
     try await systems.delete(deletion)
     pane.reloadCurrentLocation()
     let reloaded = try #require(pane.directoryWatches.first)
+    #expect(pane.pendingDirectoryRefreshTime(for: reloaded) != nil)
     let watcher = Task { await pane.watchDirectory(reloaded) }
     defer { watcher.cancel() }
 
@@ -271,4 +272,14 @@ func temporaryDirectory() throws -> URL {
     try #require(updated)
     #expect(pane.selection == [retained])
     #expect(pane.selectedFiles().map(\.url) == [retained])
+
+    pane.selection = []
+    let reattached = try #require(pane.directoryWatches.first)
+    #expect(reattached == reloaded)
+    #expect(pane.pendingDirectoryRefreshTime(for: reattached) == nil)
+
+    pane.reloadCurrentLocation()
+    let nextReload = try #require(pane.directoryWatches.first)
+    #expect(pane.pendingDirectoryRefreshTime(for: reloaded) == nil)
+    #expect(pane.pendingDirectoryRefreshTime(for: nextReload) != nil)
 }
