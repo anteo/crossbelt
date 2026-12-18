@@ -13,6 +13,46 @@ func waitForPane(_ condition: () -> Bool) async throws -> Bool {
     return true
 }
 
+@Test @MainActor func paneRecognizesDedicatedAndFnNavigationKeys() throws {
+    let keys: [(character: Int, dedicated: UInt16, arrow: UInt16, key: PaneNavigationKey)] = [
+        (NSHomeFunctionKey, 115, 123, .home),
+        (NSEndFunctionKey, 119, 124, .end),
+        (NSPageUpFunctionKey, 116, 126, .pageUp),
+        (NSPageDownFunctionKey, 121, 125, .pageDown)
+    ]
+    for (character, dedicated, arrow, key) in keys {
+        let text = String(try #require(UnicodeScalar(character)))
+        let fnEvent = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .function, timestamp: 0,
+                                                   windowNumber: 0, context: nil, characters: text,
+                                                   charactersIgnoringModifiers: text, isARepeat: false, keyCode: arrow))
+        let dedicatedEvent = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                                          windowNumber: 0, context: nil, characters: "",
+                                                          charactersIgnoringModifiers: "", isARepeat: false, keyCode: dedicated))
+        #expect(PaneNavigationKey(fnEvent) == key)
+        #expect(PaneNavigationKey(dedicatedEvent) == key)
+    }
+}
+
+@Test @MainActor func panePagesByVisibleRowsAndExtendsSelectionToEitherEnd() throws {
+    let items = (0..<12).map { FileItem(reference: FileReference(URL(filePath: "/test/\($0)")), isDirectory: false) }
+    let gridPage = try #require(PaneNavigationKey.pageDown.selectionMovement(columns: 3, pageRows: 2))
+    let columnPage = try #require(PaneNavigationKey.pageUp.selectionMovement(columns: 1, pageRows: 2))
+    #expect(gridPage.destination(from: 1, count: items.count) == 7)
+    #expect(gridPage.destination(from: 9, count: items.count) == 11)
+    #expect(columnPage.destination(from: 7, count: items.count) == 5)
+    #expect(columnPage.destination(from: nil, count: 0) == nil)
+
+    var cursor = FileSelectionCursor()
+    cursor.reset(to: items[7].url)
+    let end = try #require(PaneNavigationKey.end.selectionMovement(columns: 3, pageRows: 2))
+    let extended = try #require(cursor.move(in: items, using: end, extending: true, selection: [items[7].url]))
+    #expect(extended == Set(items[7...].map(\.url)))
+    let home = try #require(PaneNavigationKey.home.selectionMovement(columns: 3, pageRows: 2))
+    let reversed = cursor.move(in: items, using: home, extending: true, selection: extended)
+    #expect(reversed == Set(items[...7].map(\.url)))
+    #expect(cursor.position == items[0].url)
+}
+
 @Test @MainActor func reorderingTabsPreservesTheSelectedTab() {
     let fileSystems = FileSystems()
     let group = PaneGroup(fileSystems: fileSystems)

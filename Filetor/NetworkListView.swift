@@ -118,7 +118,10 @@ struct NetworkListView: View {
     }
 
     private func columns(_ ordered: [NetworkServer]) -> some View {
-        PaneColumns(count: selectedServer == nil ? 1 : 2, scale: scale, onEmptyClick: { select(nil) }) { index in
+        PaneColumns(app: app, pane: pane, count: selectedServer == nil ? 1 : 2, scale: scale,
+                    onEmptyClick: { select(nil) }) { event, pageRows in
+            handleItemKey(event, servers: ordered, gridColumns: nil, pageRows: pageRows)
+        } content: { index in
             if index == 0 {
                 serverColumn(ordered)
             } else if let selectedServer {
@@ -138,11 +141,6 @@ struct NetworkListView: View {
                 .background {
                     Color(nsColor: .textBackgroundColor).onTapGesture { select(nil) }
                 }
-            }
-        }
-        .background {
-            PaneKeyboardResponder(app: app, pane: pane) { event in
-                handleItemKey(event, servers: ordered, gridColumns: nil)
             }
         }
     }
@@ -170,8 +168,8 @@ struct NetworkListView: View {
         PaneIconGrid(app: app, pane: pane, iconSize: iconSize, scale: scale,
                      scrollTarget: selectedID) {
             select(nil)
-        } handleKey: { event, columns in
-            handleItemKey(event, servers: ordered, gridColumns: columns)
+        } handleKey: { event, columns, pageRows in
+            handleItemKey(event, servers: ordered, gridColumns: columns, pageRows: pageRows)
         } content: {
             ForEach(ordered) { server in
                 serverIcon(server).id(server.id)
@@ -219,7 +217,7 @@ struct NetworkListView: View {
         app.focusContent(of: pane)
     }
 
-    private func handleItemKey(_ event: NSEvent, servers: [NetworkServer], gridColumns: Int?) -> Bool {
+    private func handleItemKey(_ event: NSEvent, servers: [NetworkServer], gridColumns: Int?, pageRows: Int) -> Bool {
         guard !event.modifierFlags.contains(.shift), let key = PaneNavigationKey(event) else { return false }
         if CommandCatalog["connectToServer"].activeShortcuts.contains(where: { $0.scope == .network && $0.matches(event) }) {
             if let selectedServer { connect(selectedServer) }
@@ -230,12 +228,12 @@ struct NetworkListView: View {
             location.viewState.selectedID = nil
             return true
         }
-        guard gridColumns != nil || key != .right, let offset = key.gridOffset(columns: gridColumns ?? 1) else { return false }
-        guard !servers.isEmpty else { return true }
+        guard gridColumns != nil || key != .right,
+              let movement = key.selectionMovement(columns: gridColumns ?? 1, pageRows: pageRows) else { return false }
         let index = servers.firstIndex { $0.id == selectedID }
-        let next = index.map { min(max($0 + offset, 0), servers.count - 1) }
-            ?? (offset > 0 ? 0 : servers.count - 1)
-        location.viewState.selectedID = servers[next].id
+        if let next = movement.destination(from: index, count: servers.count) {
+            location.viewState.selectedID = servers[next].id
+        }
         return true
     }
 

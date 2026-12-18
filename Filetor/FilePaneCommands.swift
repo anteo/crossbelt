@@ -150,9 +150,14 @@ final class FilePaneCommands: NSObject, QLPreviewPanelDataSource, QLPreviewPanel
     }
 
     func previewPanel(_ panel: QLPreviewPanel!, handle event: NSEvent!) -> Bool {
-        guard event.type == .keyDown, let key = PaneNavigationKey(event), key != .enter, let responder else { return false }
-        responder.keyDown(with: event)
-        return true
+        guard event.type == .keyDown, let key = PaneNavigationKey(event), let responder else { return false }
+        switch key {
+        case .left, .right, .up, .down:
+            responder.keyDown(with: event)
+            return true
+        default:
+            return false
+        }
     }
 }
 

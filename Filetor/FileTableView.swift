@@ -1145,16 +1145,15 @@ final class QLTableView: PaneTableView {
     }
 
     private func moveSelectionForPageKey(_ event: NSEvent) -> Bool {
-        guard numberOfRows > 0, let character = event.charactersIgnoringModifiers?.unicodeScalars.first else { return false }
-        let key = Int(character.value)
+        guard numberOfRows > 0, let key = PaneNavigationKey(event) else { return false }
         let destination: Int
         switch key {
-        case NSHomeFunctionKey:
+        case .home:
             destination = 0
-        case NSEndFunctionKey:
+        case .end:
             destination = numberOfRows - 1
-        case NSPageUpFunctionKey, NSPageDownFunctionKey:
-            let upwards = key == NSPageUpFunctionKey
+        case .pageUp, .pageDown:
+            let upwards = key == .pageUp
             if selectedRow < 0 {
                 let visibleRows = rows(in: visibleRect)
                 guard visibleRows.length > 0 else { return false }

@@ -31,8 +31,8 @@ struct IconGridView: View, FilePaneCommandTarget {
             focus()
             pane.selection = []
             pane.iconSelectionCursor.reset()
-        } handleKey: { event, columns in
-            pane.isCurrentFileView(generation, mode: 1) && handleKey(event, entries: entries, columns: columns)
+        } handleKey: { event, columns, pageRows in
+            pane.isCurrentFileView(generation, mode: 1) && handleKey(event, entries: entries, columns: columns, pageRows: pageRows)
         } content: {
             ForEach(entries) { item in
                 tile(item, entries: entries, generation: generation).paneMarqueeItem(item.url).id(item.id)
@@ -89,9 +89,9 @@ struct IconGridView: View, FilePaneCommandTarget {
         app.focusContent(of: pane)
     }
 
-    private func handleKey(_ event: NSEvent, entries: [FileItem], columns: Int) -> Bool {
-        guard let offset = PaneNavigationKey(event)?.gridOffset(columns: columns) else { return false }
-        if let selected = pane.iconSelectionCursor.move(in: entries, by: offset,
+    private func handleKey(_ event: NSEvent, entries: [FileItem], columns: Int, pageRows: Int) -> Bool {
+        guard let movement = PaneNavigationKey(event)?.selectionMovement(columns: columns, pageRows: pageRows) else { return false }
+        if let selected = pane.iconSelectionCursor.move(in: entries, using: movement,
                                                         extending: event.modifierFlags.contains(.shift), selection: pane.selection) {
             pane.selection = selected
         }
@@ -112,12 +112,12 @@ struct PaneIconTile<Icon: View>: View {
     var body: some View {
         let selected = fileURL.flatMap { marqueePreview?.contains($0) } ?? self.selected
         let selectionColor = selectionIsActive ? Color.filetor : Color(nsColor: .unemphasizedSelectedContentBackgroundColor)
-        VStack(spacing: 4) {
+        VStack(spacing: PaneIconGridLayout.tileSpacing) {
             icon()
             Text(name)
-                .font(.system(size: 12 * scale))
+                .font(.system(size: PaneIconGridLayout.nameFontSize * scale))
                 .multilineTextAlignment(.center)
-                .lineLimit(2)
+                .lineLimit(PaneIconGridLayout.nameLines)
                 .foregroundStyle(selected && selectionIsActive ? Color.white : Color.primary)
                 .padding(.horizontal, 4)
                 .background(selected ? selectionColor : .clear, in: RoundedRectangle(cornerRadius: 4))
@@ -127,7 +127,7 @@ struct PaneIconTile<Icon: View>: View {
                     .foregroundStyle(.secondary)
             }
         }
-        .padding(6)
+        .padding(PaneIconGridLayout.tilePadding)
         .frame(maxWidth: .infinity)
         .background(selected ? Color.primary.opacity(0.08) : .clear, in: RoundedRectangle(cornerRadius: 8))
     }
@@ -142,7 +142,7 @@ struct PaneIconGrid<ID: Hashable, Content: View>: View {
     var fileCommandTarget: (any FilePaneCommandTarget)? = nil
     var marqueeSelection: PaneMarqueeSelection? = nil
     let onEmptyClick: () -> Void
-    let handleKey: (NSEvent, Int) -> Bool
+    let handleKey: (NSEvent, Int, Int) -> Bool
     @ViewBuilder let content: () -> Content
 
     var body: some View {
@@ -153,10 +153,11 @@ struct PaneIconGrid<ID: Hashable, Content: View>: View {
         }
         GeometryReader { viewport in
             let columns = PaneIconGridLayout.columnCount(width: viewport.size.width, iconSize: iconSize, scale: scale)
+            let pageRows = PaneIconGridLayout.pageRows(height: viewport.size.height, iconSize: iconSize, scale: scale)
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: minimumWidth), spacing: PaneIconGridLayout.spacing)],
-                              spacing: 10, content: content)
+                              spacing: PaneIconGridLayout.rowSpacing, content: content)
                         .padding(PaneIconGridLayout.padding)
                         .frame(minHeight: viewport.size.height, alignment: .top)
                         .modifier(PaneMarqueeBackground(fileDrop: drop, pane: pane, onClick: onEmptyClick,
@@ -168,7 +169,7 @@ struct PaneIconGrid<ID: Hashable, Content: View>: View {
             }
             .background {
                 PaneKeyboardResponder(app: app, pane: pane, fileCommandTarget: fileCommandTarget) { event in
-                    handleKey(event, columns)
+                    handleKey(event, columns, pageRows)
                 }
             }
         }
@@ -178,6 +179,11 @@ struct PaneIconGrid<ID: Hashable, Content: View>: View {
 enum PaneIconGridLayout {
     static let spacing: CGFloat = 6
     static let padding: CGFloat = 12
+    static let rowSpacing: CGFloat = 10
+    static let tileSpacing: CGFloat = 4
+    static let tilePadding: CGFloat = 6
+    static let nameFontSize: CGFloat = 12
+    static let nameLines = 2
 
     static func minimumWidth(iconSize: CGFloat, scale: CGFloat) -> CGFloat {
         max(96, iconSize + 44) * scale
@@ -185,6 +191,13 @@ enum PaneIconGridLayout {
 
     static func columnCount(width: CGFloat, iconSize: CGFloat, scale: CGFloat) -> Int {
         max(1, Int((width - 2 * padding + spacing) / (minimumWidth(iconSize: iconSize, scale: scale) + spacing)))
+    }
+
+    static func pageRows(height: CGFloat, iconSize: CGFloat, scale: CGFloat) -> Int {
+        // Use the taller, two-line labels to estimate a page even before the next rows are drawn.
+        let labelHeight = CGFloat(nameLines) * nameFontSize * 1.25
+        let rowHeight = (iconSize + labelHeight) * scale + tileSpacing + 2 * tilePadding + rowSpacing
+        return max(1, Int((height - 2 * padding + rowSpacing) / rowHeight))
     }
 }
 

@@ -2,6 +2,8 @@ import AppKit
 import Observation
 import SwiftUI
 
+private let columnRowHeight: CGFloat = 24
+
 /// Column view: each selected folder opens its contents in a new column to the right.
 struct ColumnsView: View, FilePaneCommandTarget {
     let pane: PaneModel
@@ -32,16 +34,12 @@ struct ColumnsView: View, FilePaneCommandTarget {
         let drop = FilePaneDrop(app: app, pane: pane) {
             pane.isCurrentFileView(generation, mode: 2) && pane.fileDirectory == directory
         }
-        PaneColumns(count: folders.count, scale: scale, revealIndex: activeColumn,
-                    fileDrop: drop, pane: pane,
-                    onEmptyClick: { clearSelection() }) { index in
+        PaneColumns(app: app, pane: pane, count: folders.count, scale: scale, revealIndex: activeColumn,
+                    fileDrop: drop, fileCommandTarget: self, onEmptyClick: { clearSelection() }) { event, pageRows in
+            pane.isCurrentFileView(generation, mode: 2) && handleKey(event, pageRows: pageRows)
+        } content: { index in
             let request = FolderRequest(url: folders[index], showHidden: pane.showHidden)
             fileColumn(listings[index], request: request, index: index, generation: generation)
-        }
-        .background {
-            PaneKeyboardResponder(app: app, pane: pane, fileCommandTarget: self) { event in
-                pane.isCurrentFileView(generation, mode: 2) && handleKey(event)
-            }
         }
     }
 
@@ -173,11 +171,11 @@ struct ColumnsView: View, FilePaneCommandTarget {
         columns.activeColumn = column
     }
 
-    private func handleKey(_ event: NSEvent) -> Bool {
+    private func handleKey(_ event: NSEvent, pageRows: Int) -> Bool {
         guard let key = PaneNavigationKey(event) else { return false }
         let column = min(activeColumn, roots.count - 1)
         let extending = event.modifierFlags.contains(.shift)
-        if extending && key != .down && key != .up { return false }
+        if extending && (key == .left || key == .right) { return false }
         switch key {
         case .left:
             guard column > 0 else { return false }
@@ -201,10 +199,10 @@ struct ColumnsView: View, FilePaneCommandTarget {
                 pane.selection = []
                 columns.selectionCursor.reset()
             }
-        case .down, .up:
+        case .down, .up, .home, .end, .pageUp, .pageDown:
+            guard let movement = key.selectionMovement(columns: 1, pageRows: pageRows) else { return false }
             let entries = items(in: column)
-            let step = key == .down ? 1 : -1
-            guard let selected = columns.selectionCursor.move(in: entries, by: step, extending: extending, selection: pane.selection),
+            guard let selected = columns.selectionCursor.move(in: entries, using: movement, extending: extending, selection: pane.selection),
                   let position = columns.selectionCursor.position else { return true }
             if !showsFolders {
                 pane.selection = selected
@@ -329,16 +327,20 @@ final class FileColumnState {
 }
 
 struct PaneColumns<Content: View>: View {
+    let app: AppModel
+    let pane: PaneModel
     let count: Int
     let scale: CGFloat
     var revealIndex: Int? = nil
     var fileDrop: FilePaneDrop? = nil
-    var pane: PaneModel? = nil
+    var fileCommandTarget: (any FilePaneCommandTarget)? = nil
     let onEmptyClick: () -> Void
+    let handleKey: (NSEvent, Int) -> Bool
     @ViewBuilder let content: (Int) -> Content
 
     var body: some View {
         GeometryReader { viewport in
+            let pageRows = max(1, Int(viewport.size.height / (columnRowHeight * scale)))
             ScrollViewReader { proxy in
                 ScrollView(.horizontal) {
                     HStack(spacing: 0) {
@@ -359,6 +361,11 @@ struct PaneColumns<Content: View>: View {
                 }
                 .onChange(of: revealIndex, initial: true) { _, index in
                     if let index, (0..<count).contains(index) { proxy.scrollTo(index) }
+                }
+            }
+            .background {
+                PaneKeyboardResponder(app: app, pane: pane, fileCommandTarget: fileCommandTarget) { event in
+                    handleKey(event, pageRows)
                 }
             }
         }
@@ -421,7 +428,7 @@ struct PaneColumnRow<Icon: View>: View {
         .font(.system(size: 13 * scale))
         .foregroundStyle(highlighted ? Color.white : Color.primary)
         .padding(.horizontal, 8)
-        .frame(height: 24 * scale)
+        .frame(height: columnRowHeight * scale)
         .background(highlighted ? Color.filetor : selected ? muted : Color.clear)
         .contentShape(Rectangle())
     }

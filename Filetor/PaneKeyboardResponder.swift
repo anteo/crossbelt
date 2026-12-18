@@ -135,26 +135,57 @@ final class PaneFocus {
 }
 
 enum PaneNavigationKey: Equatable {
-    case left, right, down, up, enter
+    case left, right, down, up, home, end, pageUp, pageDown, enter
 
     init?(_ event: NSEvent) {
-        switch event.keyCode {
-        case 123: self = .left
-        case 124: self = .right
-        case 125: self = .down
-        case 126: self = .up
-        case 36, 76: self = .enter
+        // Fn+arrow can deliver a navigation character even when the key code identifies an arrow.
+        let character = Int(event.charactersIgnoringModifiers?.unicodeScalars.first?.value ?? 0)
+        switch (character, event.keyCode) {
+        case (NSHomeFunctionKey, _), (_, 115): self = .home
+        case (NSEndFunctionKey, _), (_, 119): self = .end
+        case (NSPageUpFunctionKey, _), (_, 116): self = .pageUp
+        case (NSPageDownFunctionKey, _), (_, 121): self = .pageDown
+        case (_, 123): self = .left
+        case (_, 124): self = .right
+        case (_, 125): self = .down
+        case (_, 126): self = .up
+        case (_, 36), (_, 76): self = .enter
         default: return nil
         }
     }
 
-    func gridOffset(columns: Int) -> Int? {
+    func selectionMovement(columns: Int, pageRows: Int) -> Movement? {
         switch self {
-        case .left: return -1
-        case .right: return 1
-        case .down: return columns
-        case .up: return -columns
+        case .left: return .offset(-1)
+        case .right: return .offset(1)
+        case .down: return .offset(columns)
+        case .up: return .offset(-columns)
+        case .home: return .first
+        case .end: return .last
+        case .pageUp: return .page(-pageRows * columns)
+        case .pageDown: return .page(pageRows * columns)
         case .enter: return nil
+        }
+    }
+
+    enum Movement {
+        case offset(Int), page(Int), first, last
+
+        func destination(from current: Int?, count: Int) -> Int? {
+            guard count > 0 else { return nil }
+            let last = count - 1
+            let target: Int
+            switch self {
+            case .offset(let offset):
+                target = current.map { $0 + offset } ?? (offset > 0 ? 0 : last)
+            case .page(let offset):
+                target = current.map { $0 + offset } ?? max(0, offset - 1)
+            case .first:
+                target = 0
+            case .last:
+                target = last
+            }
+            return min(max(target, 0), last)
         }
     }
 }
@@ -180,11 +211,10 @@ struct FileSelectionCursor {
         return result
     }
 
-    mutating func move(in items: [FileItem], by offset: Int, extending: Bool, selection: Set<URL>) -> Set<URL>? {
-        guard !items.isEmpty else { return nil }
+    mutating func move(in items: [FileItem], using movement: PaneNavigationKey.Movement,
+                       extending: Bool, selection: Set<URL>) -> Set<URL>? {
         let current = selectedIndex(in: items, selection: selection)
-        let next = current.map { min(max($0 + offset, 0), items.count - 1) }
-            ?? (offset > 0 ? 0 : items.count - 1)
+        guard let next = movement.destination(from: current, count: items.count) else { return nil }
 
         guard extending else {
             reset(to: items[next].url)
