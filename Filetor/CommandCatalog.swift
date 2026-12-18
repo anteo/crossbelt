@@ -145,6 +145,7 @@ struct AppCommand: Identifiable {
     var isEnabled: (CommandContext) -> Bool = { _ in true }
     var state: ((CommandContext) -> Bool)? = nil
     var displayTitle: ((CommandContext) -> String)? = nil
+    var shortcutDetail: String? = nil
     var run: ((CommandContext) -> Void)? = nil
 
     var canEditShortcuts: Bool {
@@ -498,8 +499,6 @@ struct AppCommand: Identifiable {
                 if service.canPerform(withItems: urls) { service.perform(withItems: urls) }
             }
         }),
-        .init(id: "tag", title: "Toggle Tag", section: .files, inPalette: false, inShortcuts: false,
-              requirement: .selection(.write), run: { c in if let tag = c.text { c.app.toggleTag(tag, on: c.urls) } }),
         .init(id: "newTag", title: "New Tag…", section: .files, inPalette: false, inShortcuts: false,
               requirement: .selection(.write), run: { $0.app.newTag(for: $0.urls) }),
         .init(id: "removeTags", title: "Remove All Tags", section: .files, inPalette: false, inShortcuts: false,

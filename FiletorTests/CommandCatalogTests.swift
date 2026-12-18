@@ -101,6 +101,23 @@ import SwiftUI
     #expect(binding.text == "⌃ A")
 }
 
+@Test @MainActor func folderShortcutFollowsTheFolderAcrossSections() throws {
+    let suite = "FolderShortcutTests.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let preferences = ShortcutPreferences(defaults: defaults)
+    let folder = URL(filePath: "/tmp/example", directoryHint: .isDirectory)
+    let recent = CommandCatalog.folder(folder)
+    let favorite = CommandCatalog.folder(folder, title: "Example project")
+    let otherFolder = CommandCatalog.folder(URL(filePath: "/elsewhere/example", directoryHint: .isDirectory))
+    let binding = ShortcutAssignment(CommandShortcut("1", .control))
+
+    preferences.set([binding], for: recent)
+    #expect(preferences.bindings(for: favorite).map(\.text) == ["⌃ 1"])
+    #expect(preferences.bindings(for: otherFolder).isEmpty)
+    #expect(preferences.conflict(for: binding, among: [favorite], excluding: otherFolder, replacing: nil)?.id == recent.id)
+}
+
 @Test @MainActor func copyToPaneUsesTheFocusedSourceAndTheMatchingDestination() async throws {
     let root = try temporaryDirectory()
     let fm = FileManager.default

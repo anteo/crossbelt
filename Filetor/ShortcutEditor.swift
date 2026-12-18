@@ -73,6 +73,7 @@ struct ShortcutEditor: View {
                 let entries = group.entries.filter {
                     $0.command.title.localizedCaseInsensitiveContains(query)
                         || $0.keys.localizedCaseInsensitiveContains(query)
+                        || $0.command.shortcutDetail?.localizedCaseInsensitiveContains(query) == true
                 }
                 return entries.isEmpty ? nil : SearchGroup(title: group.title, entries: entries)
             }
@@ -111,7 +112,10 @@ struct ShortcutEditor: View {
             let commands = CommandCatalog.all.filter { $0.section == section && $0.inShortcuts }
             return SearchGroup(title: section.rawValue, entries: commands.map { Entry($0) })
         }
-        return fixed.filter { !$0.entries.isEmpty }
+        let dynamic = CommandCatalog.dynamicGroups(in: app).map { group in
+            SearchGroup(title: group.title, entries: group.commands.map { Entry($0) })
+        }
+        return (fixed + dynamic).filter { !$0.entries.isEmpty }
     }
 
     var body: some View {
@@ -143,6 +147,9 @@ struct ShortcutEditor: View {
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(command.title).lineLimit(1).help(command.title)
+                    if let detail = command.shortcutDetail {
+                        Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle).help(detail)
+                    }
                 }
                 if command.canEditShortcuts && entry.shortcutLabels.count < ShortcutPreferences.limit && !addingShortcut {
                     Button { startRecording(command, at: nil) } label: {
@@ -253,7 +260,7 @@ struct ShortcutEditor: View {
             return
         }
         let candidate = ShortcutAssignment(binding)
-        let commands = CommandCatalog.all
+        let commands = CommandCatalog.all + CommandCatalog.dynamicGroups(in: app).flatMap(\.commands)
         if let conflict = preferences.conflict(for: candidate, event: event, among: commands, excluding: command, replacing: recording.index) {
             let message = conflict.id == command.id ? "This shortcut is already assigned here." : "Already used by \(conflict.title)."
             feedback = (command.id, message)

@@ -64,7 +64,6 @@ struct GoToFolderPopup: View {
     @FocusState private var focused: Bool
     @AppStorage("textSize") private var textSize = 1
     @AppStorage("recentServers") private var recentServersRaw = ""
-    @AppStorage("recentFolders") private var recentFoldersRaw = ""
     @State private var appeared = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -164,7 +163,7 @@ struct GoToFolderPopup: View {
     }
 
     private var recentServers: [String] { recentServersRaw.split(separator: "\n").map(String.init) }
-    private var recentFolders: [String] { recentFoldersRaw.split(separator: "\n").map(String.init) }
+    private var recentFolders: [String] { RecentFolderHistory.shared.paths }
 
     private func abbreviated(_ path: String) -> String {
         (path as NSString).abbreviatingWithTildeInPath
@@ -268,7 +267,7 @@ struct GoToFolderPopup: View {
         }
         if result.isFolder {
             if result.url.isFileURL {
-                recentFoldersRaw = remember(recentFoldersRaw, adding: result.url.standardizedFileURL.path)
+                RecentFolderHistory.shared.record(result.url)
             }
             pane.navigate(to: result.url)
         } else {

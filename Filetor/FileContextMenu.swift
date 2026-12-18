@@ -98,11 +98,8 @@ enum FileContextMenu {
 
     private static func tags(in context: CommandContext) -> NSMenuItem {
         let store = TagStore.shared
-        let command = CommandCatalog["tag"]
         let items = store.all.compactMap { tag -> NSMenuItem? in
-            var chosen = context
-            chosen.text = tag.name
-            guard let item = action(command, in: chosen, title: tag.name) else { return nil }
+            guard let item = action(CommandCatalog.tag(tag), in: context) else { return nil }
             let count = context.items.filter { file in file.tags.contains { store.matches($0, tag.name) } }.count
             item.state = count == 0 ? .off : (count == context.items.count ? .on : .mixed)
             item.attributedTitle = FinderTags.menuTitle(tag.name, color: tag.color)

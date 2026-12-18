@@ -54,6 +54,10 @@ final class TagStore {
     func color(for name: String) -> NSColor? { label(for: name).map { Self.colors[$0] } }
     func isStandard(_ name: String) -> Bool { label(for: name) != nil }
 
+    func shortcutID(for name: String) -> String {
+        label(for: name).map { "label:\($0)" } ?? "name:" + name
+    }
+
     /// Names a tag can have on disk: the localized name and the English one for standard tags.
     func aliases(of name: String) -> [String] {
         guard let n = label(for: name) else { return [name] }

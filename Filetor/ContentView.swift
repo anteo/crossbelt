@@ -15,7 +15,8 @@ struct ContentView: View {
 
     private var windowShortcutAliases: some View {
         let context = CommandContext(app: app)
-        return ForEach(CommandCatalog.all) { command in
+        let commands = CommandCatalog.all + CommandCatalog.dynamicGroups(in: app).flatMap(\.commands)
+        return ForEach(commands) { command in
             ForEach(command.extraWindowShortcuts, id: \.text) { binding in
                 Button(command.title) { command.perform(in: CommandContext.focused(app)) }
                     .keyboardShortcut(binding.keyboardShortcut)

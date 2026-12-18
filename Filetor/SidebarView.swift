@@ -407,7 +407,11 @@ struct SidebarView: View {
                 .background(RoundedRectangle(cornerRadius: 7).fill(on ? Color.primary.opacity(0.09) : Color.clear))
                 .contentShape(Rectangle())
                 .onTapGesture {
-                    CommandCatalog["open"].perform(in: CommandContext(app: app, targetURL: p.url))
+                    if isFavorites {
+                        CommandCatalog.folder(p.url, title: p.name).perform(in: CommandContext(app: app))
+                    } else {
+                        CommandCatalog["open"].perform(in: CommandContext(app: app, targetURL: p.url))
+                    }
                 }
                 .modifier(FavoriteRowModifier(enabled: isFavorites, url: p.url, app: app, dragging: $draggingFavorite,
                                               card: dragCard(p.name), onDragStart: watchDragEnd))

@@ -106,6 +106,15 @@ struct FiletorCommands: Commands {
                     menuItem(command, context: context)
                 }
             }
+            if location == .go || location == .edit {
+                let dynamic = CommandCatalog.dynamicGroups(in: app).filter { $0.menu == location }
+                if !dynamic.isEmpty { Divider() }
+                ForEach(dynamic) { group in
+                    Menu(group.title) {
+                        ForEach(group.commands) { command in commandButton(command, context: context) }
+                    }
+                }
+            }
         }
     }
 

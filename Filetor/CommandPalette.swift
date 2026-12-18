@@ -27,7 +27,15 @@ struct CommandPalette: View {
             command.inPalette && (q.isEmpty || command.title.localizedCaseInsensitiveContains(q)
                                   || command.title(in: context).localizedCaseInsensitiveContains(q))
         }
-        let rows = matches.map { Result(cmd: $0, title: $0.title(in: context), enabled: $0.canRun(in: context)) }
+        var rows = matches.map { Result(cmd: $0, title: $0.title(in: context), enabled: $0.canRun(in: context)) }
+        for group in CommandCatalog.dynamicGroups(in: app) {
+            rows += group.commands.compactMap { command in
+                let title = "\(group.title) › \(command.title)"
+                guard q.isEmpty || title.localizedCaseInsensitiveContains(q)
+                    || command.shortcutDetail?.localizedCaseInsensitiveContains(q) == true else { return nil }
+                return Result(cmd: command, title: title, enabled: command.canRun(in: context))
+            }
+        }
         let prefix: (Result) -> Bool = { q.isEmpty || $0.title.lowercased().hasPrefix(q.lowercased()) }
         let ordered = rows.filter(prefix) + rows.filter { !prefix($0) }
         var list = ordered.filter(\.enabled) + ordered.filter { !$0.enabled }

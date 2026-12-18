@@ -1,0 +1,67 @@
+import SwiftUI
+
+@Observable
+final class RecentFolderHistory {
+    static let shared = RecentFolderHistory()
+
+    private let key = "recentFolders"
+    private(set) var paths: [String]
+
+    private init() {
+        paths = (UserDefaults.standard.string(forKey: key) ?? "").split(separator: "\n").map(String.init)
+    }
+
+    func record(_ url: URL) {
+        let path = url.standardizedFileURL.path
+        paths = [path] + Array(paths.lazy.filter { $0 != path }.prefix(4))
+        UserDefaults.standard.set(paths.joined(separator: "\n"), forKey: key)
+    }
+}
+
+extension CommandCatalog {
+    struct DynamicGroup: Identifiable {
+        let title: String
+        let menu: CommandMenuLocation
+        let commands: [AppCommand]
+        var id: String { title }
+    }
+
+    private static let folderPrefix = "folder:"
+
+    static func dynamicGroups(in app: AppModel) -> [DynamicGroup] {
+        var seen = Set<String>()
+        let favorites = app.favorites.urls.map { folder($0, title: app.favorites.place(for: $0).name) }
+            .filter { seen.insert($0.id).inserted }
+        let recent = RecentFolderHistory.shared.paths.map { folder(URL(filePath: $0, directoryHint: .isDirectory)) }
+            .filter { seen.insert($0.id).inserted }
+
+        let retained = ShortcutPreferences.shared.overrides.keys.sorted().compactMap { id -> AppCommand? in
+            guard id.hasPrefix(folderPrefix), seen.insert(id).inserted,
+                  let url = URL(string: String(id.dropFirst(folderPrefix.count))), url.isFileURL,
+                  ShortcutPreferences.shared.overrides[id]?.isEmpty == false else { return nil }
+            return folder(url)
+        }
+        return [
+            DynamicGroup(title: "Favorites", menu: .go, commands: favorites),
+            DynamicGroup(title: "Recent Folders", menu: .go, commands: recent),
+            DynamicGroup(title: "Folder Shortcuts", menu: .go, commands: retained),
+            DynamicGroup(title: "Toggle Tag", menu: .edit, commands: TagStore.shared.all.map(tag))
+        ].filter { !$0.commands.isEmpty }
+    }
+
+    static func folder(_ url: URL, title: String? = nil) -> AppCommand {
+        let folderURL = URL(filePath: url.standardizedFileURL.path, directoryHint: .isDirectory)
+        let name = title ?? (folderURL.lastPathComponent.isEmpty ? "/" : folderURL.lastPathComponent)
+        return AppCommand(id: folderPrefix + folderURL.absoluteString, title: name, section: .navigation, menu: .go,
+                          isEnabled: { $0.pane.fileSystems.allows(.list, at: folderURL) },
+                          shortcutDetail: (folderURL.path as NSString).abbreviatingWithTildeInPath, run: {
+            $0.pane.navigate(to: folderURL)
+        })
+    }
+
+    static func tag(_ tag: TagInfo) -> AppCommand {
+        let id = TagStore.shared.shortcutID(for: tag.name)
+        return AppCommand(id: "tag:" + id, title: tag.name, section: .files, menu: .edit,
+                          requirement: .selection(.write), run: { $0.app.toggleTag(tag.name, on: $0.urls) })
+    }
+}
