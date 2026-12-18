@@ -275,9 +275,11 @@ struct SidebarView: View {
         Button(action: action) {
             Image(systemName: "eject.fill")
                 .font(.system(size: 10 * s))
-                .foregroundStyle(Color.primary.opacity(0.5))
+                .frame(width: 18 * s)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .modifier(SidebarActionHover())
         .accessibilityLabel(Text(title))
         .help(Text(title))
     }
@@ -448,7 +450,7 @@ struct SidebarView: View {
                 Button("Hide") { setHidden(title, true) }
                     .buttonStyle(.plain)
                     .font(.system(size: 11.5 * s))
-                    .modifier(SidebarHeaderActionHover())
+                    .modifier(SidebarActionHover())
                     .help("Hide \(title) from the sidebar. Show it again with a right-click in the sidebar.")
             }
             if let addCommand {
@@ -460,7 +462,7 @@ struct SidebarView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .modifier(SidebarHeaderActionHover())
+                .modifier(SidebarActionHover())
                 .disabled(!addCommand.canRun(in: context))
                 .accessibilityLabel(Text(addCommand.title))
                 .help(addCommand.title)
@@ -702,7 +704,7 @@ struct SidebarView: View {
     }
 }
 
-private struct SidebarHeaderActionHover: ViewModifier {
+private struct SidebarActionHover: ViewModifier {
     @Environment(\.isEnabled) private var isEnabled
     @State private var hovered = false
 
