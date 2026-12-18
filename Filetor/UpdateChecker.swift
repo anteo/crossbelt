@@ -14,12 +14,9 @@ final class UpdateChecker {
         let major: Int
         let minor: Int
         let patch: Int
-        let build: Int
 
         init?(_ value: String) {
-            let fields = value.split(separator: "+", omittingEmptySubsequences: false)
-            guard fields.count == 2, let build = Int(fields[1]), build > 0 else { return nil }
-            let components = fields[0].split(separator: ".", omittingEmptySubsequences: false)
+            let components = value.split(separator: ".", omittingEmptySubsequences: false)
             guard components.count == 3,
                   let major = Int(components[0]), major >= 0,
                   let minor = Int(components[1]), minor >= 0,
@@ -27,23 +24,21 @@ final class UpdateChecker {
             self.major = major
             self.minor = minor
             self.patch = patch
-            self.build = build
             guard label == value else { return nil }
         }
 
-        var label: String { "\(major).\(minor).\(patch)+\(build)" }
+        var label: String { "\(major).\(minor).\(patch)" }
 
         func isNewer(than other: Version) -> Bool {
-            (major, minor, patch, build) > (other.major, other.minor, other.patch, other.build)
+            (major, minor, patch) > (other.major, other.minor, other.patch)
         }
     }
 
     static let repo = "anteo/filetor-plus"
     private static let installedVersion: Version? = {
         let info = Bundle.main.infoDictionary
-        guard let version = info?["CFBundleShortVersionString"] as? String,
-              let build = info?["CFBundleVersion"] as? String else { return nil }
-        return Version("\(version)+\(build)")
+        guard let version = info?["CFBundleShortVersionString"] as? String else { return nil }
+        return Version(version)
     }()
     static var installedVersionLabel: String { installedVersion?.label ?? "?" }
 

@@ -9,10 +9,6 @@ ifneq ($(strip $(DEVELOPMENT_TEAM)),)
 SIGNING_ARGS := DEVELOPMENT_TEAM="$(DEVELOPMENT_TEAM)" CODE_SIGN_IDENTITY="Apple Development"
 endif
 
-ifneq ($(strip $(BUILD_NUMBER)),)
-BUILD_NUMBER_ARG := CURRENT_PROJECT_VERSION="$(BUILD_NUMBER)"
-endif
-
 .PHONY: build run install zip release clean
 
 build:
@@ -21,7 +17,7 @@ build:
 		-configuration "$(CONFIGURATION)" \
 		-destination 'platform=macOS' \
 		-derivedDataPath "$(CURDIR)/build" \
-		$(SIGNING_ARGS) $(BUILD_NUMBER_ARG) build
+		$(SIGNING_ARGS) build
 
 run: build
 	open "$(APP)"
@@ -33,6 +29,7 @@ install:
 zip: build
 	ditto -c -k --sequesterRsrc --keepParent "$(APP)" "build/Filetor+.zip"
 
+release: export FILETOR_RELEASE_VERSION := $(VERSION)
 release:
 	python3 scripts/release.py
 
