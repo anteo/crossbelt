@@ -101,7 +101,7 @@ extension CommandShortcut {
         (.leftArrow, [123]), (.rightArrow, [124]), (.downArrow, [125]), (.upArrow, [126])
     ]
 
-    init?(recording event: NSEvent, scope: Scope, showsInMenu: Bool) {
+    init?(recording event: NSEvent, scope: Scope, showsInMenu: Bool, allowsBareBackspaceInPane: Bool = false) {
         var modifiers: SwiftUI.EventModifiers = []
         if event.modifierFlags.contains(.control) { modifiers.insert(.control) }
         if event.modifierFlags.contains(.option) { modifiers.insert(.option) }
@@ -116,7 +116,9 @@ extension CommandShortcut {
             guard let character = ShortcutRecordingLayout.character(for: event) else { return nil }
             key = KeyEquivalent(character)
         }
-        self.init(key, modifiers, scope: scope, keyCodes: special?.codes ?? [], showsInMenu: showsInMenu)
+        let isPaneBackspace = allowsBareBackspaceInPane && modifiers.isEmpty && key.character == KeyEquivalent.delete.character
+        self.init(key, modifiers, scope: isPaneBackspace ? .pane : scope,
+                  keyCodes: special?.codes ?? [], showsInMenu: showsInMenu && !isPaneBackspace)
     }
 
     var canRecord: Bool {

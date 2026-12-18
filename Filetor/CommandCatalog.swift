@@ -146,6 +146,7 @@ struct AppCommand: Identifiable {
     var inShortcuts = true
     var toolbar: CommandToolbar? = nil
     var isMenuSubcommand = false
+    var allowsBareBackspaceInPane = false
     var menuPresentation: CommandMenuPresentation = .button
     var requirement: PaneCommandRequirement = .none
     var isEnabled: (CommandContext) -> Bool = { _ in true }
@@ -384,7 +385,8 @@ struct AppCommand: Identifiable {
         .init(id: "forward", title: "Forward", section: .navigation, shortcuts: [.init(.rightArrow), .init("]", scope: .window)],
               menu: .go, isEnabled: { $0.pane.canGoForward }, run: { $0.pane.goForward() }),
         .init(id: "enclosing", title: "Enclosing Folder", section: .navigation, shortcuts: [.init(.upArrow)], menu: .go,
-              toolbar: .init("enclosing", "chevron.up"), isEnabled: { $0.pane.canGoUp }, run: { $0.pane.goUp() }),
+              toolbar: .init("enclosing", "chevron.up"), allowsBareBackspaceInPane: true,
+              isEnabled: { $0.pane.canGoUp }, run: { $0.pane.goUp() }),
         .init(id: "goToFolder", title: "Go to Folder…", section: .navigation, shortcuts: [.init("g", [.command, .shift])],
               menu: .go, group: 1, toolbar: .init("connect", "arrow.right.circle", title: "Go to"), run: { $0.app.openGoTo() }),
         .init(id: "connectToServer", title: "Connect to Server…", section: .navigation,
