@@ -126,14 +126,14 @@ struct SuggestionFlow: Layout {
 /// One active search filter. Always on one line, with softly rounded corners.
 struct SearchChip: View {
     let text: String
-    let scale: CGFloat
+    let height: CGFloat
 
     var body: some View {
         Text(text)
             .lineLimit(1)
             .fixedSize()
             .padding(.horizontal, 9)
-            .padding(.vertical, 3 * scale)
+            .frame(height: height)
             .background(Color.filetor.opacity(0.12), in: RoundedRectangle(cornerRadius: 6))
             .foregroundStyle(Color.filetor)
     }

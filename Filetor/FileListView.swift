@@ -257,6 +257,8 @@ struct SearchSummaryBar: View {
     let pane: PaneModel
     let scale: CGFloat
 
+    private var rowHeight: CGFloat { 22 * scale }
+
     var body: some View {
         let query = pane.displayedSearch
         if query != nil || pane.aiAsking || pane.aiMessage != nil {
@@ -268,7 +270,7 @@ struct SearchSummaryBar: View {
                     } else if let query {
                         SuggestionFlow(spacing: 6) {
                             Text("Search Results").fontWeight(.semibold).fixedSize()
-                            ForEach(query.chips, id: \.self) { SearchChip(text: $0, scale: scale) }
+                            ForEach(query.chips, id: \.self) { SearchChip(text: $0, height: rowHeight) }
                             if let scope = query.scopeDescription(relativeTo: pane.browsingDirectory) {
                                 Text(scope).foregroundStyle(.secondary)
                             }
@@ -283,6 +285,7 @@ struct SearchSummaryBar: View {
                         .foregroundStyle(Color.filetor)
                 }
                 .font(.system(size: 12.5 * scale))
+                .frame(minHeight: rowHeight)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6 * scale)
                 Divider()
