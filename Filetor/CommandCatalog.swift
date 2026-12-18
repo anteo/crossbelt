@@ -301,13 +301,19 @@ struct AppCommand: Identifiable {
               isEnabled: { $0.pane.canClearSearch }, run: { $0.pane.clearSearch() }),
         .init(id: "rename", title: "Rename…", section: .files,
               shortcuts: [.init(.f2, []), .init(.return, [], scope: .pane, keyCodes: [36, 76])], menu: .edit, group: 1,
-              toolbar: .init("rename", "pencil", title: "Rename"), requirement: .selection(.rename), run: {
+              toolbar: .init("rename", "pencil", title: "Rename"), requirement: .selection(.rename),
+              isEnabled: { $0.urls.count == 1 || $0.urls.allSatisfy(\.isFileURL) }, run: {
             $0.app.beginRename($0.urls, in: $0.pane)
         }),
         .init(id: "duplicate", title: "Duplicate", section: .files, shortcuts: [.init("d")], menu: .edit, group: 1,
               toolbar: .init("duplicate", "plus.square.on.square"), requirement: .duplicate, run: { $0.app.duplicate($0.urls) }),
         .init(id: "trash", title: "Move to Trash", section: .files, shortcuts: [.init(.delete)], menu: .edit, group: 2,
-              toolbar: .init("trash", "trash"), requirement: .selection(.trash), run: { $0.app.trash($0.urls) }),
+              toolbar: .init("trash", "trash"), isEnabled: { c in
+            PaneCommandRequirement.selection(.trash).allows(c.app, in: c.pane, items: c.selection) ||
+                c.pane.fileSystems.canDeleteWithoutTrash(c.urls)
+        }, displayTitle: { c in
+            c.pane.fileSystems.canDeleteWithoutTrash(c.urls) ? "Delete Immediately…" : "Move to Trash"
+        }, run: { $0.app.trash($0.urls) }),
         .init(id: "deleteNow", title: "Delete Immediately…", section: .files, shortcuts: [.init(.delete, [.command, .option])],
               menu: .edit, group: 2, requirement: .selection(.delete), run: { $0.app.deleteImmediately($0.urls) }),
     ]

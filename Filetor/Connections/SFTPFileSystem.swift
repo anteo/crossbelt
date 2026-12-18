@@ -234,8 +234,8 @@ nonisolated final class SFTPFileSystem: RemoteFileEditor, @unchecked Sendable {
 
     func capabilities(at reference: FileReference) -> Set<FileOperation> {
         if reference.sameLocation(as: root) { return [.list, .read, .write, .createFile, .createDirectory, .copy] }
-        if reference.url.hasDirectoryPath { return [.list, .read, .write, .createFile, .createDirectory, .copy] }
-        return [.read, .copy]
+        if reference.url.hasDirectoryPath { return [.list, .read, .write, .createFile, .createDirectory, .copy, .rename, .delete] }
+        return [.read, .copy, .rename, .delete]
     }
 
     func list(_ directory: FileReference, hidden: Bool, unlessUnchanged: Int?) async throws -> FolderListing? {
@@ -296,6 +296,69 @@ nonisolated final class SFTPFileSystem: RemoteFileEditor, @unchecked Sendable {
             if !(error is CancellationError), (try? await sftp.getAttributes(at: destination)) != nil {
                 throw CocoaError(.fileWriteFileExists)
             }
+            throw Self.readable(error)
+        }
+    }
+
+    func rename(_ pairs: [(URL, String)]) async throws -> FileUndoWork? {
+        guard let (url, name) = pairs.first else { return nil }
+        guard pairs.count == 1 else { throw ConnectionError("Rename SFTP items one at a time.") }
+        let source = FileReference(url)
+        guard !source.sameLocation(as: root), SavedConnection.validSegment(name) else {
+            throw CocoaError(.fileWriteInvalidFileName)
+        }
+        guard url.lastPathComponent != name else { return nil }
+        let parent = FileReference(source.parentDirectory)
+        let target = FileReference(parent.url.appending(path: name, directoryHint: url.hasDirectoryPath ? .isDirectory : .notDirectory))
+        let destination = try path(target)
+        do {
+            _ = try await checkedPath(parent)
+            try Task.checkCancellation()
+            try await sftp.rename(at: path(source), to: destination)
+        } catch {
+            if !(error is CancellationError), (try? await sftp.getAttributes(at: destination)) != nil {
+                throw CocoaError(.fileWriteFileExists)
+            }
+            throw Self.readable(error)
+        }
+        return nil
+    }
+
+    func snapshot(_ reference: FileReference) async throws -> FileMutationItem {
+        guard !reference.sameLocation(as: root) else { throw CocoaError(.fileWriteNoPermission) }
+        do {
+            let location = try await checkedPath(reference)
+            let attributes = try await sftp.getAttributes(at: location)
+            return FileMutationItem(url: reference.url, version: try Self.version(of: attributes))
+        } catch {
+            throw Self.readable(error)
+        }
+    }
+
+    func delete(_ item: FileMutationItem) async throws {
+        let reference = FileReference(item.url)
+        guard !reference.sameLocation(as: root), let version = item.version else { throw CocoaError(.fileWriteNoPermission) }
+        do {
+            let location = try await checkedPath(reference)
+            let attributes = try await sftp.getAttributes(at: location)
+            guard try Self.version(of: attributes) == version else {
+                throw ConnectionError("The SFTP item changed before deletion.")
+            }
+            try Task.checkCancellation()
+            if item.url.hasDirectoryPath {
+                do { try await sftp.rmdir(at: location) }
+                catch {
+                    if Self.sftpStatus(error)?.errorCode == .failure,
+                       let entries = try? await sftp.listDirectory(atPath: location),
+                       entries.contains(where: { $0.components.contains { $0.filename != "." && $0.filename != ".." } }) {
+                        throw ConnectionError("The SFTP folder is not empty.")
+                    }
+                    throw error
+                }
+            } else {
+                try await sftp.remove(at: location)
+            }
+        } catch {
             throw Self.readable(error)
         }
     }

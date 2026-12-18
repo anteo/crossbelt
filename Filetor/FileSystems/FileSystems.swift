@@ -141,6 +141,10 @@ nonisolated final class FileSystems: @unchecked Sendable {
         provider(for: url)?.capabilities(at: FileReference(url)).contains(operation) == true
     }
 
+    func canDeleteWithoutTrash(_ urls: Set<URL>) -> Bool {
+        !urls.isEmpty && urls.allSatisfy { !allows(.trash, at: $0) && allows(.delete, at: $0) }
+    }
+
     func canOpen(_ item: FileItem) -> Bool {
         if item.isDirectory { return allows(.list, at: item.url) }
         return item.url.isFileURL ? allows(.read, at: item.url) : remoteEditor(for: item) != nil

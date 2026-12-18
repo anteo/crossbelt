@@ -918,7 +918,7 @@ struct FileTableView: NSViewRepresentable {
             if row >= 0, row < items.count, !table.selectedRowIndexes.contains(row) {
                 table.selectRowIndexes([row], byExtendingSelection: false)
             }
-            let selected = row < 0 ? [] : pane.selectedFiles(in: items)
+            let selected = row < 0 ? [] : table.selectedRowIndexes.compactMap { items.indices.contains($0) ? items[$0] : nil }
             FileContextMenu.populate(menu, app: parent.app, pane: parent.pane, items: selected)
         }
 

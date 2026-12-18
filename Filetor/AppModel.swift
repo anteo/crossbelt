@@ -876,7 +876,11 @@ final class AppModel {
     }()
 
     func trash(_ urls: Set<URL>) {
-        guard !urls.isEmpty, urls.allSatisfy({ fileSystems.allows(.trash, at: $0) }) else { return }
+        guard !urls.isEmpty else { return }
+        guard urls.allSatisfy({ fileSystems.allows(.trash, at: $0) }) else {
+            if fileSystems.canDeleteWithoutTrash(urls) { deleteImmediately(urls) }
+            return
+        }
         // Off the main thread: on a network disk trashItem can take a while before it fails, which showed the spinning wheel.
         // The toolbar progress ring only shows up when it takes longer than a moment, so quick trashing causes no flicker.
         let job = TransferJob(title: "Moving to Trash")
@@ -991,8 +995,8 @@ final class AppModel {
         }
     }
 
-    func confirmDelete() {
-        guard let items = pendingDelete else { return }
+    func confirmDelete(_ confirmed: [FileMutationItem]? = nil) {
+        guard let items = confirmed ?? pendingDelete, !items.isEmpty else { return }
         pendingDelete = nil
         // Runs in the background and shows in the toolbar progress ring like a copy.
         let job = TransferJob(title: items.count == 1 ? "Deleting \(items[0].url.lastPathComponent)" : "Deleting \(items.count) items")
@@ -1017,7 +1021,7 @@ final class AppModel {
 
     func beginRename(_ urls: Set<URL>, in source: PaneModel? = nil, defaultExtension: String? = nil) {
         let pane = source ?? active
-        guard active === pane, pane.isFolderLocation,
+        guard active === pane, pane.isFolderLocation, urls.count <= 1 || urls.allSatisfy(\.isFileURL),
               urls.allSatisfy({ fileSystems.allows(.rename, at: $0) }) else { return }
         if urls.count > 1 {
             renameRequest = nil

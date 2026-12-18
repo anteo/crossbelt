@@ -31,7 +31,9 @@ enum FileContextMenu {
         addGroup(actions(["copyPath", "touch", "getInfo", "calculateFolderSizes"], in: context)
                  + [share(in: context)].compactMap { $0 }
                  + actions(["revealInFinder", "terminal", "favorites", "showInFolder"], in: context), to: menu)
-        addGroup(actions(["trash", "deleteNow"], in: context), to: menu)
+        let removal = pane.fileSystems.canDeleteWithoutTrash(context.urls)
+            ? actions(["trash"], in: context) : actions(["trash", "deleteNow"], in: context)
+        addGroup(removal, to: menu)
     }
 
     private static func actions(_ ids: [String], in context: CommandContext) -> [NSMenuItem] {
