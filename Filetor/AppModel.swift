@@ -1001,16 +1001,25 @@ final class AppModel {
         pendingDelete = nil
         // Runs in the background and shows in the toolbar progress ring like a copy.
         let job = TransferJob(title: items.count == 1 ? "Deleting \(items[0].url.lastPathComponent)" : "Deleting \(items.count) items")
-        transfers.jobs.append(job)
-        Task {
+        let worker = Task {
             var failed: [String] = []
             for (i, item) in items.enumerated() {
                 guard !job.control.cancelled else { break }
                 job.currentName = item.url.lastPathComponent
                 do { try await fileSystems.delete(item) }
-                catch { failed.append("\(item.url.lastPathComponent): \(error.localizedDescription)") }
+                catch {
+                    if Task.isCancelled, !(error is PartialTransferError) { break }
+                    failed.append("\(item.url.lastPathComponent): \(error.localizedDescription)")
+                }
                 job.fraction = Double(i + 1) / Double(items.count)
             }
+            return failed
+        }
+        job.worker = worker
+        transfers.jobs.append(job)
+        Task {
+            let failed = await worker.value
+            job.worker = nil
             job.wasCancelled = job.control.cancelled
             job.isFinished = true
             refreshParents(of: items.map(\.url))

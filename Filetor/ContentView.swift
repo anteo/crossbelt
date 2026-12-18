@@ -572,10 +572,13 @@ private struct AppAlerts: ViewModifier {
             Button("Delete", role: .destructive) { app.confirmDelete(items) }
             Button("Cancel", role: .cancel) { app.pendingDelete = nil }
         } message: { items in
-            let urls = items.map(\.url)
-            Text(urls.count == 1
-                 ? "\"\(urls[0].lastPathComponent)\" will be deleted right away. You can't undo this."
-                 : "\(urls.count) items will be deleted right away. You can't undo this.")
+            let selection = items.count == 1 ? "\"\(items[0].url.lastPathComponent)\"" : "\(items.count) items"
+            let folderObjects = items.compactMap(\.contentsCount).reduce(0, +)
+            if folderObjects > 0 {
+                Text("\(selection) will be deleted right away, including \(folderObjects) objects in S3 folders. You can't undo this.")
+            } else {
+                Text("\(selection) will be deleted right away. You can't undo this.")
+            }
         }
         .alert("Filetor \(app.updater.promptVersion ?? "") is available", isPresented: Binding(
             get: { app.updater.promptVersion != nil },

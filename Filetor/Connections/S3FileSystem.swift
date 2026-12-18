@@ -40,7 +40,8 @@ nonisolated final class S3FileSystem: RemoteFileEditor, Sendable {
     func disconnect() async { session.invalidateAndCancel() }
 
     func capabilities(at reference: FileReference) -> Set<FileOperation> {
-        if reference.url.hasDirectoryPath { return [.list, .read, .write, .createFile, .createDirectory, .copy] }
+        if reference.sameLocation(as: root) { return [.list, .read, .write, .createFile, .createDirectory, .copy] }
+        if reference.url.hasDirectoryPath { return [.list, .read, .write, .createFile, .createDirectory, .copy, .delete] }
         return [.read, .copy, .rename, .delete]
     }
 
@@ -82,11 +83,7 @@ nonisolated final class S3FileSystem: RemoteFileEditor, Sendable {
     func list(_ directory: FileReference, hidden: Bool, unlessUnchanged: Int?) async throws -> FolderListing? {
         let prefix = try key(directory)
         var items: [FileItem] = []
-        var cursor: String?
-        var visited = Set<String>()
-        repeat {
-            try Task.checkCancellation()
-            let listing = try await page(prefix: prefix, cursor: cursor)
+        try await forEachPage(prefix: prefix, delimiter: "/") { listing in
             for value in listing.prefixes where value.hasPrefix(prefix) {
                 let name = String(value.dropFirst(prefix.count).dropLast())
                 guard SavedConnection.validSegment(name), hidden || !name.hasPrefix(".") else { continue }
@@ -100,9 +97,7 @@ nonisolated final class S3FileSystem: RemoteFileEditor, Sendable {
                 items.append(FileItem(reference: FileReference(child), isDirectory: false,
                                       size: value.size, modified: Self.date(value.modified)))
             }
-            cursor = listing.cursor
-            if let cursor, !visited.insert(cursor).inserted { throw ConnectionError("The S3 server repeated a listing page.") }
-        } while cursor != nil
+        }
         let signature = items.hashValue
         return signature == unlessUnchanged ? nil : FolderListing(items: items, signature: signature)
     }
@@ -205,7 +200,22 @@ nonisolated final class S3FileSystem: RemoteFileEditor, Sendable {
     }
 
     func snapshot(_ reference: FileReference) async throws -> FileMutationItem {
-        guard !reference.url.hasDirectoryPath, !reference.sameLocation(as: root) else { throw CocoaError(.fileWriteNoPermission) }
+        guard !reference.sameLocation(as: root) else { throw CocoaError(.fileWriteNoPermission) }
+        if reference.url.hasDirectoryPath {
+            let prefix = try key(reference)
+            var entries: [DeletionEntry] = []
+            try await forEachPage(prefix: prefix, delimiter: nil) { listing in
+                for object in listing.objects {
+                    guard Self.belongsToDeletionPrefix(object.key, prefix: prefix) else {
+                        throw ConnectionError("The S3 endpoint returned a key that could not be safely deleted in this folder.")
+                    }
+                    entries.append(DeletionEntry(key: object.key, etag: try Self.requireETag(object.etag)))
+                }
+            }
+            guard !entries.isEmpty else { throw CocoaError(.fileReadNoSuchFile) }
+            let version = String(decoding: try JSONEncoder().encode(entries), as: UTF8.self)
+            return FileMutationItem(url: reference.url, version: version, contentsCount: entries.count)
+        }
         let snapshot = try await replacementSnapshot(reference)
         let etag = try Self.requireETag(snapshot?.version)
         return FileMutationItem(url: reference.url, version: etag)
@@ -213,8 +223,48 @@ nonisolated final class S3FileSystem: RemoteFileEditor, Sendable {
 
     func delete(_ item: FileMutationItem) async throws {
         let reference = FileReference(item.url)
-        guard !reference.url.hasDirectoryPath, !reference.sameLocation(as: root) else { throw CocoaError(.fileWriteNoPermission) }
-        try await deleteObject(key(reference), etag: Self.requireETag(item.version))
+        guard !reference.sameLocation(as: root) else { throw CocoaError(.fileWriteNoPermission) }
+        let key = try key(reference)
+        if reference.url.hasDirectoryPath {
+            try await deleteFolder(item, prefix: key)
+        } else {
+            try await deleteObject(key, etag: Self.requireETag(item.version))
+        }
+    }
+
+    private struct DeletionEntry: Codable {
+        let key: String
+        let etag: String
+    }
+
+    private func deleteFolder(_ item: FileMutationItem, prefix: String) async throws {
+        guard let version = item.version else { throw CocoaError(.fileReadCorruptFile) }
+        let entries = try JSONDecoder().decode([DeletionEntry].self, from: Data(version.utf8))
+        guard !entries.isEmpty, entries.allSatisfy({ Self.belongsToDeletionPrefix($0.key, prefix: prefix) }) else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        var deleted = 0
+        var firstFailure: String?
+        for entry in entries {
+            if Task.isCancelled { break }
+            do {
+                try await deleteObject(entry.key, etag: Self.requireETag(entry.etag))
+                deleted += 1
+            } catch {
+                if Task.isCancelled { break }
+                if firstFailure == nil { firstFailure = "\(entry.key): \(error.localizedDescription)" }
+            }
+        }
+        if deleted != entries.count {
+            if Task.isCancelled, deleted == 0, firstFailure == nil { throw CancellationError() }
+            let detail = firstFailure ?? "Deletion was cancelled."
+            throw PartialTransferError(message: "Confirmed deletion of \(deleted) of \(entries.count) S3 objects. \(detail)")
+        }
+    }
+
+    private static func belongsToDeletionPrefix(_ key: String, prefix: String) -> Bool {
+        // A server or proxy can normalize dot segments in an object request.
+        key.utf8.starts(with: prefix.utf8) && !key.split(separator: "/").contains { $0 == "." || $0 == ".." }
     }
 
     private func deleteObject(_ key: String, etag: String) async throws {
@@ -284,6 +334,7 @@ nonisolated final class S3FileSystem: RemoteFileEditor, Sendable {
     private struct Listing {
         struct Object {
             let key: String
+            let etag: String?
             let size: Int64
             let modified: String
         }
@@ -292,12 +343,25 @@ nonisolated final class S3FileSystem: RemoteFileEditor, Sendable {
         let cursor: String?
     }
 
+    private func forEachPage(prefix: String, delimiter: String?, _ receive: (Listing) throws -> Void) async throws {
+        var cursor: String?
+        var visited = Set<String>()
+        repeat {
+            try Task.checkCancellation()
+            let listing = try await page(prefix: prefix, delimiter: delimiter, cursor: cursor)
+            try receive(listing)
+            cursor = listing.cursor
+            if let cursor, !visited.insert(cursor).inserted { throw ConnectionError("The S3 server repeated a listing page.") }
+        } while cursor != nil
+    }
+
     private static func element(_ name: String, in element: XMLElement) -> XMLElement? {
         element.elements(forName: name).first ?? element.elements(forLocalName: name, uri: element.uri).first
     }
 
-    private func page(prefix: String, cursor: String? = nil, limit: Int? = nil) async throws -> Listing {
-        var query = ["list-type": "2", "prefix": prefix, "delimiter": "/", "encoding-type": "url"]
+    private func page(prefix: String, delimiter: String? = "/", cursor: String? = nil, limit: Int? = nil) async throws -> Listing {
+        var query = ["list-type": "2", "prefix": prefix, "encoding-type": "url"]
+        if let delimiter { query["delimiter"] = delimiter }
         if let cursor { query["continuation-token"] = cursor }
         if let limit { query["max-keys"] = String(limit) }
         let (data, response) = try await session.data(for: signed("GET", query: query))
@@ -319,9 +383,12 @@ nonisolated final class S3FileSystem: RemoteFileEditor, Sendable {
             return encoded ? value.replacingOccurrences(of: "+", with: " ").removingPercentEncoding : value
         }
         let prefixes = children(result, "CommonPrefixes").compactMap { decode(field($0, "Prefix")) }
-        let objects = children(result, "Contents").compactMap { element -> Listing.Object? in
-            guard let value = decode(field(element, "Key")) else { return nil }
-            return Listing.Object(key: value, size: field(element, "Size").flatMap(Int64.init) ?? 0,
+        let objects = try children(result, "Contents").compactMap { element -> Listing.Object? in
+            guard let value = decode(field(element, "Key")) else {
+                if delimiter == nil { throw ConnectionError("The S3 endpoint returned an invalid object key.") }
+                return nil
+            }
+            return Listing.Object(key: value, etag: field(element, "ETag"), size: field(element, "Size").flatMap(Int64.init) ?? 0,
                                   modified: field(element, "LastModified") ?? "")
         }
         let next = field(result, "NextContinuationToken")

@@ -108,7 +108,7 @@ struct S3FileSystemTests {
         let folder = provider.root.appending(path: "folder", directoryHint: .isDirectory)
         #expect(systems.canDeleteWithoutTrash(files))
         #expect(!systems.allows(.delete, at: provider.root))
-        #expect(!systems.allows(.delete, at: folder))
+        #expect(systems.allows(.delete, at: folder))
         #expect(!systems.allows(.rename, at: folder))
 
         for file in files {
@@ -128,6 +128,40 @@ struct S3FileSystemTests {
 
         let unverified = provider.root.appending(path: "unverified.txt", directoryHint: .notDirectory)
         await #expect(throws: ConnectionError.self) { try await systems.snapshot(unverified, for: .delete) }
+    }
+
+    @Test func deleteFolderUsesAllPagesAndRemovesOnlyTheConfirmedKeys() async throws {
+        let host = "folder.s3.example.invalid"
+        let provider = try makeS3Provider(host: host)
+        let systems = FileSystems(additional: [provider])
+        let folder = provider.root.appending(path: "folder", directoryHint: .isDirectory)
+        let snapshot = try await systems.snapshot(folder, for: .delete)
+        #expect(snapshot.contentsCount == 3)
+        #expect(S3StubProtocol.log.requests(for: host).compactMap(\.httpMethod) == ["GET", "GET"])
+
+        try await systems.delete(snapshot)
+        let requests = S3StubProtocol.log.requests(for: host)
+        #expect(requests.compactMap(\.httpMethod) == ["GET", "GET", "DELETE", "DELETE", "DELETE"])
+        let deletions = requests.filter { $0.httpMethod == "DELETE" }
+        let paths = deletions.compactMap { $0.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false)?.percentEncodedPath } }
+        #expect(paths == ["/test-bucket/folder/", "/test-bucket/folder/a%20file.txt", "/test-bucket/folder/sub/deep%2Bname.txt"])
+        #expect(deletions.map { $0.value(forHTTPHeaderField: "If-Match") } == [S3StubProtocol.originalETag, S3StubProtocol.originalETag, S3StubProtocol.editedETag])
+    }
+
+    @Test func deleteFolderReportsPartialSuccessAndRejectsKeysOutsideItsPrefix() async throws {
+        let host = "partial-folder.s3.example.invalid"
+        let provider = try makeS3Provider(host: host)
+        let systems = FileSystems(additional: [provider])
+        let folder = provider.root.appending(path: "partial", directoryHint: .isDirectory)
+        let snapshot = try await systems.snapshot(folder, for: .delete)
+        let error = await #expect(throws: PartialTransferError.self) { try await systems.delete(snapshot) }
+        #expect(error?.message.contains("Confirmed deletion of 1 of 2 S3 objects") == true)
+
+        let invalid = provider.root.appending(path: "invalid", directoryHint: .isDirectory)
+        await #expect(throws: ConnectionError.self) { try await systems.snapshot(invalid, for: .delete) }
+        let ambiguous = provider.root.appending(path: "ambiguous", directoryHint: .isDirectory)
+        await #expect(throws: ConnectionError.self) { try await systems.snapshot(ambiguous, for: .delete) }
+        #expect(S3StubProtocol.log.requests(for: host).filter { $0.httpMethod == "DELETE" }.count == 2)
     }
 }
 
@@ -171,7 +205,7 @@ private final class S3StubProtocol: URLProtocol, @unchecked Sendable {
         }
         Self.log.record(request, host: host)
         let etag = request.value(forHTTPHeaderField: "If-Match")
-        let serverETag = url.lastPathComponent == "changed.txt" ? Self.editedETag : Self.originalETag
+        let serverETag = ["changed.txt", "deep+name.txt"].contains(url.lastPathComponent) ? Self.editedETag : Self.originalETag
         var status = 200
         var headers = ["ETag": Self.originalETag]
         var body = Data()
@@ -212,6 +246,8 @@ private final class S3StubProtocol: URLProtocol, @unchecked Sendable {
 
     private static func listing(_ query: [URLQueryItem]) -> (Int, Data) {
         let prefix = query.first(where: { $0.name == "prefix" })?.value
+        let token = query.first(where: { $0.name == "continuation-token" })?.value
+        let delimiter = query.first(where: { $0.name == "delimiter" })?.value
         func object(_ key: String, etag: String = originalETag) -> String {
             "<Contents><Key>\(key)</Key><ETag>\(etag)</ETag><Size>1</Size></Contents>"
         }
@@ -223,6 +259,17 @@ private final class S3StubProtocol: URLProtocol, @unchecked Sendable {
                 + "<CommonPrefixes><Prefix>my+folder%2F</Prefix></CommonPrefixes><CommonPrefixes><Prefix>raw%2F</Prefix></CommonPrefixes>"
         case "raw/":
             payload = object("raw/raw+plus.txt")
+        case "folder/" where delimiter == nil && token == nil:
+            payload = object("folder%2F") + object("folder%2Fa+file.txt")
+                + "<IsTruncated>true</IsTruncated><NextContinuationToken>next+page</NextContinuationToken>"
+        case "folder/" where delimiter == nil && token == "next+page":
+            payload = object("folder%2Fsub%2Fdeep%2Bname.txt", etag: editedETag)
+        case "partial/" where delimiter == nil:
+            payload = object("partial%2Fgood.txt") + object("partial%2Fchanged.txt")
+        case "invalid/" where delimiter == nil:
+            payload = object("invalid-neighbor%2Ffile.txt")
+        case "ambiguous/" where delimiter == nil:
+            payload = object("ambiguous%2F..%2Foutside.txt")
         default:
             return (400, Data())
         }

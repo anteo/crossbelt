@@ -283,6 +283,7 @@ nonisolated struct LocalFileTreeVersion: Sendable {
 nonisolated struct FileMutationItem: Sendable {
     let url: URL
     let identity: FileObjectIdentity?
+    let contentsCount: Int?
 
     /// Opaque provider version for conditional deletion. During a portable
     /// move, a local inode can survive an in-place edit while the upload runs.
@@ -291,12 +292,14 @@ nonisolated struct FileMutationItem: Sendable {
     init(_ url: URL) {
         self.url = url
         identity = FileObjectIdentity(at: url)
+        contentsCount = nil
         version = nil
     }
 
     init(exporting url: URL) throws {
         self.url = url
         identity = FileObjectIdentity(at: url)
+        contentsCount = nil
         version = try Self.localVersion(at: url)
     }
 
@@ -309,9 +312,10 @@ nonisolated struct FileMutationItem: Sendable {
         return "\(attributes.st_size):\(modified.tv_sec):\(modified.tv_nsec)"
     }
 
-    init(url: URL, version: String) {
+    init(url: URL, version: String, contentsCount: Int? = nil) {
         self.url = url
         self.version = version
+        self.contentsCount = contentsCount
         identity = nil
     }
 
