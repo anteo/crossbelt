@@ -1101,7 +1101,7 @@ private final class PaneTableClipView: NSClipView {
     }
 }
 
-/// Table input keeps the native row navigation and delegates file commands to the shared handler.
+/// Table input reveals keyboard destinations and delegates file commands to the shared handler.
 final class QLTableView: PaneTableView {
     weak var qlSource: FileTableView.Coordinator?
     lazy var fileCommands: FilePaneCommands = {
@@ -1137,17 +1137,21 @@ final class QLTableView: PaneTableView {
         guard qlSource?.isCurrent == true else { return }
         if fileCommands.handleKey(event) { return }
         if event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty {
-            if moveSelectionForPageKey(event) { return }
+            if moveSelectionForNavigationKey(event) { return }
             if event.keyCode == 124, qlSource?.expandSelected() == true { return }
             if event.keyCode == 123, qlSource?.collapseSelected() == true { return }
         }
         super.keyDown(with: event)
     }
 
-    private func moveSelectionForPageKey(_ event: NSEvent) -> Bool {
+    private func moveSelectionForNavigationKey(_ event: NSEvent) -> Bool {
         guard numberOfRows > 0, let key = PaneNavigationKey(event) else { return false }
+        let viewport = keyboardViewport
         let destination: Int
         switch key {
+        case .up, .down:
+            guard selectedRow >= 0, selectedRowIndexes.count == 1 else { return false }
+            destination = selectedRow + (key == .up ? -1 : 1)
         case .home:
             destination = 0
         case .end:
@@ -1155,11 +1159,11 @@ final class QLTableView: PaneTableView {
         case .pageUp, .pageDown:
             let upwards = key == .pageUp
             if selectedRow < 0 {
-                let visibleRows = rows(in: visibleRect)
+                let visibleRows = rows(in: viewport)
                 guard visibleRows.length > 0 else { return false }
                 destination = upwards ? visibleRows.location : NSMaxRange(visibleRows) - 1
             } else {
-                let page = max(1, Int(visibleRect.height / (rowHeight + intercellSpacing.height)))
+                let page = max(1, Int(viewport.height / (rowHeight + intercellSpacing.height)))
                 destination = selectedRow + (upwards ? -page : page)
             }
         default:
@@ -1167,9 +1171,41 @@ final class QLTableView: PaneTableView {
         }
 
         let row = min(max(0, destination), numberOfRows - 1)
-        selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
-        scrollRowToVisible(row)
+        revealKeyboardRow(row, in: viewport)
+        let selection = IndexSet(integer: row)
+        if selectedRowIndexes != selection { selectRowIndexes(selection, byExtendingSelection: false) }
         return true
+    }
+
+    private var keyboardViewport: NSRect {
+        var viewport = visibleRect
+        // The pinned header can cover rows inside the table's reported visible rectangle.
+        if let header = headerView, header.superview != nil, !header.isHidden {
+            let covered = viewport.intersection(convert(header.bounds, from: header))
+            if !covered.isEmpty {
+                viewport.size.height = viewport.maxY - covered.maxY
+                viewport.origin.y = covered.maxY
+            }
+        }
+        return viewport
+    }
+
+    private func revealKeyboardRow(_ row: Int, in viewport: NSRect) {
+        guard !viewport.isEmpty, let scroll = enclosingScrollView else { return }
+        let clip = scroll.contentView
+        let frame = convert(rect(ofRow: row), to: clip)
+        let visible = convert(viewport, to: clip)
+        var bounds = clip.bounds
+        if frame.minY < visible.minY {
+            bounds.origin.y += frame.minY - visible.minY
+        } else if frame.maxY > visible.maxY {
+            bounds.origin.y += frame.maxY - visible.maxY
+        } else {
+            return
+        }
+        // Move the viewport immediately so key repeats calculate from the updated bounds.
+        clip.scroll(to: clip.constrainBoundsRect(bounds).origin)
+        scroll.reflectScrolledClipView(clip)
     }
 
     override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool { fileCommands.canPreview }

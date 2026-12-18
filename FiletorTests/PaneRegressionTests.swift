@@ -214,6 +214,66 @@ private final class PaneBackgroundRows: NSObject, NSTableViewDataSource, NSTable
     }
 }
 
+@Test @MainActor func fileListKeepsKeyboardSelectionVisibleDuringRepeatedArrows() throws {
+    let app = AppModel()
+    let pane = app.active
+    pane.viewMode = 0
+    let items = (0..<120).map {
+        FileItem(reference: FileReference(URL(filePath: "/test/photo-\($0).jpg")), isDirectory: false)
+    }
+    let view = FileTableView(pane: pane, app: app, navigationGeneration: pane.navigationGeneration,
+                             items: items, selection: [], renameRequest: nil, folderToReveal: nil,
+                             selectionColor: nil, sortOrder: pane.sortOrder, nameLeadingInset: 0, scale: 1,
+                             striped: true, compact: false, iconSize: 17, showExtensions: true,
+                             previews: false, themed: false, tint: FolderTint("multi"), loading: [])
+    let coordinator = view.makeCoordinator()
+    coordinator.items = items
+    let frame = NSRect(x: 0, y: 0, width: 360, height: 170)
+    let table = QLTableView(frame: frame)
+    coordinator.table = table
+    table.qlSource = coordinator
+    table.dataSource = coordinator
+    table.delegate = coordinator
+    table.configurePaneRows()
+    table.updatePaneRows(height: 25, striped: true)
+    table.addPaneColumn("name", title: "Name", width: 300, minWidth: 140)
+
+    let scroll = table.makePaneScrollView()
+    let window = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = scroll
+    defer { window.close() }
+    table.reloadData()
+    scroll.layoutSubtreeIfNeeded()
+    table.selectRowIndexes([0], byExtendingSelection: false)
+    let header = try #require(table.headerView)
+
+    func key(_ keyCode: UInt16, character: String, repeated: Bool = false) throws -> NSEvent {
+        try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                     windowNumber: window.windowNumber, context: nil, characters: character,
+                                     charactersIgnoringModifiers: character, isARepeat: repeated, keyCode: keyCode))
+    }
+
+    func move(with event: NSEvent, to row: Int) {
+        table.keyDown(with: event)
+        #expect(table.selectedRow == row)
+        #expect(pane.selection == [items[row].url])
+        let frame = table.rect(ofRow: row)
+        #expect(frame.minY >= table.visibleRect.minY - 1)
+        #expect(frame.minY >= table.convert(header.bounds, from: header).maxY - 1)
+        #expect(frame.maxY <= table.visibleRect.maxY + 1)
+    }
+
+    let down = try key(125, character: "\u{F701}", repeated: true)
+    let up = try key(126, character: "\u{F700}", repeated: true)
+    let home = try key(115, character: "\u{F729}")
+    for row in 1...35 { move(with: down, to: row) }
+    move(with: home, to: 0)
+    move(with: up, to: 0)
+    for row in 1...35 { move(with: down, to: row) }
+    for row in (0..<35).reversed() { move(with: up, to: row) }
+}
+
 @Test @MainActor func fileTableUpdatesMetadataWithoutReloadingIcons() throws {
     let folder = FileItem(reference: FileReference(URL(filePath: "/test/folder")), isDirectory: true)
     let file = FileItem(reference: FileReference(URL(filePath: "/test/file.png")), isDirectory: false)
