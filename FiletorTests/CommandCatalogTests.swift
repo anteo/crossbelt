@@ -22,6 +22,31 @@ import Testing
     #expect(ToolCatalog.command("connect")?.id == "goToFolder")
 }
 
+@Test @MainActor func paneFocusCommandsTargetFixedSides() {
+    let app = AppModel()
+    app.dual = true
+    app.activeIndex = 0
+    let context = CommandContext(app: app)
+    let left = app.groups[0].current
+    let right = app.groups[1].current
+    let focusLeft = CommandCatalog["focusLeftPane"]
+    let focusRight = CommandCatalog["focusRightPane"]
+
+    #expect(focusLeft.shortcuts.isEmpty && focusRight.shortcuts.isEmpty)
+    #expect(focusRight.perform(in: context))
+    #expect(app.active === right)
+    #expect(right.contentFocusRequest == 1)
+    #expect(focusRight.perform(in: context))
+    #expect(app.active === right)
+    #expect(focusLeft.perform(in: context))
+    #expect(app.active === left)
+    #expect(left.contentFocusRequest == 1)
+
+    app.dual = false
+    #expect(!focusRight.perform(in: context))
+    #expect(app.active === left)
+}
+
 @Test @MainActor func copyToPaneUsesTheFocusedSourceAndTheMatchingDestination() async throws {
     let root = try temporaryDirectory()
     let fm = FileManager.default

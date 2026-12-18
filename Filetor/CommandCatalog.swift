@@ -350,6 +350,13 @@ struct AppCommand: Identifiable {
         }),
         .init(id: "switchPane", title: "Switch Pane", section: .navigation, shortcuts: [.init(.tab, [], scope: .pane, keyCodes: [48])],
               isEnabled: { $0.app.dual }, run: { _ = $0.app.focusOtherPane(from: $0.pane) }),
+        .init(id: "focusLeftPane", title: "Focus Left Pane", section: .navigation, menu: .go, group: 2, run: { context in
+            context.app.focusContent(of: context.app.groups[0].current)
+        }),
+        .init(id: "focusRightPane", title: "Focus Right Pane", section: .navigation, menu: .go, group: 2,
+              isEnabled: { $0.app.dual }, run: { context in
+            context.app.focusContent(of: context.app.groups[1].current)
+        }),
         .init(id: "focusDropStack", title: "Focus Drop Stack", section: .navigation,
               shortcuts: [.init(.tab, [.shift], scope: .pane, keyCodes: [48])],
               isEnabled: { $0.app.isDropStackVisible() }, run: { _ = $0.app.focusDropStack(from: $0.pane) }),
