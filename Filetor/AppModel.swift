@@ -217,8 +217,11 @@ final class AppModel {
         withAnimation(.easeInOut(duration: 0.22)) { favorites.remove(url) }
     }
     var alert: String?
-    /// Items waiting for the "Delete Immediately?" confirmation.
-    var pendingDelete: [FileMutationItem]?
+    struct DeleteRequest {
+        let items: [FileMutationItem]
+        var updateSelection: ((Set<URL>) -> Void)? = nil
+    }
+    var pendingDelete: DeleteRequest?
     @ObservationIgnored private var deletionPreparation: Task<Void, Never>?
     /// Images in the Optimize dialog.
     var optimizeURLs: [URL]?
@@ -876,12 +879,13 @@ final class AppModel {
         return soundID
     }()
 
-    func trash(_ urls: Set<URL>) {
+    func trash(_ urls: Set<URL>, in pane: PaneModel? = nil) {
         guard !urls.isEmpty else { return }
         guard urls.allSatisfy({ fileSystems.allows(.trash, at: $0) }) else {
-            if fileSystems.canDeleteWithoutTrash(urls) { deleteImmediately(urls) }
+            if fileSystems.canDeleteWithoutTrash(urls) { deleteImmediately(urls, in: pane) }
             return
         }
+        let updateSelection = pane?.selectionAfterRemoving(urls)
         // Off the main thread: on a network disk trashItem can take a while before it fails, which showed the spinning wheel.
         // The toolbar progress ring only shows up when it takes longer than a moment, so quick trashing causes no flicker.
         let job = TransferJob(title: "Moving to Trash")
@@ -897,7 +901,8 @@ final class AppModel {
             shower.cancel()
             job.wasCancelled = control.cancelled
             job.isFinished = true
-            finishTrash(failed: r.failed, noTrash: job.wasCancelled ? [] : r.noTrash, moved: r.moved)
+            finishTrash(failed: r.failed, noTrash: job.wasCancelled ? [] : r.noTrash, moved: r.moved,
+                        removed: r.removed, updateSelection: updateSelection)
             refreshParents(of: urls)
             if job.wasCancelled { try? await Task.sleep(for: .seconds(6)) }
             transfers.jobs.removeAll { $0.id == job.id }
@@ -905,10 +910,11 @@ final class AppModel {
     }
 
     nonisolated private static func trashAll(_ urls: Set<URL>, using fileSystems: FileSystems, control: TransferControl) async
-        -> (failed: [String], noTrash: [FileMutationItem], moved: [(original: URL, trashed: URL, identity: FileObjectIdentity?)]) {
+        -> (failed: [String], noTrash: [FileMutationItem], moved: [(original: URL, trashed: URL, identity: FileObjectIdentity?)], removed: Set<URL>) {
         var failed: [String] = []
         var noTrash: [FileMutationItem] = []
         var moved: [(original: URL, trashed: URL, identity: FileObjectIdentity?)] = []
+        var removed: Set<URL> = []
         for url in urls {
             guard !control.cancelled else { break }
             let original: FileMutationItem
@@ -919,7 +925,9 @@ final class AppModel {
             }
             guard !control.cancelled else { break }
             do {
-                if let result = try await fileSystems.trash(original), url.isFileURL, result.url.isFileURL {
+                let result = try await fileSystems.trash(original)
+                removed.insert(url)
+                if let result, url.isFileURL, result.url.isFileURL {
                     moved.append((original: url, trashed: result.url, identity: result.identity))
                 }
             } catch {
@@ -929,13 +937,18 @@ final class AppModel {
                 else { failed.append("\(url.lastPathComponent): \(error.localizedDescription)") }
             }
         }
-        return (failed, noTrash, moved)
+        return (failed, noTrash, moved, removed)
     }
 
-    private func finishTrash(failed: [String], noTrash: [FileMutationItem], moved: [(original: URL, trashed: URL, identity: FileObjectIdentity?)]) {
-        if !noTrash.isEmpty {
+    private func finishTrash(failed: [String], noTrash: [FileMutationItem],
+                             moved: [(original: URL, trashed: URL, identity: FileObjectIdentity?)],
+                             removed: Set<URL>, updateSelection: ((Set<URL>) -> Void)?) {
+        if noTrash.isEmpty {
+            updateSelection?(removed)
+        } else {
             deletionPreparation?.cancel()
-            pendingDelete = noTrash.sorted { $0.url.path < $1.url.path }
+            pendingDelete = DeleteRequest(items: noTrash.sorted { $0.url.path < $1.url.path },
+                                          updateSelection: { updateSelection?(removed.union($0)) })
         }
         if !moved.isEmpty {
             let title = moved.count == 1 ? "Move to Trash" : "Move to Trash (\(moved.count) items)"
@@ -978,8 +991,9 @@ final class AppModel {
     }
 
     /// Asks first, then deletes without the Trash. This cannot be undone.
-    func deleteImmediately(_ urls: Set<URL>) {
+    func deleteImmediately(_ urls: Set<URL>, in pane: PaneModel? = nil) {
         guard !urls.isEmpty, urls.allSatisfy({ fileSystems.allows(.delete, at: $0) }) else { return }
+        let updateSelection = pane?.selectionAfterRemoving(urls)
         deletionPreparation?.cancel()
         deletionPreparation = Task { [weak self, fileSystems] in
             do {
@@ -989,30 +1003,35 @@ final class AppModel {
                     items.append(try await fileSystems.snapshot(url, for: .delete))
                 }
                 guard !Task.isCancelled else { return }
-                self?.pendingDelete = items
+                self?.pendingDelete = DeleteRequest(items: items, updateSelection: updateSelection)
             } catch {
                 if !Task.isCancelled { self?.alert = error.localizedDescription }
             }
         }
     }
 
-    func confirmDelete(_ confirmed: [FileMutationItem]? = nil) {
-        guard let items = confirmed ?? pendingDelete, !items.isEmpty else { return }
+    func confirmDelete(_ confirmed: DeleteRequest? = nil) {
+        guard let request = confirmed ?? pendingDelete, !request.items.isEmpty else { return }
+        let items = request.items
         pendingDelete = nil
         // Runs in the background and shows in the toolbar progress ring like a copy.
         let job = TransferJob(title: items.count == 1 ? "Deleting \(items[0].url.lastPathComponent)" : "Deleting \(items.count) items")
         let worker = Task {
             var failed: [String] = []
+            var removed: Set<URL> = []
             for (i, item) in items.enumerated() {
                 guard !job.control.cancelled else { break }
                 job.currentName = item.url.lastPathComponent
-                do { try await fileSystems.delete(item) }
-                catch {
+                do {
+                    try await fileSystems.delete(item)
+                    removed.insert(item.url)
+                } catch {
                     if Task.isCancelled, !(error is PartialTransferError) { break }
                     failed.append("\(item.url.lastPathComponent): \(error.localizedDescription)")
                 }
                 job.fraction = Double(i + 1) / Double(items.count)
             }
+            request.updateSelection?(removed)
             return failed
         }
         job.worker = worker

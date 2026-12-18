@@ -19,7 +19,15 @@ final class PaneModel: Identifiable {
     var isAwaitingFolder: Bool { folder.signature == nil && folder.error == nil }
     var isOpening: Bool { isAwaitingFolder && folder.showsProgress }
     private(set) var navigationGeneration = 0
-    var selection = Set<URL>()
+    private var selectedURLs = Set<URL>()
+    @ObservationIgnored private var selectionRevision = 0
+    var selection: Set<URL> {
+        get { selectedURLs }
+        set {
+            selectionRevision &+= 1
+            selectedURLs = newValue
+        }
+    }
     private struct RenameSelection {
         let request: PaneRenameRequest
         let destination: FileReference
@@ -500,6 +508,34 @@ final class PaneModel: Identifiable {
         enclosingFolderSelection = url
     }
 
+    func selectionAfterRemoving(_ urls: Set<URL>) -> ((Set<URL>) -> Void)? {
+        guard !selection.isDisjoint(with: urls) else { return nil }
+        let files = visibleFiles()
+        let selected = Set(selectedFiles(in: files).map(\.url))
+        guard selected.isSubset(of: urls), let anchor = files.firstIndex(where: { selected.contains($0.url) }) else { return nil }
+        let revision = selectionRevision
+        let generation = navigationGeneration
+        let mode = viewMode
+        let directory = fileDirectory
+        let text = searchText
+
+        return { [weak self] removed in
+            guard let self, self.selectionRevision == revision, selected.isSubset(of: removed),
+                  self.isCurrentFileView(generation, mode: mode), self.fileDirectory == directory,
+                  self.searchText == text else { return }
+            let visible = Set(self.visibleFiles(ordered: false).map(\.url))
+            let removedFolders = files.filter { $0.isDirectory && removed.contains($0.url) }.map(\.url)
+            let survives = { (file: FileItem) in
+                visible.contains(file.url) && !removed.contains(file.url) &&
+                    !removedFolders.contains { FileReference.relativePath(of: file.url, under: $0) != nil }
+            }
+            guard let next = files[anchor...].first(where: survives) ?? files[..<anchor].last(where: survives) else { return }
+            self.reveal(next.url)
+            if mode == 1 { self.iconSelectionCursor.reset(to: next.url) }
+            if mode == 2 { self.columns.selectionCursor.reset(to: next.url) }
+        }
+    }
+
     func dragURLs(startingAt item: FileItem) -> [URL] {
         let selected = selection.contains(item.url) ? selectedFiles(ordered: false) : []
         let files = selected.contains(where: { $0.url == item.url }) ? selected : [item]
@@ -697,7 +733,7 @@ final class PaneModel: Identifiable {
                 guard let self, !Task.isCancelled, self.navigationGeneration == generation else { return }
                 if keepingResults {
                     self.tagResults = refreshed
-                    self.selection.formIntersection(refreshed.map(\.url))
+                    self.selectedURLs.formIntersection(refreshed.map(\.url))
                 }
                 self.tagSearching = false
             }
@@ -728,7 +764,7 @@ final class PaneModel: Identifiable {
             guard !Task.isCancelled, self.navigationGeneration == generation else { return }
             if keepingResults {
                 self.tagResults = combined
-                self.selection.formIntersection(combined.map(\.url))
+                self.selectedURLs.formIntersection(combined.map(\.url))
             }
             self.tagSearching = false
         }
@@ -805,7 +841,7 @@ final class PaneModel: Identifiable {
             guard let self, !Task.isCancelled, self.navigationGeneration == generation else { return }
             if keepingResults {
                 self.searchResults = refreshed
-                self.selection.formIntersection(refreshed.map(\.url))
+                self.selectedURLs.formIntersection(refreshed.map(\.url))
             }
             self.searching = false
         }
@@ -991,7 +1027,8 @@ final class PaneModel: Identifiable {
                 surviving.insert(original)
             }
         }
-        if surviving != selection { selection = surviving }
+        // A refresh can prune a removed row before the operation reports success.
+        if surviving != selection { selectedURLs = surviving }
     }
 
     /// True while a name is edited in the list of this pane.

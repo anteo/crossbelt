@@ -568,10 +568,11 @@ private struct AppAlerts: ViewModifier {
             .alert("Delete Immediately?", isPresented: Binding(
             get: { app.pendingDelete != nil },
             set: { if !$0 { app.pendingDelete = nil } }
-        ), presenting: app.pendingDelete) { items in
-            Button("Delete", role: .destructive) { app.confirmDelete(items) }
+        ), presenting: app.pendingDelete) { request in
+            Button("Delete", role: .destructive) { app.confirmDelete(request) }
             Button("Cancel", role: .cancel) { app.pendingDelete = nil }
-        } message: { items in
+        } message: { request in
+            let items = request.items
             let selection = items.count == 1 ? "\"\(items[0].url.lastPathComponent)\"" : "\(items.count) items"
             let folderObjects = items.compactMap(\.contentsCount).reduce(0, +)
             if folderObjects > 0 {

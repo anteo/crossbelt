@@ -314,9 +314,9 @@ struct AppCommand: Identifiable {
                 c.pane.fileSystems.canDeleteWithoutTrash(c.urls)
         }, displayTitle: { c in
             c.pane.fileSystems.canDeleteWithoutTrash(c.urls) ? "Delete Immediately…" : "Move to Trash"
-        }, run: { $0.app.trash($0.urls) }),
+        }, run: { $0.app.trash($0.urls, in: $0.pane) }),
         .init(id: "deleteNow", title: "Delete Immediately…", section: .files, shortcuts: [.init(.delete, [.command, .option])],
-              menu: .edit, group: 2, requirement: .selection(.delete), run: { $0.app.deleteImmediately($0.urls) }),
+              menu: .edit, group: 2, requirement: .selection(.delete), run: { $0.app.deleteImmediately($0.urls, in: $0.pane) }),
     ]
 
     private static let viewCommands: [AppCommand] = [
