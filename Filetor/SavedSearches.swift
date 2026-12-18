@@ -302,8 +302,10 @@ final class SavedSearchStore {
     }
 
     func remove(_ id: UUID) {
+        guard let search = item(id) else { return }
         items.removeAll { $0.id == id }
         persist()
+        ShortcutPreferences.shared.set([], for: CommandCatalog.savedSearch(search))
     }
 
     private func persist() {

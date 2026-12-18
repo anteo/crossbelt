@@ -45,6 +45,7 @@ extension CommandCatalog {
             DynamicGroup(title: "Favorites", menu: .go, commands: favorites),
             DynamicGroup(title: "Recent Folders", menu: .go, commands: recent),
             DynamicGroup(title: "Folder Shortcuts", menu: .go, commands: retained),
+            DynamicGroup(title: "Saved Searches", menu: .go, commands: SavedSearchStore.shared.items.map(savedSearch)),
             DynamicGroup(title: "Toggle Tag", menu: .edit, commands: TagStore.shared.all.map(tag))
         ].filter { !$0.commands.isEmpty }
     }
@@ -63,5 +64,18 @@ extension CommandCatalog {
         let id = TagStore.shared.shortcutID(for: tag.name)
         return AppCommand(id: "tag:" + id, title: tag.name, section: .files, menu: .edit,
                           requirement: .selection(.write), run: { $0.app.toggleTag(tag.name, on: $0.urls) })
+    }
+
+    static func savedSearch(_ search: SavedSearch) -> AppCommand {
+        let id = search.id
+        let store = SavedSearchStore.shared
+        let scope = search.folder.isEmpty ? "This Mac" : (search.folder as NSString).abbreviatingWithTildeInPath
+        return AppCommand(id: "savedSearch:" + id.uuidString, title: search.name, section: .navigation, menu: .go,
+                          isEnabled: { _ in store.item(id) != nil }, shortcutDetail: scope, run: { context in
+            guard let current = store.item(id) else { return }
+            if !context.pane.isFolderLocation || context.pane.savedSearchID != id {
+                context.pane.showSaved(current)
+            }
+        })
     }
 }

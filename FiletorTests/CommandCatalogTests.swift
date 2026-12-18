@@ -119,6 +119,24 @@ import SwiftUI
     #expect(preferences.conflict(for: binding, among: [favorite], excluding: otherFolder, replacing: nil)?.id == recent.id)
 }
 
+@Test @MainActor func savedSearchShortcutsFollowTheSearchAcrossRenames() throws {
+    let suite = "SavedSearchShortcutsTests.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let preferences = ShortcutPreferences(defaults: defaults)
+    var search = SavedSearch(name: "Pictures", groups: ["images"])
+    let original = CommandCatalog.savedSearch(search)
+    let sameName = CommandCatalog.savedSearch(SavedSearch(name: search.name, groups: ["images"]))
+    preferences.set([ShortcutAssignment(CommandShortcut("1", .control))], for: original)
+
+    search.name = "Recent Pictures"
+    let renamed = CommandCatalog.savedSearch(search)
+    #expect(renamed.id == original.id)
+    #expect(renamed.title == "Recent Pictures")
+    #expect(preferences.bindings(for: renamed).map(\.text) == ["⌃ 1"])
+    #expect(preferences.bindings(for: sameName).isEmpty)
+}
+
 @Test @MainActor func copyToPaneUsesTheFocusedSourceAndTheMatchingDestination() async throws {
     let root = try temporaryDirectory()
     let fm = FileManager.default
