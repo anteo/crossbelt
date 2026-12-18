@@ -752,10 +752,20 @@ final class PaneModel: Identifiable {
 
     // MARK: Search in subfolders
 
+    var canStopSearch: Bool {
+        isFolderLocation && (searching || aiAsking || (savedSearchID != nil && tagSearching))
+    }
+
     func stopSearch() {
         cancelSearchEdit()
         searchTask?.cancel()
         searching = false
+        aiTask?.cancel()
+        aiAsking = false
+        if savedSearchID != nil {
+            tagTask?.cancel()
+            tagSearching = false
+        }
     }
 
     func restartSearch(keepingResults: Bool = false) {

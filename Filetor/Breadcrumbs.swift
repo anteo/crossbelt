@@ -138,7 +138,7 @@ struct FolderPaneHeader: View {
                     Text(status)
                         .help(status)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    if pane.searchActive {
+                    if pane.searchActive || pane.savedSearchID != nil || pane.canStopSearch {
                         searchControls
                     }
                 }
@@ -150,21 +150,24 @@ struct FolderPaneHeader: View {
     }
 
     private var searchControls: some View {
-        HStack(spacing: 6 * s) {
+        let command = CommandCatalog["stopSearch"]
+        let context = CommandContext(app: app, sourcePane: pane)
+        let running = pane.canStopSearch
+        return HStack(spacing: 6 * s) {
             Color.clear.frame(width: 14 * s, height: 14 * s)
                 .overlay {
-                    if pane.searching { ProgressView().controlSize(.mini) }
+                    if running && !pane.aiAsking { ProgressView().controlSize(.mini) }
                 }
                 .accessibilityHidden(true)
-            Button("Stop") { pane.stopSearch() }
+            Button("Stop") { command.perform(in: context) }
                 .controlSize(.mini)
-                .accessibilityLabel("Stop Search")
-                .disabled(!pane.searching)
+                .accessibilityLabel(Text(command.title))
+                .disabled(!command.canRun(in: context))
         }
         .fixedSize()
-        .opacity(pane.searching ? 1 : 0)
-        .allowsHitTesting(pane.searching)
-        .accessibilityHidden(!pane.searching)
+        .opacity(running ? 1 : 0)
+        .allowsHitTesting(running)
+        .accessibilityHidden(!running)
     }
 
     private func pathBar(base: URL, name: String, ejectable: Bool) -> some View {
