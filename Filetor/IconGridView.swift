@@ -218,9 +218,12 @@ struct PaneFileIcon: View {
 
     var body: some View {
         let tint = FolderTint(folderColor)
+        let previewItem = self.previewItem
+        let displayImage = previewItem.flatMap { PaneFilePreview.cachedImage(for: $0, side: side) }
+            ?? image ?? previewItem.map { FileTableView.Coordinator.rowIcon(for: $0) }
         Group {
-            if let image {
-                Image(nsImage: image).resizable().interpolation(.high)
+            if let displayImage {
+                Image(nsImage: displayImage).resizable().interpolation(.high)
             } else {
                 Image(systemName: item?.isDirectory == false ? "doc" : "folder")
                     .font(.system(size: side * 0.65))
@@ -229,9 +232,15 @@ struct PaneFileIcon: View {
         }
         .frame(width: side, height: side)
         .accessibilityHidden(true)
-        .task(id: IconRequest(url: url, created: item?.created, modified: item?.modified, side: side, preview: preview, themed: themedFolders, tint: tint)) {
+        .task(id: IconRequest(url: url, created: item?.created, modified: item?.modified, fileSize: previewItem?.size,
+                              side: side, preview: preview, themed: themedFolders, tint: tint)) {
             await load(tint: tint)
         }
+    }
+
+    private var previewItem: FileItem? {
+        guard preview, url.isFileURL, let item, !item.isDirectory else { return nil }
+        return item
     }
 
     private func load(tint: FolderTint) async {
@@ -252,31 +261,78 @@ struct PaneFileIcon: View {
             }
         }
 
-        let url = self.url
-        let fileImage = await PanePathIcon.image(for: url, side: side, item: item)
-        guard !Task.isCancelled else { return }
-        image = fileImage
-
-        guard preview, let item, !item.isDirectory else { return }
-        if item.isLink && !item.isPackage, await ThemedFolderIcon.resolveLinkDestination(for: item) { return }
-        guard !Task.isCancelled else { return }
-        let step = (side / 16).rounded(.up) * 16
-        let request = QLThumbnailGenerator.Request(fileAt: url, size: CGSize(width: step, height: step),
-                                                   scale: NSScreen.main?.backingScaleFactor ?? 2, representationTypes: .thumbnail)
-        if let result = try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: request),
-           !Task.isCancelled {
-            image = result.nsImage
+        if let item = previewItem {
+            let linksToFolder = item.isLink && !item.isPackage ? await ThemedFolderIcon.resolveLinkDestination(for: item) : false
+            guard !Task.isCancelled else { return }
+            if !linksToFolder, let thumbnail = await PaneFilePreview.image(for: item, side: side) {
+                if !Task.isCancelled { image = thumbnail }
+                return
+            }
         }
+
+        guard !Task.isCancelled else { return }
+        let fileImage = await PanePathIcon.image(for: url, side: side, item: item)
+        if !Task.isCancelled { image = fileImage }
     }
 
     private struct IconRequest: Equatable {
         let url: URL
         let created: Date?
         let modified: Date?
+        let fileSize: Int64?
         let side: CGFloat
         let preview: Bool
         let themed: Bool
         let tint: FolderTint
+    }
+}
+
+@MainActor enum PaneFilePreview {
+    private static let cache: NSCache<NSString, NSImage> = {
+        let cache = NSCache<NSString, NSImage>()
+        cache.totalCostLimit = 64 * 1024 * 1024
+        return cache
+    }()
+    private static var loading: [String: Task<Void, Never>] = [:]
+
+    static func cachedImage(for item: FileItem, side: CGFloat) -> NSImage? {
+        let key = cacheKey(for: item, side: roundedSide(side), scale: backingScale)
+        return cache.object(forKey: key as NSString)
+    }
+
+    static func image(for item: FileItem, side: CGFloat) async -> NSImage? {
+        guard item.url.isFileURL, !Task.isCancelled else { return nil }
+        let side = roundedSide(side)
+        let scale = backingScale
+        let key = cacheKey(for: item, side: side, scale: scale)
+        if let image = cache.object(forKey: key as NSString) { return image }
+
+        let task: Task<Void, Never>
+        if let inFlight = loading[key] {
+            task = inFlight
+        } else {
+            task = Task { @MainActor in
+                defer { loading[key] = nil }
+                let request = QLThumbnailGenerator.Request(fileAt: item.url, size: CGSize(width: side, height: side),
+                                                           scale: scale, representationTypes: .thumbnail)
+                if let thumbnail = try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: request) {
+                    let pixels = Int((side * scale).rounded(.up))
+                    cache.setObject(thumbnail.nsImage, forKey: key as NSString, cost: pixels * pixels * 4)
+                }
+            }
+            loading[key] = task
+        }
+        await task.value
+        return cache.object(forKey: key as NSString)
+    }
+
+    private static var backingScale: CGFloat { NSScreen.main?.backingScaleFactor ?? 2 }
+
+    /// Groups nearby icon sizes so a zoom step can reuse the same thumbnail.
+    private static func roundedSide(_ side: CGFloat) -> CGFloat { (side / 16).rounded(.up) * 16 }
+
+    private static func cacheKey(for item: FileItem, side: CGFloat, scale: CGFloat) -> String {
+        "\(item.url.absoluteString)|\(side)|\(scale)|\(item.created.timeIntervalSinceReferenceDate)|\(item.modified.timeIntervalSinceReferenceDate)|\(item.size)"
     }
 }
 

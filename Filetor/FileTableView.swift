@@ -1,7 +1,6 @@
 import SwiftUI
 import AppKit
 import Quartz
-import QuickLookThumbnailing
 import UniformTypeIdentifiers
 
 /// AppKit file list: flat full-width stripes that run to the bottom, right-aligned Size column and header.
@@ -501,7 +500,7 @@ struct FileTableView: NSViewRepresentable {
                 icon.image = ThemedFolderIcon.image(style.theme, side: side, link: style.link, tint: tint)
                 return
             }
-            if !needsLinkLookup, preview, let image = Self.cachedPreview(of: item, side: side) {
+            if !needsLinkLookup, preview, let image = PaneFilePreview.cachedImage(for: item, side: side) {
                 icon.image = image
                 return
             }
@@ -749,36 +748,11 @@ struct FileTableView: NSViewRepresentable {
             return FilePaneDrop(app: app, pane: pane, item: item)
         }
 
-        private static let previewCache = NSCache<NSString, NSImage>()
-
-        private static func previewStep(_ side: CGFloat) -> CGFloat { (side / 16).rounded(.up) * 16 }
-
-        private static func previewKey(for item: FileItem, side: CGFloat) -> NSString {
-            "\(item.url.path)|\(Int(side))|\(item.created.timeIntervalSince1970)|\(item.modified.timeIntervalSince1970)|\(item.size)" as NSString
-        }
-
-        private static func cachedPreview(of item: FileItem, side: CGFloat) -> NSImage? {
-            previewCache.object(forKey: previewKey(for: item, side: previewStep(side)))
-        }
-
         /// Replaces the plain file icon with a preview of the file, read in the background.
         static func loadPreview(of item: FileItem, side: CGFloat, into icon: NSImageView) {
-            guard item.url.isFileURL else { return }
-            // Previews are read in steps of 16 points, so dragging the size slider does not start a new read per step.
-            let side = previewStep(side)
-            let key = previewKey(for: item, side: side)
-            if let hit = previewCache.object(forKey: key) { icon.image = hit; return }
-            let request = QLThumbnailGenerator.Request(
-                fileAt: item.url,
-                size: CGSize(width: side, height: side),
-                scale: NSScreen.main?.backingScaleFactor ?? 2,
-                representationTypes: .thumbnail
-            )
-            Task { @MainActor in
-                if let rep = try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: request) {
-                    let image = rep.nsImage
-                    previewCache.setObject(image, forKey: key)
-                    icon.image = image
+            Task { @MainActor [weak icon] in
+                if let image = await PaneFilePreview.image(for: item, side: side) {
+                    icon?.image = image
                 }
             }
         }
