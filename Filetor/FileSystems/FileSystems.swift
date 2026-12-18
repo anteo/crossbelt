@@ -42,6 +42,72 @@ nonisolated enum FileOperation: CaseIterable, Sendable {
     case list, read, write, createFile, createDirectory, rename, delete, trash, copy, move
 }
 
+/// Cumulative bytes transferred by one read or write operation.
+typealias TransferByteReport = @Sendable (Int64) -> Void
+
+nonisolated struct FileTransferProgress: Sendable {
+    let planFolder: @Sendable (Int64) -> Void
+    let adjustSize: @Sendable (Int64) -> Void
+    let advance: @Sendable (Int64) -> Void
+}
+
+/// A staged file accounts for its logical size once across the read and write.
+nonisolated private final class StagedFileProgress: @unchecked Sendable {
+    private let lock = NSLock()
+    private let report: FileTransferProgress
+    private let countsRead: Bool
+    private let countsWrite: Bool
+    private var size: Int64
+    private var done: Int64 = 0
+
+    init(size: Int64, reservedSize: Int64, countsRead: Bool, countsWrite: Bool, report: FileTransferProgress) {
+        self.size = max(0, size)
+        self.countsRead = countsRead
+        self.countsWrite = countsWrite
+        self.report = report
+        report.adjustSize(self.size - reservedSize)
+    }
+
+    func downloaded(_ bytes: Int64) {
+        guard countsRead else { return }
+        lock.withLock {
+            if bytes > size { resize(to: bytes) }
+            advance(to: countsWrite ? bytes / 2 : bytes)
+        }
+    }
+
+    func beginWrite(size actualSize: Int64) {
+        lock.withLock {
+            resize(to: actualSize)
+            if countsRead { advance(to: countsWrite ? size / 2 : size) }
+        }
+    }
+
+    func uploaded(_ bytes: Int64) {
+        guard countsWrite else { return }
+        lock.withLock {
+            let written = max(0, min(bytes, size))
+            advance(to: countsRead ? size / 2 + (written - written / 2) : written)
+        }
+    }
+
+    func finish() {
+        lock.withLock { advance(to: size) }
+    }
+
+    private func resize(to value: Int64) {
+        guard size != value else { return }
+        report.adjustSize(value - size)
+        size = value
+    }
+
+    private func advance(to value: Int64) {
+        guard value > done else { return }
+        report.advance(value - done)
+        done = value
+    }
+}
+
 /// The destination may already contain data from this attempt.
 nonisolated struct PartialTransferError: LocalizedError {
     let message: String
@@ -57,7 +123,9 @@ nonisolated protocol FileSystemProvider: Sendable {
     func item(_ reference: FileReference) async throws -> FileItem
 
     /// Create a new node exclusively. An existing destination must never be replaced.
-    func create(_ target: FileReference, directory: Bool, contentsOf staged: URL?) async throws -> FileMutationItem
+    func create(_ target: FileReference, directory: Bool, contentsOf staged: URL?, reportBytes: TransferByteReport?) async throws -> FileMutationItem
+    func replacementSnapshot(_ target: FileReference) async throws -> FileMutationItem?
+    func replace(_ target: FileMutationItem, contentsOf staged: URL, reportBytes: TransferByteReport?) async throws -> FileMutationItem
     func rename(_ pairs: [(URL, String)]) async throws -> FileUndoWork?
     func snapshot(_ reference: FileReference) async throws -> FileMutationItem
     func trash(_ item: FileMutationItem) async throws -> FileMutationItem?
@@ -65,18 +133,28 @@ nonisolated protocol FileSystemProvider: Sendable {
 
     /// Export a regular file to a fresh local path and return the source version
     /// that was read. A move must condition deletion on that version.
-    func export(_ reference: FileReference, to staged: URL) async throws -> FileMutationItem
+    func export(_ reference: FileReference, to staged: URL, reportBytes: TransferByteReport?) async throws -> FileMutationItem
 }
 
 extension FileSystemProvider {
+    func replacementSnapshot(_ target: FileReference) async throws -> FileMutationItem? { nil }
+    func replace(_ target: FileMutationItem, contentsOf staged: URL, reportBytes: TransferByteReport?) async throws -> FileMutationItem {
+        throw CocoaError(.featureUnsupported)
+    }
     func snapshot(_ reference: FileReference) async throws -> FileMutationItem { throw CocoaError(.featureUnsupported) }
     func create(_ target: FileReference, directory: Bool, contentsOf staged: URL?) async throws -> FileMutationItem {
+        try await create(target, directory: directory, contentsOf: staged, reportBytes: nil)
+    }
+    func create(_ target: FileReference, directory: Bool, contentsOf staged: URL?, reportBytes: TransferByteReport?) async throws -> FileMutationItem {
         throw CocoaError(.featureUnsupported)
     }
     func rename(_ pairs: [(URL, String)]) async throws -> FileUndoWork? { throw CocoaError(.featureUnsupported) }
     func trash(_ item: FileMutationItem) async throws -> FileMutationItem? { throw CocoaError(.featureUnsupported) }
     func delete(_ item: FileMutationItem) async throws { throw CocoaError(.featureUnsupported) }
     func export(_ reference: FileReference, to staged: URL) async throws -> FileMutationItem {
+        try await export(reference, to: staged, reportBytes: nil)
+    }
+    func export(_ reference: FileReference, to staged: URL, reportBytes: TransferByteReport?) async throws -> FileMutationItem {
         throw CocoaError(.featureUnsupported)
     }
 }
@@ -281,15 +359,11 @@ nonisolated final class FileSystems: @unchecked Sendable {
 
     private func writeTransferTarget(_ target: URL, duplicating: Bool, cancelled: @Sendable () -> Bool,
                                      write: (URL) async throws -> FileMutationItem) async throws -> FileMutationItem {
-        let parent = target.deletingLastPathComponent()
-        let stem = target.deletingPathExtension().lastPathComponent
-        let ext = target.pathExtension
         var suffix = 2
         while true {
             guard !cancelled(), handles(target) else { throw CancellationError() }
             try Task.checkCancellation()
-            let name = ext.isEmpty ? "\(stem) \(suffix)" : "\(stem) \(suffix).\(ext)"
-            let candidate = duplicating ? parent.appending(path: name, directoryHint: target.hasDirectoryPath ? .isDirectory : .notDirectory) : target
+            let candidate = duplicating ? sibling(of: target, suffix: suffix) : target
             do {
                 let written = try await write(candidate)
                 guard written.url == candidate else { throw CocoaError(.fileWriteUnknown) }
@@ -300,11 +374,134 @@ nonisolated final class FileSystems: @unchecked Sendable {
         }
     }
 
+    private func sibling(of target: URL, suffix: Int) -> URL {
+        let parent = target.deletingLastPathComponent()
+        let stem = target.deletingPathExtension().lastPathComponent
+        let ext = target.pathExtension
+        let name = ext.isEmpty ? "\(stem) \(suffix)" : "\(stem) \(suffix).\(ext)"
+        return parent.appending(path: name, directoryHint: target.hasDirectoryPath ? .isDirectory : .notDirectory)
+    }
+
+    private enum TransferDestination {
+        case create(URL, duplicate: Bool)
+        case replace(FileMutationItem)
+        case merge(URL)
+        case skip
+    }
+
+    private struct TransferPlan {
+        let url: URL
+        let size: Int64
+        let children: [TransferPlan]?
+    }
+
+    private func scanFolderTree(of item: FileItem, workspace: LocalFileWorkspace,
+                                cancelled: @Sendable () -> Bool) async throws -> TransferPlan {
+        guard !cancelled() else { throw CancellationError() }
+        try Task.checkCancellation()
+        guard Self.canStage(item), Self.validName(item.name) else { throw CocoaError(.featureUnsupported) }
+        guard item.isDirectory else { return TransferPlan(url: item.url, size: max(0, item.size), children: nil) }
+        guard let listing = try await list(item.url, hidden: true), listing.error == nil else {
+            throw CocoaError(.fileReadUnknown)
+        }
+        var children: [TransferPlan] = []
+        var size: Int64 = 0
+        for child in listing.items where !workspace.isServiceDirectory(child.url) {
+            let plan = try await scanFolderTree(of: child, workspace: workspace, cancelled: cancelled)
+            let (total, overflow) = size.addingReportingOverflow(plan.size)
+            guard !overflow else { throw CocoaError(.fileReadCorruptFile) }
+            size = total
+            children.append(plan)
+        }
+        return TransferPlan(url: item.url, size: size, children: children)
+    }
+
+    private func existingItem(at url: URL, using writer: any FileSystemProvider) async throws -> FileItem? {
+        do { return try await writer.item(FileReference(url)) }
+        catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile { return nil }
+    }
+
+    private func chooseDestination(for item: FileItem, at target: URL, using writer: any FileSystemProvider, duplicating: Bool,
+                                   resolveConflict: (@Sendable (ConflictInfo) async -> ConflictChoice)?) async throws -> TransferDestination {
+        if duplicating { return .create(target, duplicate: true) }
+        guard let resolveConflict, let existing = try await existingItem(at: target, using: writer) else {
+            return .create(target, duplicate: false)
+        }
+        let replacement: FileMutationItem?
+        if !item.isDirectory, Self.canStage(existing), !existing.isDirectory {
+            replacement = try? await writer.replacementSnapshot(existing.reference)
+        } else {
+            replacement = nil
+        }
+        try Task.checkCancellation()
+        let info = ConflictInfo(src: item.url, dst: existing.url, srcIsDir: item.isDirectory, dstIsDir: existing.isDirectory,
+                                srcSize: item.size, dstSize: existing.size, srcDate: item.modified, dstDate: existing.modified,
+                                replacementIsUndoable: false, canReplace: replacement != nil)
+        let choice = await resolveConflict(info)
+        try Task.checkCancellation()
+        switch choice {
+        case .replace:
+            guard let replacement else { throw CocoaError(.featureUnsupported) }
+            return .replace(replacement)
+        case .keepBoth:
+            var suffix = 2
+            while true {
+                try Task.checkCancellation()
+                let candidate = sibling(of: target, suffix: suffix)
+                if try await existingItem(at: candidate, using: writer) == nil { return .create(candidate, duplicate: false) }
+                suffix += 1
+            }
+        case .merge:
+            guard item.isDirectory, existing.isDirectory, Self.canStage(existing) else { throw CocoaError(.featureUnsupported) }
+            return .merge(existing.reference.directoryURL)
+        case .skip: return .skip
+        case .stop: throw CancellationError()
+        }
+    }
+
+    private func publishFile(_ staged: URL, from item: FileItem, destination: TransferDestination, using writer: any FileSystemProvider,
+                             resolveConflict: (@Sendable (ConflictInfo) async -> ConflictChoice)?,
+                             cancelled: @Sendable () -> Bool, reportBytes: TransferByteReport?) async throws -> Bool {
+        var next = destination
+        while true {
+            guard !cancelled() else { throw CancellationError() }
+            try Task.checkCancellation()
+            switch next {
+            case .create(let target, let duplicate):
+                do {
+                    _ = try await writeTransferTarget(target, duplicating: duplicate, cancelled: cancelled) { output in
+                        try await writer.create(FileReference(output), directory: false, contentsOf: staged, reportBytes: reportBytes)
+                    }
+                    return true
+                } catch let error as CocoaError where error.code == .fileWriteFileExists && resolveConflict != nil {
+                    next = try await chooseDestination(for: item, at: target, using: writer, duplicating: false,
+                                                       resolveConflict: resolveConflict)
+                    if case .create(let candidate, _) = next, candidate == target { throw error }
+                }
+            case .replace(let existing):
+                guard handles(existing.url) else { throw CancellationError() }
+                let written = try await writer.replace(existing, contentsOf: staged, reportBytes: reportBytes)
+                guard written.url == existing.url else { throw CocoaError(.fileWriteUnknown) }
+                return true
+            case .skip: return false
+            case .merge: throw CocoaError(.featureUnsupported)
+            }
+        }
+    }
+
     /// The local-to-local fast path uses TransferEngine for conflict UI, metadata and undo.
     /// Other providers only need to exchange one staged file at a time.
     @concurrent
-    func transfer(_ source: URL, into directory: URL, move: Bool,
+    func transfer(_ source: URL, into directory: URL, move: Bool, progress: FileTransferProgress? = nil,
+                  resolveConflict: (@Sendable (ConflictInfo) async -> ConflictChoice)? = nil,
                   cancelled: @Sendable () -> Bool = { false }) async throws {
+        try await transfer(source, into: directory, move: move, plan: nil, progress: progress,
+                           resolveConflict: resolveConflict, cancelled: cancelled)
+    }
+
+    private func transfer(_ source: URL, into directory: URL, move: Bool, plan: TransferPlan?, progress: FileTransferProgress?,
+                          resolveConflict: (@Sendable (ConflictInfo) async -> ConflictChoice)?,
+                          cancelled: @Sendable () -> Bool) async throws {
         guard !cancelled() else { throw CancellationError() }
         try Task.checkCancellation()
         let workspace = LocalFileWorkspace.shared
@@ -320,12 +517,34 @@ nonisolated final class FileSystems: @unchecked Sendable {
               allows(item.isDirectory ? .createDirectory : .createFile, at: directory) else {
             throw CocoaError(.featureUnsupported)
         }
+        if let plan, item.isDirectory != (plan.children != nil) {
+            throw CocoaError(.fileReadCorruptFile)
+        }
         let target = directory.appending(path: source.lastPathComponent, directoryHint: item.isDirectory ? .isDirectory : .notDirectory)
         let duplicating = !move && FileReference(source.deletingLastPathComponent()).sameLocation(as: directory)
+        let destination = try await chooseDestination(for: item, at: target, using: writer, duplicating: duplicating,
+                                                      resolveConflict: resolveConflict)
+        if case .skip = destination {
+            if let plan { progress?.adjustSize(-plan.size) }
+            return
+        }
+        guard !cancelled() else { throw CancellationError() }
         if item.isDirectory {
-            guard let children = try await list(source, hidden: true), children.error == nil else {
-                throw CocoaError(.fileReadUnknown)
+            let folderPlan: TransferPlan
+            if let plan { folderPlan = plan }
+            else {
+                folderPlan = try await scanFolderTree(of: item, workspace: workspace, cancelled: cancelled)
+                progress?.planFolder(folderPlan.size)
             }
+            guard let children = folderPlan.children else { throw CocoaError(.fileReadCorruptFile) }
+            if case .merge(let existing) = destination {
+                for child in children {
+                    try await transfer(child.url, into: existing, move: false, plan: child, progress: progress,
+                                       resolveConflict: resolveConflict, cancelled: cancelled)
+                }
+                return
+            }
+            guard case .create(let target, let duplicating) = destination else { throw CocoaError(.featureUnsupported) }
             // On a local destination, publish the complete tree in one rename.
             // A provider with create-only access may retain a partial tree.
             let stageLocally = workspace.supportsWorkspace(at: directory)
@@ -336,8 +555,9 @@ nonisolated final class FileSystems: @unchecked Sendable {
                 try await writer.create(FileReference(output), directory: true, contentsOf: nil)
             }
             do {
-                for child in children.items where !workspace.isServiceDirectory(child.url) {
-                    try await transfer(child.url, into: created.url, move: false, cancelled: cancelled)
+                for child in children {
+                    try await transfer(child.url, into: created.url, move: false, plan: child, progress: progress,
+                                       resolveConflict: resolveConflict, cancelled: cancelled)
                 }
                 if stageLocally {
                     try created.verify()
@@ -361,12 +581,24 @@ nonisolated final class FileSystems: @unchecked Sendable {
         defer { operation.end() }
         let staged = try operation.exportFile()
         defer { workspace.discard(staged) }
-        let snapshot = try await reader.export(item.reference, to: staged)
+        let countsRead = !source.isFileURL
+        let countsWrite = !directory.isFileURL || source.isFileURL
+        let meter = progress.map {
+            StagedFileProgress(size: item.size, reservedSize: plan?.size ?? 0, countsRead: countsRead, countsWrite: countsWrite, report: $0)
+        }
+        let reportRead = countsRead ? meter.map { meter -> TransferByteReport in { meter.downloaded($0) } } : nil
+        let reportWrite = countsWrite ? meter.map { meter -> TransferByteReport in { meter.uploaded($0) } } : nil
+        let snapshot = try await reader.export(item.reference, to: staged, reportBytes: reportRead)
         guard snapshot.url == source, !move || source.isFileURL || snapshot.version != nil else { throw CocoaError(.fileReadCorruptFile) }
         guard handles(source) else { throw CancellationError() }
-        _ = try await writeTransferTarget(target, duplicating: duplicating, cancelled: cancelled) { output in
-            try await writer.create(FileReference(output), directory: false, contentsOf: staged)
+        if let meter {
+            let size = try staged.resourceValues(forKeys: [.fileSizeKey]).fileSize
+            meter.beginWrite(size: max(0, size.map { Int64($0) } ?? item.size))
         }
+        let copied = try await publishFile(staged, from: item, destination: destination, using: writer, resolveConflict: resolveConflict,
+                                           cancelled: cancelled, reportBytes: reportWrite)
+        guard copied else { return }
+        meter?.finish()
         if move {
             let path = target.isFileURL ? target.path : target.absoluteString
             guard !cancelled(), !Task.isCancelled else {

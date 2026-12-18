@@ -14,6 +14,7 @@ actor MemoryProvider: FileSystemProvider {
     private var links: Set<URL> = []
     private var packages: Set<URL> = []
     private var revision = 0
+    private(set) var exportCount = 0
 
     init(_ host: String, permissions: Set<FileOperation> = Set(FileOperation.allCases),
          blocked: Set<String> = [], failWrites: Bool = false, failDeletes: Bool = false) {
@@ -65,18 +66,38 @@ actor MemoryProvider: FileSystemProvider {
         return FileMutationItem(url: reference.url, version: String(revision))
     }
 
-    func export(_ reference: FileReference, to staged: URL) async throws -> FileMutationItem {
+    func export(_ reference: FileReference, to staged: URL, reportBytes: TransferByteReport?) async throws -> FileMutationItem {
         guard let data = files[reference.url] else { throw CocoaError(.fileReadNoSuchFile) }
+        exportCount += 1
         try data.write(to: staged, options: .withoutOverwriting)
+        reportBytes?(Int64(data.count))
         return try await snapshot(reference)
     }
 
-    func create(_ target: FileReference, directory: Bool, contentsOf staged: URL?) async throws -> FileMutationItem {
+    func replacementSnapshot(_ target: FileReference) async throws -> FileMutationItem? {
+        guard files[target.url] != nil else { return nil }
+        return FileMutationItem(url: target.url, version: String(revision))
+    }
+
+    func replace(_ target: FileMutationItem, contentsOf staged: URL, reportBytes: TransferByteReport?) async throws -> FileMutationItem {
+        guard files[target.url] != nil, target.version == String(revision) else { throw CocoaError(.fileWriteUnknown) }
+        let data = try Data(contentsOf: staged)
+        files[target.url] = data
+        revision += 1
+        reportBytes?(Int64(data.count))
+        return FileMutationItem(url: target.url, version: String(revision))
+    }
+
+    func create(_ target: FileReference, directory: Bool, contentsOf staged: URL?, reportBytes: TransferByteReport?) async throws -> FileMutationItem {
         if failWrites { throw CocoaError(.fileWriteOutOfSpace) }
         let url = target.url
         guard files[url] == nil, !directories.contains(url) else { throw CocoaError(.fileWriteFileExists) }
         if directory { directories.insert(url) }
-        else { files[url] = try staged.map { try Data(contentsOf: $0) } ?? Data() }
+        else {
+            let data = try staged.map { try Data(contentsOf: $0) } ?? Data()
+            files[url] = data
+            reportBytes?(Int64(data.count))
+        }
         revision += 1
         return try await snapshot(target)
     }

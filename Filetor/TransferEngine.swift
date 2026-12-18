@@ -13,6 +13,7 @@ nonisolated struct ConflictInfo: Sendable {
     let srcDate: Date?
     let dstDate: Date?
     let replacementIsUndoable: Bool
+    var canReplace = true
 
     var name: String { src.lastPathComponent }
 }
@@ -31,7 +32,8 @@ nonisolated struct TransferFile: Identifiable, Equatable, Sendable {
     enum State: Sendable { case waiting, active, done, failed, cancelled }
     let id: Int
     let name: String
-    let size: Int64
+    var size: Int64
+    var sizeIsEstimated = false
     var done: Int64 = 0
     var state: State = .waiting
     var message: String?
@@ -50,7 +52,7 @@ nonisolated final class TransferControl: @unchecked Sendable {
     private let lock = NSLock()
     private var _cancelled = false
     private var _done: Int64 = 0
-    private var _total: Int64 = 1
+    private var _total: Int64 = 0
     private var _name = ""
     private var _files: [TransferFile] = []
     private var _current = -1
@@ -67,7 +69,22 @@ nonisolated final class TransferControl: @unchecked Sendable {
         }
         lock.unlock()
     }
-    func setTotal(_ v: Int64) { lock.lock(); _total = max(v, 1); lock.unlock() }
+    func setTotal(_ v: Int64) { lock.withLock { _total = v } }
+    func adjustSize(_ delta: Int64) {
+        lock.withLock {
+            guard _files.indices.contains(_current) else { return }
+            _files[_current].size += delta
+            _total += delta
+        }
+    }
+    func planFolder(_ size: Int64) {
+        lock.withLock {
+            guard _files.indices.contains(_current) else { return }
+            _total += size - _files[_current].size
+            _files[_current].size = size
+            _files[_current].sizeIsEstimated = false
+        }
+    }
     func setName(_ n: String) { lock.lock(); _name = n; lock.unlock() }
     func setFiles(_ f: [TransferFile]) { lock.lock(); _files = f; lock.unlock() }
     func begin(_ i: Int) {
@@ -101,13 +118,19 @@ nonisolated final class TransferControl: @unchecked Sendable {
 }
 
 nonisolated private final class CopyContext {
-    let control: TransferControl
+    let cancelled: @Sendable () -> Bool
+    let progress: @Sendable (Int64, Int64) -> Void
     var last: Int64 = 0
-    init(control: TransferControl) { self.control = control }
+    init(cancelled: @escaping @Sendable () -> Bool, progress: @escaping @Sendable (Int64, Int64) -> Void) {
+        self.cancelled = cancelled
+        self.progress = progress
+    }
+
     func report(_ copied: Int64) {
+        guard copied > last else { return }
         let delta = copied - last
         last = copied
-        if delta > 0 { control.add(delta) }
+        progress(copied, delta)
     }
 }
 
@@ -189,7 +212,9 @@ nonisolated final class TransferEngine: @unchecked Sendable {
         var failures: [String] = []
         let sizes = items.map { $0.src.isFileURL && $0.dstDir.isFileURL ? size(of: $0.src) : 0 }
         control.setFiles(items.enumerated().map {
-            TransferFile(id: $0.offset, name: $0.element.src.lastPathComponent, size: sizes[$0.offset])
+            let (source, destination) = $0.element
+            return TransferFile(id: $0.offset, name: source.lastPathComponent, size: sizes[$0.offset],
+                                sizeIsEstimated: source.hasDirectoryPath && (!source.isFileURL || !destination.isFileURL))
         })
         control.setTotal(sizes.reduce(0, +))
 
@@ -204,7 +229,11 @@ nonisolated final class TransferEngine: @unchecked Sendable {
                     try await process(item.src, into: item.dstDir)
                 } else {
                     control.setName(item.src.lastPathComponent)
-                    try await fileSystems.transfer(item.src, into: item.dstDir, move: move) { [control] in control.cancelled }
+                    let progress = FileTransferProgress(planFolder: { [control] in control.planFolder($0) },
+                                                        adjustSize: { [control] in control.adjustSize($0) },
+                                                        advance: { [control] in control.add($0) })
+                    try await fileSystems.transfer(item.src, into: item.dstDir, move: move, progress: progress,
+                                                   resolveConflict: { [self] in await resolve($0) }) { [control] in control.cancelled }
                 }
                 control.finish(i, .done)
             } catch is CancellationError {
@@ -582,14 +611,21 @@ nonisolated final class TransferEngine: @unchecked Sendable {
     }
 
     private static func copyFile(_ src: URL, to dst: URL, workspace: LocalFileWorkspace, control: TransferControl) throws {
-        let ctx = CopyContext(control: control)
+        try copyRegularFile(src, to: dst, workspace: workspace, cancelled: { control.cancelled }) { _, delta in
+            control.add(delta)
+        }
+    }
+
+    static func copyRegularFile(_ src: URL, to dst: URL, workspace: LocalFileWorkspace,
+                                cancelled: @escaping @Sendable () -> Bool, reportBytes: @escaping @Sendable (Int64, Int64) -> Void) throws {
+        let ctx = CopyContext(cancelled: cancelled, progress: reportBytes)
         let state = copyfile_state_alloc()
         defer { copyfile_state_free(state) }
 
         let callback: copyfile_callback_t = { what, stage, state, _, _, ctxPtr in
             guard let ctxPtr else { return Int32(COPYFILE_CONTINUE) }
             let c = Unmanaged<CopyContext>.fromOpaque(ctxPtr).takeUnretainedValue()
-            if c.control.cancelled { return Int32(COPYFILE_QUIT) }
+            if c.cancelled() { return Int32(COPYFILE_QUIT) }
             if what == Int32(COPYFILE_COPY_DATA), stage == Int32(COPYFILE_PROGRESS), let state {
                 var copied: off_t = 0
                 copyfile_state_get(state, UInt32(COPYFILE_STATE_COPIED), &copied)
@@ -606,12 +642,12 @@ nonisolated final class TransferEngine: @unchecked Sendable {
         if result != 0 {
             let code = errno
             if code != EEXIST && workspace.supportsWorkspace(at: dst.deletingLastPathComponent()) { try? FileManager.default.removeItem(at: dst) }
-            if control.cancelled { throw CancellationError() }
+            if cancelled() { throw CancellationError() }
             throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
         }
         // Make sure bytes of very small files are counted too.
         let final = Int64((try? src.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
-        if ctx.last < final { control.add(final - ctx.last) }
+        ctx.report(final)
     }
 
     // MARK: Helpers
@@ -634,20 +670,22 @@ nonisolated final class TransferEngine: @unchecked Sendable {
         let dv = try? dst.resourceValues(forKeys: [.isDirectoryKey, .fileSizeKey, .contentModificationDateKey])
         let srcDir = sv?.isDirectory ?? false
         let dstDir = dv?.isDirectory ?? false
-        let canMerge = srcDir && dstDir
         let replacementIsUndoable = Self.canUndoReplacement(src, at: dst, move: move, workspace: workspace)
-
-        if let sticky, (sticky != .merge || canMerge),
-           (sticky != .replace || stickyReplacementIsUndoable == replacementIsUndoable) { return sticky }
         let info = ConflictInfo(src: src, dst: dst,
                                 srcIsDir: srcDir, dstIsDir: dstDir,
                                 srcSize: Int64(sv?.fileSize ?? 0), dstSize: Int64(dv?.fileSize ?? 0),
                                 srcDate: sv?.contentModificationDate, dstDate: dv?.contentModificationDate,
                                 replacementIsUndoable: replacementIsUndoable)
+        return await resolve(info)
+    }
+
+    private func resolve(_ info: ConflictInfo) async -> ConflictChoice {
+        if let sticky, (sticky != .merge || (info.srcIsDir && info.dstIsDir)),
+           (sticky != .replace || (info.canReplace && stickyReplacementIsUndoable == info.replacementIsUndoable)) { return sticky }
         let answer = await ask(info)
         if answer.applyToAll {
             sticky = answer.choice
-            stickyReplacementIsUndoable = replacementIsUndoable
+            stickyReplacementIsUndoable = info.replacementIsUndoable
         }
         return answer.choice
     }

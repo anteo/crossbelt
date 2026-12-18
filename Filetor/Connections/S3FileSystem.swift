@@ -33,7 +33,7 @@ nonisolated final class S3FileSystem: RemoteConnectionProvider, Sendable {
         configuration.urlCredentialStorage = nil
         configuration.httpCookieStorage = nil
         configuration.timeoutIntervalForRequest = 30
-        session = URLSession(configuration: configuration, delegate: RedirectBlocker(), delegateQueue: nil)
+        session = URLSession(configuration: configuration, delegate: TransferDelegate(), delegateQueue: nil)
     }
 
     var isConnected: Bool { true }
@@ -126,17 +126,32 @@ nonisolated final class S3FileSystem: RemoteConnectionProvider, Sendable {
         return FileItem(reference: reference, isDirectory: false, size: size, modified: modified)
     }
 
-    func create(_ target: FileReference, directory: Bool, contentsOf staged: URL?) async throws -> FileMutationItem {
+    func create(_ target: FileReference, directory: Bool, contentsOf staged: URL?, reportBytes: TransferByteReport?) async throws -> FileMutationItem {
         let object = try key(target)
         guard target.url != root else { throw CocoaError(.fileWriteFileExists) }
         if directory {
             let listing = try await page(prefix: object, limit: 1)
             guard listing.objects.isEmpty, listing.prefixes.isEmpty else { throw CocoaError(.fileWriteFileExists) }
         }
-        return try await put(target, key: object, contentsOf: staged)
+        return try await put(target, key: object, contentsOf: staged, headers: ["if-none-match": "*"], reportBytes: reportBytes)
     }
 
-    private func put(_ target: FileReference, key: String, contentsOf staged: URL?) async throws -> FileMutationItem {
+    func replacementSnapshot(_ target: FileReference) async throws -> FileMutationItem? {
+        let (_, response) = try await session.data(for: signed("HEAD", key: key(target)))
+        let headers = try Self.checked(response)
+        guard let etag = headers.value(forHTTPHeaderField: "ETag"), !etag.isEmpty else { return nil }
+        return FileMutationItem(url: target.url, version: etag)
+    }
+
+    func replace(_ target: FileMutationItem, contentsOf staged: URL, reportBytes: TransferByteReport?) async throws -> FileMutationItem {
+        guard let etag = target.version, !etag.isEmpty, etag != "*" else { throw CocoaError(.fileWriteUnknown) }
+        let reference = FileReference(target.url)
+        return try await put(reference, key: key(reference), contentsOf: staged,
+                             headers: ["if-match": etag], reportBytes: reportBytes)
+    }
+
+    private func put(_ target: FileReference, key: String, contentsOf staged: URL?, headers: [String: String],
+                     reportBytes: TransferByteReport?) async throws -> FileMutationItem {
         let payloadHash: String
         if let staged {
             let file = try FileHandle(forReadingFrom: staged)
@@ -150,20 +165,25 @@ nonisolated final class S3FileSystem: RemoteConnectionProvider, Sendable {
         } else {
             payloadHash = Self.hash(Data())
         }
-        var request = try signed("PUT", key: key, payloadHash: payloadHash, extraHeaders: ["if-none-match": "*"])
+        var request = try signed("PUT", key: key, payloadHash: payloadHash, extraHeaders: headers)
         let response: URLResponse
         if let staged {
-            (_, response) = try await session.upload(for: request, fromFile: staged)
+            (_, response) = try await session.upload(for: request, fromFile: staged,
+                                                      delegate: reportBytes.map { TransferDelegate(reportBytes: $0) })
         } else {
             request.httpBody = Data()
             (_, response) = try await session.data(for: request)
+        }
+        if headers["if-match"] != nil, let status = (response as? HTTPURLResponse)?.statusCode, [404, 409, 412].contains(status) {
+            throw ConnectionError("The destination object changed before it could be replaced.")
         }
         let result = try Self.checked(response, writing: true)
         return FileMutationItem(url: target.url, version: result.value(forHTTPHeaderField: "ETag") ?? "")
     }
 
-    func export(_ reference: FileReference, to staged: URL) async throws -> FileMutationItem {
-        let (file, response) = try await session.download(for: signed("GET", key: key(reference)))
+    func export(_ reference: FileReference, to staged: URL, reportBytes: TransferByteReport?) async throws -> FileMutationItem {
+        let (file, response) = try await session.download(for: signed("GET", key: key(reference)),
+                                                         delegate: reportBytes.map { TransferDelegate(reportBytes: $0) })
         defer { try? FileManager.default.removeItem(at: file) }
         let headers = try Self.checked(response)
         try Task.checkCancellation()
@@ -318,7 +338,27 @@ nonisolated final class S3FileSystem: RemoteConnectionProvider, Sendable {
         var errorDescription: String? { summary }
     }
 
-    nonisolated private final class RedirectBlocker: NSObject, URLSessionTaskDelegate {
+    nonisolated private final class TransferDelegate: NSObject, URLSessionDownloadDelegate {
+        private let reportBytes: TransferByteReport?
+
+        init(reportBytes: TransferByteReport? = nil) {
+            self.reportBytes = reportBytes
+        }
+
+        func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64,
+                        totalBytesSent: Int64, totalBytesExpectedToSend: Int64) {
+            reportBytes?(totalBytesSent)
+        }
+
+        func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64,
+                        totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
+            if let response = downloadTask.response as? HTTPURLResponse, (200..<300).contains(response.statusCode) {
+                reportBytes?(totalBytesWritten)
+            }
+        }
+
+        func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {}
+
         func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                         newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
             completionHandler(nil)

@@ -48,6 +48,7 @@ final class TransferManager {
 
     init(fileSystems: FileSystems) { self.fileSystems = fileSystems }
 
+    var onStart: (() -> Void)?
     var onFinished: ((Set<FileReference>) -> Void)?
     var onError: ((String) -> Void)?
     var onCompleted: ((_ move: Bool, _ records: [TransferRecord], _ batch: UUID?) -> Void)?
@@ -74,12 +75,14 @@ final class TransferManager {
         job.conflict = conflict
         job.items = items
         jobs.append(job)
+        onStart?()
 
         let engine = TransferEngine(fileSystems: fileSystems, move: move, control: job.control, preset: conflict) { [weak self, weak job] info in
             guard let self, let job else { return ConflictAnswer(choice: .stop, applyToAll: false) }
             return await self.askUser(info, for: job)
         }
         let pairs = items
+        let portable = pairs.contains { !$0.src.isFileURL || !$0.dstDir.isFileURL }
         let worker = Task.detached(priority: .userInitiated) { await engine.run(items: pairs) }
         job.worker = worker
 
@@ -90,7 +93,20 @@ final class TransferManager {
                 var lastTime = Date()
                 while !Task.isCancelled {
                     let s = job.control.snapshot
-                    job.fraction = min(Double(s.done) / Double(s.total), 1)
+                    if portable {
+                        // Count each top-level item once, including folders still being measured.
+                        let completed = s.files.reduce(0.0) { count, file in
+                            switch file.state {
+                            case .done, .failed, .cancelled: return count + 1
+                            case .active:
+                                return file.sizeIsEstimated ? count : count + min(Double(file.done) / Double(max(1, file.size)), 1)
+                            case .waiting: return count
+                            }
+                        }
+                        job.fraction = completed / Double(max(1, s.files.count))
+                    } else {
+                        job.fraction = min(Double(s.done) / Double(max(1, s.total)), 1)
+                    }
                     job.currentName = s.name
                     job.doneBytes = s.done
                     job.totalBytes = s.total
@@ -202,7 +218,7 @@ struct ConflictSheet: View {
             }
             .foregroundStyle(.secondary)
 
-            if !i.replacementIsUndoable {
+            if i.canReplace && !i.replacementIsUndoable {
                 Text("Replacing this item cannot be undone.")
                     .foregroundStyle(.secondary)
             }
@@ -217,8 +233,10 @@ struct ConflictSheet: View {
                 if i.srcIsDir && i.dstIsDir {
                     Button("Merge") { manager.answer(request, choice: .merge, applyToAll: applyToAll) }
                 }
-                Button("Replace") { manager.answer(request, choice: .replace, applyToAll: applyToAll) }
-                    .keyboardShortcut(.defaultAction)
+                if i.canReplace {
+                    Button("Replace") { manager.answer(request, choice: .replace, applyToAll: applyToAll) }
+                        .keyboardShortcut(.defaultAction)
+                }
             }
         }
         .padding(20)
@@ -237,7 +255,7 @@ struct TransfersOverlay: View {
         ZStack(alignment: .topTrailing) {
             Color.black.opacity(0.001)
                 .onTapGesture { app.showTransfers = false }
-            TransferList(manager: app.transfers)
+            TransferList(manager: app.transfers) { app.showTransfers = false }
             .fixedSize(horizontal: false, vertical: true)
             .background(RoundedRectangle(cornerRadius: 8).fill(Color(nsColor: .windowBackgroundColor)))
             .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.primary.opacity(0.15), lineWidth: 0.5))
@@ -250,19 +268,26 @@ struct TransfersOverlay: View {
 
 struct TransferList: View {
     let manager: TransferManager
+    let close: () -> Void
     @AppStorage("textSize") private var textSize = 1
     private var s: CGFloat { UIScale.value(textSize) }
 
     var body: some View {
+        let jobs = manager.jobs.filter { !$0.isFinished } + manager.jobs.filter(\.isFinished)
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Text("Transfers").font(.system(size: 14 * s, weight: .medium))
                 Spacer(minLength: 8)
                 Text(summary).font(.system(size: 12 * s)).foregroundStyle(.secondary)
+                Button(action: close) { Image(systemName: "xmark").font(.system(size: 10 * s, weight: .semibold)) }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel("Hide Transfers")
+                    .help("Hide Transfers")
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
-            ForEach(manager.jobs.prefix(5)) { job in
+            ForEach(jobs.prefix(5)) { job in
                 Divider()
                 TransferJobView(job: job, manager: manager)
             }
@@ -334,12 +359,12 @@ private struct TransferJobView: View {
     }
 
     private var timeLeft: String {
-        guard job.speed > 1, job.totalBytes > job.doneBytes else { return "" }
+        guard job.speed > 1, job.totalBytes > job.doneBytes, !hasIncompleteByteTotal else { return "" }
         let seconds = Double(job.totalBytes - job.doneBytes) / job.speed
-        if seconds < 60 { return "less than a minute left" }
+        if seconds < 60 { return "<1 min" }
         let minutes = Int((seconds / 60).rounded())
-        if minutes < 60 { return "\(minutes) min left" }
-        return "\(minutes / 60) h \(minutes % 60) min left"
+        if minutes < 60 { return "\(minutes) min" }
+        return "\(minutes / 60) h \(minutes % 60) m"
     }
 
     var body: some View {
@@ -385,16 +410,22 @@ private struct TransferJobView: View {
                             Text("Finished").foregroundStyle(.secondary)
                         }
                     } else {
-                        Text("\(doneCount) of \(job.files.count) files, \(formatBytes(job.doneBytes)) of \(formatBytes(job.totalBytes))")
+                        Text(activeSummary)
                             .foregroundStyle(.secondary)
-                    }
-                    Spacer(minLength: 0)
-                    if !job.isFinished && job.speed > 1 {
-                        Text([formatBytes(Int64(job.speed)) + "/s", timeLeft].filter { !$0.isEmpty }.joined(separator: ", "))
-                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .help(activeSummary)
+                        Text(job.speed > 1 ? formatBytes(Int64(job.speed)) + "/s" : "")
+                            .frame(width: 76 * s, alignment: .trailing)
+                        Text(timeLeft)
+                            .frame(width: 56 * s, alignment: .trailing)
+                            .help(timeLeft.isEmpty ? "" : "\(timeLeft) left")
                     }
                 }
                 .font(.system(size: 12 * s))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .monospacedDigit()
+                .frame(height: 17 * s, alignment: .leading)
                 if !isCancelledOnly {
                     VStack(alignment: .leading, spacing: 0) {
                         ForEach(visibleFiles) { file in
@@ -420,6 +451,23 @@ private struct TransferJobView: View {
         }
         .padding(12)
     }
+
+    private var activeSummary: String {
+        let files = "\(doneCount)/\(job.files.count) files"
+        if job.files.contains(where: { $0.state == .active && $0.sizeIsEstimated }) {
+            return job.files.count == 1 ? "Calculating size…" : "\(files) · Calculating size…"
+        }
+        guard job.totalBytes > 0 else { return job.files.count == 1 ? "Preparing…" : files }
+        let done = job.doneBytes > 0 ? formatBytes(job.doneBytes) : "0 B"
+        let bytes = hasIncompleteByteTotal ? "\(done) transferred" : "\(done) of \(formatBytes(job.totalBytes))"
+        return job.files.count == 1 ? bytes : "\(files) · \(bytes)"
+    }
+
+    private var hasIncompleteByteTotal: Bool {
+        job.files.contains { file in
+            (file.state == .waiting && file.size == 0) || (file.state == .active && file.sizeIsEstimated)
+        }
+    }
 }
 
 private struct TransferFileRow: View {
@@ -431,12 +479,15 @@ private struct TransferFileRow: View {
     private var trailing: String {
         switch file.state {
         case .active:
-            return file.size > 0 ? "\(Int(Double(file.done) / Double(file.size) * 100))%" : ""
+            if file.sizeIsEstimated { return file.done > 0 ? formatBytes(file.done) : "" }
+            return file.size > 0 ? "\(Int(min(Double(file.done) / Double(file.size), 1) * 100))%" : ""
         case .failed:
             return move ? "Not moved" : "Not copied"
         case .cancelled:
             return "Cancelled"
-        case .waiting, .done:
+        case .waiting:
+            return file.size > 0 ? formatBytes(file.size) : ""
+        case .done:
             return formatBytes(file.size)
         }
     }

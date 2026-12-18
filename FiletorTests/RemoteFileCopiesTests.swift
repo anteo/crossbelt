@@ -27,10 +27,11 @@ private actor EditableFileProvider: RemoteFileEditor {
         return FolderListing(items: [try item(FileReference(file))], signature: revision)
     }
 
-    func export(_ reference: FileReference, to staged: URL) async throws -> FileMutationItem {
+    func export(_ reference: FileReference, to staged: URL, reportBytes: TransferByteReport?) async throws -> FileMutationItem {
         guard reference.url == file else { throw CocoaError(.fileReadNoSuchFile) }
         exports += 1
         try contents.write(to: staged, options: .withoutOverwriting)
+        reportBytes?(Int64(contents.count))
         return currentSnapshot()
     }
 

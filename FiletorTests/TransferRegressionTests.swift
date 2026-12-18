@@ -18,27 +18,202 @@ private actor GatedExportProvider: FileSystemProvider {
     nonisolated let root = URL(string: "memory://gated-export/")!
     private let started: AsyncStream<Void>.Continuation
     private let release: AsyncStream<Void>
+    private let hasTree: Bool
+    private(set) var listedFolders: [URL] = []
+
+    init(started: AsyncStream<Void>.Continuation, release: AsyncStream<Void>, hasTree: Bool = false) {
+        self.started = started
+        self.release = release
+        self.hasTree = hasTree
+    }
+
+    nonisolated func capabilities(at reference: FileReference) -> Set<FileOperation> { [.list, .read, .copy] }
+
+    func item(_ reference: FileReference) throws -> FileItem {
+        let isDirectory = hasTree && reference.url.hasDirectoryPath
+        return FileItem(reference: reference, isDirectory: isDirectory, size: isDirectory ? 0 : 8)
+    }
+
+    func list(_ directory: FileReference, hidden: Bool, unlessUnchanged: Int?) throws -> FolderListing? {
+        guard hasTree else { return nil }
+        listedFolders.append(directory.url)
+        if directory.url.lastPathComponent == "nested" {
+            let file = directory.url.appending(path: ".hidden", directoryHint: .notDirectory)
+            return FolderListing(items: hidden ? [try item(FileReference(file))] : [], signature: 0)
+        }
+        let file = directory.url.appending(path: "document", directoryHint: .notDirectory)
+        let nested = directory.url.appending(path: "nested", directoryHint: .isDirectory)
+        return FolderListing(items: [try item(FileReference(file)), try item(FileReference(nested))], signature: 0)
+    }
+
+    func export(_ reference: FileReference, to staged: URL, reportBytes: TransferByteReport?) async throws -> FileMutationItem {
+        try Data(repeating: 1, count: 4).write(to: staged)
+        reportBytes?(4)
+        started.finish()
+        for await _ in release {}
+        try Task.checkCancellation()
+        let file = try FileHandle(forWritingTo: staged)
+        defer { try? file.close() }
+        try file.seekToEnd()
+        try file.write(contentsOf: Data(repeating: 1, count: 4))
+        reportBytes?(8)
+        return FileMutationItem(url: reference.url, version: "original")
+    }
+}
+
+private actor GatedUploadProvider: FileSystemProvider {
+    nonisolated let root = URL(string: "memory://gated-upload/")!
+    private let started: AsyncStream<Void>.Continuation
+    private let release: AsyncStream<Void>
+    private(set) var uploaded: Data?
 
     init(started: AsyncStream<Void>.Continuation, release: AsyncStream<Void>) {
         self.started = started
         self.release = release
     }
 
-    nonisolated func capabilities(at reference: FileReference) -> Set<FileOperation> { [.read, .copy] }
+    nonisolated func capabilities(at reference: FileReference) -> Set<FileOperation> { [.write, .createFile] }
 
-    func item(_ reference: FileReference) throws -> FileItem {
-        FileItem(reference: reference, isDirectory: false)
-    }
+    func item(_ reference: FileReference) throws -> FileItem { throw CocoaError(.fileReadNoSuchFile) }
 
     func list(_ directory: FileReference, hidden: Bool, unlessUnchanged: Int?) throws -> FolderListing? { nil }
 
-    func export(_ reference: FileReference, to staged: URL) async throws -> FileMutationItem {
+    func create(_ target: FileReference, directory: Bool, contentsOf staged: URL?, reportBytes: TransferByteReport?) async throws -> FileMutationItem {
+        let staged = try #require(staged)
         started.finish()
         for await _ in release {}
-        try Task.checkCancellation()
-        try Data([1]).write(to: staged)
-        return FileMutationItem(url: reference.url, version: "original")
+        let data = try Data(contentsOf: staged)
+        uploaded = data
+        reportBytes?(Int64(data.count))
+        return FileMutationItem(url: target.url, version: "uploaded")
     }
+}
+
+@Test @MainActor func remoteCopyReportsBytesBeforeItFinishesAndShowsTransfersOnce() async throws {
+    let started = AsyncStream<Void>.makeStream()
+    let release = AsyncStream<Void>.makeStream()
+    defer { release.continuation.finish() }
+    let provider = GatedExportProvider(started: started.continuation, release: release.stream)
+    let app = AppModel(fileSystems: FileSystems(additional: [provider]))
+    let destination = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: destination) }
+    let source = provider.root.appending(path: "document")
+
+    app.transfers.start(items: [(src: source, dstDir: destination)], move: false)
+    let job = try #require(app.transfers.jobs.first)
+    #expect(app.showTransfers)
+    app.showTransfers = false
+    for await _ in started.stream {}
+
+    let reported = try await waitForPane { job.doneBytes > 0 }
+    try #require(reported)
+    #expect(job.doneBytes == 4)
+    #expect(job.totalBytes == 8)
+    #expect(job.files.first?.done == 4)
+    #expect(job.files.first?.state == .active)
+    #expect(!job.isFinished)
+    #expect(!app.showTransfers)
+
+    release.continuation.finish()
+    let finished = try await waitForPane { job.isFinished }
+    try #require(finished)
+    #expect(job.doneBytes == 8)
+    #expect(job.totalBytes == 8)
+    #expect(try Data(contentsOf: destination.appending(path: "document")) == Data(repeating: 1, count: 8))
+}
+
+@Test @MainActor func stagingALocalFileDoesNotAdvanceTheRemoteUpload() async throws {
+    let started = AsyncStream<Void>.makeStream()
+    let release = AsyncStream<Void>.makeStream()
+    defer { release.continuation.finish() }
+    let provider = GatedUploadProvider(started: started.continuation, release: release.stream)
+    let app = AppModel(fileSystems: FileSystems(additional: [provider]))
+    let directory = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let source = directory.appending(path: "document")
+    let data = Data(repeating: 1, count: 8)
+    try data.write(to: source)
+
+    app.transfers.start(items: [(src: source, dstDir: provider.root)], move: false)
+    let job = try #require(app.transfers.jobs.first)
+    for await _ in started.stream {}
+    let reported = try await waitForPane { job.totalBytes == 8 }
+    try #require(reported)
+    #expect(job.doneBytes == 0)
+    #expect(job.files.first?.done == 0)
+    #expect(job.fraction == 0)
+
+    release.continuation.finish()
+    let finished = try await waitForPane { job.isFinished }
+    try #require(finished)
+    let uploaded = await provider.uploaded
+    #expect(uploaded == data)
+    #expect(job.doneBytes == 8)
+    #expect(job.totalBytes == 8)
+}
+
+@Test @MainActor func remoteFolderProgressUsesTheWholeTreeBeforeTheFirstDownloadFinishes() async throws {
+    let started = AsyncStream<Void>.makeStream()
+    let release = AsyncStream<Void>.makeStream()
+    defer { release.continuation.finish() }
+    let provider = GatedExportProvider(started: started.continuation, release: release.stream, hasTree: true)
+    let app = AppModel(fileSystems: FileSystems(additional: [provider]))
+    let destination = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: destination) }
+    let folder = provider.root.appending(path: "folder", directoryHint: .isDirectory)
+    let nested = folder.appending(path: "nested", directoryHint: .isDirectory)
+
+    app.transfers.start(items: [(src: folder, dstDir: destination)], move: false)
+    let job = try #require(app.transfers.jobs.first)
+    let reported = try await waitForPane { job.doneBytes > 0 || job.isFinished }
+    try #require(reported)
+    #expect(!job.isFinished)
+    #expect(job.doneBytes == 4)
+    #expect(job.totalBytes == 16)
+    #expect(job.files.first?.sizeIsEstimated == false)
+    #expect(job.fraction == 0.25)
+
+    release.continuation.finish()
+    let finished = try await waitForPane { job.isFinished }
+    try #require(finished)
+    let listedFolders = await provider.listedFolders
+    #expect(listedFolders == [folder, nested])
+    #expect(job.doneBytes == 16)
+    #expect(job.totalBytes == 16)
+    #expect(job.failedFiles.isEmpty)
+    let copied = destination.appending(path: "folder/nested/.hidden")
+    #expect(try Data(contentsOf: copied) == Data(repeating: 1, count: 8))
+}
+
+@Test @MainActor func copyingBetweenProvidersAsksBeforeReplacingAnExistingFile() async throws {
+    let from = MemoryProvider("replace-source")
+    let to = MemoryProvider("replace-destination")
+    let incoming = Data([1, 2, 3])
+    let old = Data([4, 5])
+    let source = await from.seed("document", data: incoming)
+    let destination = await to.seed("document", data: old)
+    let app = AppModel(fileSystems: FileSystems(additional: [from, to]))
+
+    app.transfers.start(items: [(src: source, dstDir: to.root)], move: false)
+    let job = try #require(app.transfers.jobs.first)
+    let prompted = try await waitForPane { app.transfers.pending != nil }
+    try #require(prompted)
+    let conflict = try #require(app.transfers.pending)
+    #expect(conflict.info.canReplace)
+    #expect(conflict.info.dst == destination)
+    let before = await from.exportCount
+    let existing = await to.contents(destination)
+    #expect(before == 0)
+    #expect(existing == old)
+
+    app.transfers.answer(conflict, choice: .replace, applyToAll: false)
+    let finished = try await waitForPane { job.isFinished }
+    try #require(finished)
+    let exports = await from.exportCount
+    let final = await to.contents(destination)
+    #expect(exports == 1)
+    #expect(final == incoming)
+    #expect(job.failedFiles.isEmpty)
 }
 
 @Test(arguments: [false, true])
@@ -94,7 +269,7 @@ private actor GatedExportProvider: FileSystemProvider {
 }
 
 @Test @MainActor func retryLeavesACommittedCopyAlone() async throws {
-    let source = MemoryProvider("retry-source", failDeletes: true)
+    let source = MemoryProvider("retry-source", blocked: ["occupied"], failDeletes: true)
     let destination = MemoryProvider("retry-destination")
     let copied = await source.seed("copied", data: Data([1]))
     let blocked = await source.seed("occupied", data: Data([2]))

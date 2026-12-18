@@ -355,6 +355,7 @@ final class AppModel {
         self.fileSystems = fileSystems
         groups = [PaneGroup(fileSystems: fileSystems), PaneGroup(fileSystems: fileSystems)]
         transfers = TransferManager(fileSystems: fileSystems)
+        transfers.onStart = { [weak self] in self?.showTransfers = true }
         transfers.onFinished = { [weak self] folders in self?.refresh(in: folders) }
         transfers.onError = { [weak self] message in self?.alert = message }
         transfers.onCompleted = { [weak self] move, records, batch in self?.recordTransferUndo(move: move, records: records, batch: batch) }

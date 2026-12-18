@@ -269,7 +269,7 @@ nonisolated final class SFTPFileSystem: RemoteFileEditor, @unchecked Sendable {
         }
     }
 
-    func create(_ target: FileReference, directory: Bool, contentsOf staged: URL?) async throws -> FileMutationItem {
+    func create(_ target: FileReference, directory: Bool, contentsOf staged: URL?, reportBytes: TransferByteReport?) async throws -> FileMutationItem {
         guard target.url != root else { throw CocoaError(.fileWriteFileExists) }
         let destination = try path(target)
         do {
@@ -279,7 +279,7 @@ nonisolated final class SFTPFileSystem: RemoteFileEditor, @unchecked Sendable {
             } else if let staged {
                 let temporary = (parent as NSString).appendingPathComponent(".filetor-\(UUID().uuidString).part")
                 do {
-                    try await upload(staged, to: temporary)
+                    try await upload(staged, to: temporary, reportBytes: reportBytes)
                     try Task.checkCancellation()
                     // Standard SFTP rename rejects an existing destination.
                     try await sftp.rename(at: temporary, to: destination)
@@ -370,7 +370,7 @@ nonisolated final class SFTPFileSystem: RemoteFileEditor, @unchecked Sendable {
         return "\(attributes.permissions ?? 0):\(attributes.uidgid?.userId ?? 0):\(attributes.uidgid?.groupId ?? 0):\(attributes.size ?? 0):\(modified.timeIntervalSince1970)"
     }
 
-    func export(_ reference: FileReference, to staged: URL) async throws -> FileMutationItem {
+    func export(_ reference: FileReference, to staged: URL, reportBytes: TransferByteReport?) async throws -> FileMutationItem {
         do {
             let remotePath = try await checkedPath(reference)
             return try await sftp.withFile(filePath: remotePath, flags: .read) { remote in
@@ -378,7 +378,7 @@ nonisolated final class SFTPFileSystem: RemoteFileEditor, @unchecked Sendable {
                 try Data().write(to: staged, options: .withoutOverwriting)
                 let file = try FileHandle(forWritingTo: staged)
                 defer { try? file.close() }
-                let digest = try await Self.digest(remote, writingTo: file)
+                let digest = try await Self.digest(remote, writingTo: file, reportBytes: reportBytes)
                 let after = try await remote.readAttributes()
                 guard attributes.size == after.size,
                       attributes.accessModificationTime?.modificationTime == after.accessModificationTime?.modificationTime else {
@@ -395,10 +395,23 @@ nonisolated final class SFTPFileSystem: RemoteFileEditor, @unchecked Sendable {
     @concurrent
     func replaceFile(_ snapshot: FileMutationItem, with local: URL, version localVersion: CopiedFileVersion) async throws -> FileMutationItem {
         guard snapshot.version?.contains("|") == true else { throw ConnectionError("The original SFTP file could not be verified.") }
-        return try await replaceStagedFile(snapshot, with: local, localVersion: localVersion)
+        return try await replaceStagedFile(snapshot, with: local, localVersion: localVersion, reportBytes: nil)
     }
 
-    private func replaceStagedFile(_ snapshot: FileMutationItem, with local: URL, localVersion: CopiedFileVersion?) async throws -> FileMutationItem {
+    func replacementSnapshot(_ target: FileReference) async throws -> FileMutationItem? {
+        let location = try await checkedPath(target)
+        let attributes = try await sftp.getAttributes(at: location)
+        guard attributes.permissions.map({ $0 & 0o170000 == 0o100000 }) == true,
+              let version = try? Self.version(of: attributes) else { return nil }
+        return FileMutationItem(url: target.url, version: version)
+    }
+
+    func replace(_ target: FileMutationItem, contentsOf staged: URL, reportBytes: TransferByteReport?) async throws -> FileMutationItem {
+        try await replaceStagedFile(target, with: staged, localVersion: nil, reportBytes: reportBytes)
+    }
+
+    private func replaceStagedFile(_ snapshot: FileMutationItem, with local: URL, localVersion: CopiedFileVersion?,
+                                   reportBytes: TransferByteReport?) async throws -> FileMutationItem {
         let reference = FileReference(snapshot.url)
         guard !reference.url.hasDirectoryPath, !reference.sameLocation(as: root),
               let version = snapshot.version else {
@@ -422,7 +435,7 @@ nonisolated final class SFTPFileSystem: RemoteFileEditor, @unchecked Sendable {
             if let localVersion, try CopiedFileVersion.metadata(at: local) != localVersion.metadata {
                 throw ConnectionError("The local copy changed before upload.")
             }
-            try await upload(local, to: updated)
+            try await upload(local, to: updated, reportBytes: reportBytes)
             var attributes = SFTPFileAttributes()
             attributes.permissions = original.permissions.map { $0 & 0o777 }
             if try await sftp.getAttributes(at: updated).uidgid != original.uidgid { attributes.uidgid = original.uidgid }
@@ -476,7 +489,7 @@ nonisolated final class SFTPFileSystem: RemoteFileEditor, @unchecked Sendable {
         return FileMutationItem(url: snapshot.url, version: uploadedVersion)
     }
 
-    private func upload(_ staged: URL, to destination: String) async throws {
+    private func upload(_ staged: URL, to destination: String, reportBytes: TransferByteReport? = nil) async throws {
         let source = try FileHandle(forReadingFrom: staged)
         defer { try? source.close() }
         try await sftp.withFile(filePath: destination, flags: [.write, .create, .forceCreate]) { remote in
@@ -485,12 +498,12 @@ nonisolated final class SFTPFileSystem: RemoteFileEditor, @unchecked Sendable {
                 try Task.checkCancellation()
                 try await remote.write(ByteBuffer(bytes: bytes), at: offset)
                 offset += UInt64(bytes.count)
-
+                reportBytes?(Int64(clamping: offset))
             }
         }
     }
 
-    private static func digest(_ remote: SFTPFile, writingTo file: FileHandle? = nil) async throws -> String {
+    private static func digest(_ remote: SFTPFile, writingTo file: FileHandle? = nil, reportBytes: TransferByteReport? = nil) async throws -> String {
         var digest = SHA256()
         var offset: UInt64 = 0
         while true {
@@ -501,7 +514,7 @@ nonisolated final class SFTPFileSystem: RemoteFileEditor, @unchecked Sendable {
             digest.update(data: data)
             try file?.write(contentsOf: data)
             offset += UInt64(bytes.readableBytes)
-
+            reportBytes?(Int64(clamping: offset))
         }
         return Data(digest.finalize()).base64EncodedString()
     }

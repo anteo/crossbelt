@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 nonisolated extension FileItem {
@@ -72,7 +73,7 @@ nonisolated struct LocalFileSystem: FileSystemProvider {
     }
 
     @concurrent
-    func create(_ target: FileReference, directory: Bool, contentsOf staged: URL?) async throws -> FileMutationItem {
+    func create(_ target: FileReference, directory: Bool, contentsOf staged: URL?, reportBytes: TransferByteReport?) async throws -> FileMutationItem {
         let url = target.url
         if directory {
             try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
@@ -83,14 +84,37 @@ nonisolated struct LocalFileSystem: FileSystemProvider {
                 defer { operation.end() }
                 let temporary = try operation.temporary(near: url)
                 defer { workspace.discard(temporary) }
-                try FileManager.default.copyItem(at: staged, to: temporary)
+                try Self.copy(staged, to: temporary, reportBytes: reportBytes)
                 try FileManager.default.moveItem(at: temporary, to: url)
             } else {
-                try FileManager.default.copyItem(at: staged, to: url)
+                try Self.copy(staged, to: url, reportBytes: reportBytes)
             }
         } else {
             try Data().write(to: url, options: .withoutOverwriting)
         }
+        return FileMutationItem(url)
+    }
+
+    @concurrent
+    func replacementSnapshot(_ target: FileReference) async throws -> FileMutationItem? {
+        let properties = try target.url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+        guard properties.isRegularFile == true, properties.isSymbolicLink != true else { return nil }
+        return try FileMutationItem(exporting: target.url)
+    }
+
+    @concurrent
+    func replace(_ target: FileMutationItem, contentsOf staged: URL, reportBytes: TransferByteReport?) async throws -> FileMutationItem {
+        let url = target.url
+        let folder = url.deletingLastPathComponent().appending(path: ".filetor-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try target.verify()
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let replacement = folder.appending(path: "replacement", directoryHint: .notDirectory)
+        try Self.copy(staged, to: replacement, reportBytes: reportBytes)
+        try Task.checkCancellation()
+        try target.verify()
+        let result = replacement.path.withCString { source in url.path.withCString { Darwin.rename(source, $0) } }
+        guard result == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         return FileMutationItem(url)
     }
 
@@ -140,13 +164,23 @@ nonisolated struct LocalFileSystem: FileSystemProvider {
     }
 
     @concurrent
-    func export(_ reference: FileReference, to staged: URL) async throws -> FileMutationItem {
+    func export(_ reference: FileReference, to staged: URL, reportBytes: TransferByteReport?) async throws -> FileMutationItem {
         let source = try FileMutationItem(exporting: reference.url)
         try source.verify()
         let properties = try source.url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
         guard properties.isRegularFile == true, properties.isSymbolicLink != true else { throw CocoaError(.featureUnsupported) }
-        try FileManager.default.copyItem(at: source.url, to: staged)
+        try Self.copy(source.url, to: staged, reportBytes: reportBytes)
         try source.verify()
         return source
+    }
+
+    private static func copy(_ source: URL, to destination: URL, reportBytes: TransferByteReport?) throws {
+        if let reportBytes {
+            try TransferEngine.copyRegularFile(source, to: destination, workspace: .shared, cancelled: { Task.isCancelled }) { total, _ in
+                reportBytes(total)
+            }
+        } else {
+            try FileManager.default.copyItem(at: source, to: destination)
+        }
     }
 }
