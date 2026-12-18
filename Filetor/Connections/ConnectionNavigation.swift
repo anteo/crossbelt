@@ -45,7 +45,25 @@ final class ConnectionSessions {
 
     var active: [UUID: Active] = [:]
     var opening: UUID?
+    private var ejectingMountPaths: Set<String> = []
     var generation = UUID()
+
+    func isEjectingMount(at root: URL) -> Bool {
+        ejectingMountPaths.contains(root.standardizedFileURL.path)
+    }
+
+    func isEjectingConnection(_ id: UUID) -> Bool {
+        guard let session = active[id], session.provider == nil else { return false }
+        return isEjectingMount(at: session.root)
+    }
+
+    func beginEjectingMount(at root: URL) -> Bool {
+        ejectingMountPaths.insert(root.standardizedFileURL.path).inserted
+    }
+
+    func finishEjectingMount(at root: URL) {
+        ejectingMountPaths.remove(root.standardizedFileURL.path)
+    }
 
     func recognizeMountedShares(_ mounts: [MountedShare], saved: [SavedConnection]) {
         for connection in saved where connection.kind.usesSystemMount {
@@ -181,7 +199,8 @@ extension AppModel {
     }
 
     func openConnection(_ connection: SavedConnection, in pane: PaneModel, path: [String]? = nil) {
-        guard connectionSessions.opening == nil else { return }
+        guard connectionSessions.opening == nil,
+              !connectionSessions.isEjectingConnection(connection.id) else { return }
         let storedSecrets = connections.secrets(connection.id)
         let credentials = storedSecrets ?? ConnectionSecrets()
         let alreadyOpen = connectionSessions.active[connection.id].map {
@@ -238,8 +257,9 @@ extension AppModel {
     }
 
     func disconnectConnection(_ connection: SavedConnection) {
-        guard let session = connectionSessions.active.removeValue(forKey: connection.id) else { return }
+        guard let session = connectionSessions.active[connection.id] else { return }
         if let provider = session.provider {
+            connectionSessions.active.removeValue(forKey: connection.id)
             _ = closeFileSystem(at: provider.root)
             let pending = RemoteFileCopies.shared.finish(at: provider.root)
             Task {
@@ -247,6 +267,7 @@ extension AppModel {
                 await provider.disconnect()
             }
         } else {
+            // Locations may still have the mount in its snapshot until macOS finishes ejecting.
             eject(session.root)
         }
     }
@@ -261,6 +282,9 @@ extension AppModel {
     func activateConnection(_ connection: SavedConnection, credentials: ConnectionSecrets,
                             in pane: PaneModel, path: [String]? = nil) async throws -> SavedConnection {
         guard connectionSessions.opening == nil else { throw ConnectionError("Another connection is in progress.") }
+        guard !connectionSessions.isEjectingConnection(connection.id) else {
+            throw ConnectionError("This connection is disconnecting.")
+        }
         guard let address = connection.url,
               (path ?? connection.startPath).allSatisfy(SavedConnection.validSegment) else {
             throw ConnectionError("Enter a valid server address and folder.")
@@ -327,6 +351,9 @@ extension AppModel {
             guard connectionSessions.generation == windowGeneration,
                   pane.navigationGeneration == generation, pane.fileDirectory == directory,
                   groups.contains(where: { $0.tabs.contains { $0 === pane } }) else { throw CancellationError() }
+            if session.provider == nil, connectionSessions.isEjectingMount(at: session.root) {
+                throw CancellationError()
+            }
             if isNew, let provider = session.provider, !fileSystems.register(provider) {
                 throw ConnectionError("Couldn’t open the remote file system.")
             }

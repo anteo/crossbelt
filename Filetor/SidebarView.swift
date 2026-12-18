@@ -222,10 +222,11 @@ struct SidebarView: View {
                 ForEach(app.connections.items) { connection in
                     let session = app.connectionSessions.active[connection.id]
                     let connected = session?.usable == true
-                    let active = app.active.fileDirectory.flatMap { directory in
+                    let active = connected && app.active.fileDirectory.flatMap { directory in
                         session.flatMap { FileReference.relativePath(of: directory, under: $0.root) }
                     } != nil
                     let opening = app.connectionSessions.opening == connection.id
+                    let disconnecting = app.connectionSessions.isEjectingConnection(connection.id)
                     HStack(spacing: 8 * s) {
                         Button { app.openConnection(connection, in: app.active) } label: {
                             HStack(spacing: 8 * s) {
@@ -242,8 +243,11 @@ struct SidebarView: View {
                         .buttonStyle(.plain)
                         .help(connection.kind.title + " · " + (connection.url?.host ?? connection.title))
 
-                        if opening {
-                            ProgressView().controlSize(.small)
+                        if opening || disconnecting {
+                            ProgressView()
+                                .controlSize(.small)
+                                .frame(width: 18 * s, height: 18 * s)
+                                .accessibilityLabel(Text(disconnecting ? "Disconnecting" : "Connecting"))
                         } else if connected {
                             ejectButton("Disconnect") { app.disconnectConnection(connection) }
                         }
@@ -251,14 +255,16 @@ struct SidebarView: View {
                     .padding(.horizontal, 8)
                     .background(RoundedRectangle(cornerRadius: 7).fill(active ? Color.primary.opacity(0.09) : Color.clear))
                     .contentShape(Rectangle())
-                    .disabled(app.connectionSessions.opening != nil)
+                    .disabled(app.connectionSessions.opening != nil || disconnecting)
                     .contextMenu {
                         Button("Edit…") { app.editConnection(connection) }
-                        if connected {
+                            .disabled(disconnecting)
+                        if connected && !disconnecting {
                             Button("Disconnect") { app.disconnectConnection(connection) }
                         }
                         Divider()
                         Button("Remove Connection") { app.removeConnection(connection) }
+                            .disabled(disconnecting)
                     }
                 }
             }
@@ -298,6 +304,7 @@ struct SidebarView: View {
                 ejectButton("Eject") {
                     CommandCatalog["eject"].perform(in: CommandContext(app: app, targetURL: p.url))
                 }
+                .disabled(app.connectionSessions.isEjectingMount(at: p.url))
             }
         }
         .padding(.horizontal, 8)
@@ -508,6 +515,7 @@ struct SidebarView: View {
                         ejectButton("Eject") {
                             CommandCatalog["eject"].perform(in: CommandContext(app: app, targetURL: p.url))
                         }
+                        .disabled(app.connectionSessions.isEjectingMount(at: p.url))
                     }
                 }
                 .padding(.horizontal, 8)

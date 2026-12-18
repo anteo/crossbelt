@@ -56,7 +56,8 @@ extension CommandCatalog {
         if let id = SavedConnection.favoriteID(url) {
             return AppCommand(id: folderPrefix + url.absoluteString, title: title ?? url.lastPathComponent,
                               section: .navigation, menu: .go,
-                              isEnabled: { $0.app.connections.item(id) != nil && $0.app.connectionSessions.opening == nil },
+                              isEnabled: { $0.app.connections.item(id) != nil && $0.app.connectionSessions.opening == nil
+                                  && !$0.app.connectionSessions.isEjectingConnection(id) },
                               run: { $0.app.openFavorite(url, in: $0.pane) })
         }
         let folderURL = URL(filePath: url.standardizedFileURL.path, directoryHint: .isDirectory)
@@ -70,7 +71,8 @@ extension CommandCatalog {
 
     static func connection(_ profile: SavedConnection) -> AppCommand {
         AppCommand(id: "connection:" + profile.id.uuidString, title: profile.title, section: .navigation, menu: .go,
-                   isEnabled: { $0.app.connectionSessions.opening == nil && $0.app.connections.item(profile.id) != nil },
+                   isEnabled: { $0.app.connectionSessions.opening == nil && $0.app.connections.item(profile.id) != nil
+                       && !$0.app.connectionSessions.isEjectingConnection(profile.id) },
                    shortcutDetail: profile.kind.title, run: { context in
             guard let saved = context.app.connections.item(profile.id) else { return }
             context.app.openConnection(saved, in: context.pane)

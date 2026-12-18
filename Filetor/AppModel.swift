@@ -1087,9 +1087,9 @@ final class AppModel {
         applyBatchRename([(url, proposed)], inlineRequest: request)
     }
 
-    /// Files dropped onto a pane or folder (from the other pane, Drop Stack, Finder).
     /// Moves every pane that is inside the volume to Home, then ejects it off the main thread.
     func eject(_ volume: URL) {
+        guard connectionSessions.beginEjectingMount(at: volume) else { return }
         let root = volume.standardizedFileURL
         let home = URL(filePath: NSHomeDirectory())
         for g in groups {
@@ -1097,8 +1097,15 @@ final class AppModel {
                 t.navigate(to: home)
             }
         }
-        DispatchQueue.global().async {
-            try? NSWorkspace.shared.unmountAndEjectDevice(at: volume)
+        Task {
+            defer { connectionSessions.finishEjectingMount(at: volume) }
+            do {
+                try await Task.detached {
+                    try NSWorkspace.shared.unmountAndEjectDevice(at: volume)
+                }.value
+            } catch {
+                alert = error.localizedDescription
+            }
         }
     }
 
