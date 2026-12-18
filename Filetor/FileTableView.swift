@@ -99,7 +99,8 @@ struct FileTableView: NSViewRepresentable {
         let c = context.coordinator
         let tintChanged = themed && tint != c.parent.tint
         let selectionColorChanged = selectionColor != c.parent.selectionColor
-        if navigationGeneration != c.parent.navigationGeneration { c.resetClickTracking() }
+        let navigationChanged = navigationGeneration != c.parent.navigationGeneration
+        if navigationChanged { c.resetClickTracking() }
         c.syncing = true
         defer { c.syncing = false }
         c.parent = self
@@ -135,24 +136,26 @@ struct FileTableView: NSViewRepresentable {
         let sort = sortOrder.first
         table.updatePaneHeader(column: sort.map { Coordinator.key(for: $0) }, ascending: sort?.order == .forward,
                                rowFont: c.rowFont, nameIconLeadingInset: c.nameIconLeadingInset)
-        if itemsChanged || settingsChanged {
+        if itemsChanged || settingsChanged || loading != oldLoading || navigationChanged {
             // Reloading while a name is being edited would end the edit, so it waits until the edit is over.
             if c.renaming {
                 c.needsReload = true
-            } else if pane.treeActive, !settingsChanged, renameRequest == nil,
+            } else if !settingsChanged, !navigationChanged,
+                      let updates = Coordinator.columnUpdates(from: oldItems, to: items, oldLoading: oldLoading,
+                                                              loading: loading, previews: previews) {
+                for (id, rows) in updates {
+                    let column = table.column(withIdentifier: NSUserInterfaceItemIdentifier(id))
+                    if column >= 0 {
+                        table.reloadData(forRowIndexes: rows, columnIndexes: IndexSet(integer: column))
+                    }
+                }
+            } else if pane.treeActive, !settingsChanged, !navigationChanged, renameRequest == nil,
                       !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
                       let change = Coordinator.blockChange(from: oldItems, to: items) {
                 // A folder was opened or closed in place: its rows slide in or out instead of the list jumping.
                 c.animate(change)
             } else {
                 table.reloadData()
-            }
-        }
-        // A folder started or finished reading: only its row changes (arrow or spinner).
-        if loading != oldLoading, !itemsChanged, !settingsChanged, !c.renaming {
-            let changed = items.indices.filter { oldLoading.contains(items[$0].url) != loading.contains(items[$0].url) }
-            if !changed.isEmpty {
-                table.reloadData(forRowIndexes: IndexSet(changed), columnIndexes: IndexSet(integersIn: 0..<table.numberOfColumns))
             }
         }
         if let renameRequest, !c.renaming {
@@ -728,7 +731,7 @@ struct FileTableView: NSViewRepresentable {
             guard item.url.isFileURL else { return }
             // Previews are read in steps of 16 points, so dragging the size slider does not start a new read per step.
             let side = (side / 16).rounded(.up) * 16
-            let key = "\(item.url.path)|\(Int(side))|\(item.modified.timeIntervalSince1970)" as NSString
+            let key = "\(item.url.path)|\(Int(side))|\(item.created.timeIntervalSince1970)|\(item.modified.timeIntervalSince1970)|\(item.size)" as NSString
             if let hit = previewCache.object(forKey: key) { icon.image = hit; return }
             let request = QLThumbnailGenerator.Request(
                 fileAt: item.url,
@@ -743,6 +746,38 @@ struct FileTableView: NSViewRepresentable {
                     icon.image = image
                 }
             }
+        }
+
+        /// A metadata update can keep the existing row views when their files are still in the same order.
+        static func columnUpdates(from old: [FileItem], to new: [FileItem], oldLoading: Set<URL>,
+                                  loading: Set<URL>, previews: Bool) -> [String: IndexSet]? {
+            guard old.count == new.count else { return nil }
+            var updates: [String: IndexSet] = [:]
+            for (row, pair) in zip(old, new).enumerated() {
+                let (previous, item) = pair
+                let url = item.url
+                guard previous.url == url else { return nil }
+                if previous.name != item.name || previous.isDirectory != item.isDirectory
+                    || previous.isPackage != item.isPackage || previous.isLink != item.isLink
+                    || oldLoading.contains(url) != loading.contains(url)
+                    || (item.isLink && (previous.created != item.created || previous.modified != item.modified))
+                    || (previews && !item.isDirectory
+                        && (previous.created != item.created || previous.modified != item.modified || previous.size != item.size)) {
+                    updates["name", default: IndexSet()].insert(row)
+                }
+                if previous.size != item.size || previous.isDirectory != item.isDirectory
+                    || previous.sizePending != item.sizePending || previous.sizeCalculated != item.sizeCalculated {
+                    updates["size", default: IndexSet()].insert(row)
+                }
+                if previous.modified != item.modified { updates["modified", default: IndexSet()].insert(row) }
+                if previous.created != item.created { updates["created", default: IndexSet()].insert(row) }
+                if previous.lastOpened != item.lastOpened { updates["lastOpened", default: IndexSet()].insert(row) }
+                if previous.added != item.added { updates["added", default: IndexSet()].insert(row) }
+                if previous.folder != item.folder { updates["folder", default: IndexSet()].insert(row) }
+                if previous.kind != item.kind { updates["kind", default: IndexSet()].insert(row) }
+                if previous.tags != item.tags { updates["tags", default: IndexSet()].insert(row) }
+            }
+            return updates
         }
 
         enum BlockChange {

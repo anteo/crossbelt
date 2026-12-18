@@ -174,6 +174,31 @@ private final class PaneBackgroundRows: NSObject, NSTableViewDataSource, NSTable
     }
 }
 
+@Test @MainActor func fileTableUpdatesMetadataWithoutReloadingIcons() throws {
+    let folder = FileItem(reference: FileReference(URL(filePath: "/test/folder")), isDirectory: true)
+    let file = FileItem(reference: FileReference(URL(filePath: "/test/file.png")), isDirectory: false)
+    var sizedFolder = folder
+    sizedFolder.size = 1024
+    sizedFolder.sizeCalculated = true
+    var changedFile = file
+    changedFile.tags = ["New"]
+    changedFile.size = 2048
+
+    let updates = try #require(FileTableView.Coordinator.columnUpdates(
+        from: [folder, file], to: [sizedFolder, changedFile], oldLoading: [], loading: [], previews: false
+    ))
+    #expect(updates == ["size": IndexSet([0, 1]), "tags": IndexSet(integer: 1)])
+
+    let previews = try #require(FileTableView.Coordinator.columnUpdates(
+        from: [folder, file], to: [sizedFolder, changedFile], oldLoading: [], loading: [], previews: true
+    ))
+    #expect(previews["name"] == IndexSet(integer: 1))
+
+    #expect(FileTableView.Coordinator.columnUpdates(
+        from: [folder, file], to: [file, folder], oldLoading: [], loading: [], previews: false
+    ) == nil)
+}
+
 @Test @MainActor func paneBackgroundStillAlternatesBelowRowsAfterReloads() throws {
     let frame = NSRect(x: 0, y: 0, width: 260, height: 230)
     let rows = PaneBackgroundRows()
