@@ -1,7 +1,7 @@
 import CryptoKit
 import Foundation
 
-nonisolated final class S3FileSystem: RemoteConnectionProvider, Sendable {
+nonisolated final class S3FileSystem: RemoteFileEditor, Sendable {
     let root = URL(string: "filetor-s3://\(UUID().uuidString.lowercased())/")!
     private let endpoint: URL
     private let bucket: String
@@ -11,7 +11,8 @@ nonisolated final class S3FileSystem: RemoteConnectionProvider, Sendable {
     private let credentials: ConnectionSecrets
     private let session: URLSession
 
-    init(connection: SavedConnection, credentials: ConnectionSecrets, endpoint: URL) throws {
+    init(connection: SavedConnection, credentials: ConnectionSecrets, endpoint: URL,
+         configuration: URLSessionConfiguration = .ephemeral) throws {
         guard endpoint.scheme == "https" || credentials.sessionToken.isEmpty else {
             throw ConnectionError("S3 session tokens require an HTTPS endpoint.")
         }
@@ -29,7 +30,6 @@ nonisolated final class S3FileSystem: RemoteConnectionProvider, Sendable {
         basePrefix = prefix.isEmpty ? "" : prefix + "/"
         pathStyle = connection.pathStyle
         self.credentials = credentials
-        let configuration = URLSessionConfiguration.ephemeral
         configuration.urlCredentialStorage = nil
         configuration.httpCookieStorage = nil
         configuration.timeoutIntervalForRequest = 30
@@ -144,16 +144,37 @@ nonisolated final class S3FileSystem: RemoteConnectionProvider, Sendable {
     }
 
     func replace(_ target: FileMutationItem, contentsOf staged: URL, reportBytes: TransferByteReport?) async throws -> FileMutationItem {
-        guard let etag = target.version, !etag.isEmpty, etag != "*" else { throw CocoaError(.fileWriteUnknown) }
+        try await replaceObject(target, contentsOf: staged, reportBytes: reportBytes)
+    }
+
+    func replaceFile(_ snapshot: FileMutationItem, with local: URL, version: CopiedFileVersion) async throws -> FileMutationItem {
+        guard try CopiedFileVersion.metadata(at: local) == version.metadata else {
+            throw ConnectionError("The local copy changed before upload.")
+        }
+        return try await replaceObject(snapshot, contentsOf: local, payloadHash: Self.hex(version.checksum), reportBytes: nil)
+    }
+
+    private func replaceObject(_ target: FileMutationItem, contentsOf staged: URL, payloadHash: String? = nil,
+                               reportBytes: TransferByteReport?) async throws -> FileMutationItem {
+        let etag = try Self.requireETag(target.version)
         let reference = FileReference(target.url)
-        return try await put(reference, key: key(reference), contentsOf: staged,
+        return try await put(reference, key: key(reference), contentsOf: staged, payloadHash: payloadHash,
                              headers: ["if-match": etag], reportBytes: reportBytes)
     }
 
-    private func put(_ target: FileReference, key: String, contentsOf staged: URL?, headers: [String: String],
+    private static func requireETag(_ value: String?) throws -> String {
+        guard let value, !value.isEmpty, value != "*" else {
+            throw ConnectionError("The S3 endpoint did not return an ETag for this object.")
+        }
+        return value
+    }
+
+    private func put(_ target: FileReference, key: String, contentsOf staged: URL?, payloadHash: String? = nil, headers: [String: String],
                      reportBytes: TransferByteReport?) async throws -> FileMutationItem {
-        let payloadHash: String
-        if let staged {
+        let digest: String
+        if let payloadHash {
+            digest = payloadHash
+        } else if let staged {
             let file = try FileHandle(forReadingFrom: staged)
             defer { try? file.close() }
             var hash = SHA256()
@@ -161,11 +182,11 @@ nonisolated final class S3FileSystem: RemoteConnectionProvider, Sendable {
                 try Task.checkCancellation()
                 hash.update(data: data)
             }
-            payloadHash = Self.hex(hash.finalize())
+            digest = Self.hex(hash.finalize())
         } else {
-            payloadHash = Self.hash(Data())
+            digest = Self.hash(Data())
         }
-        var request = try signed("PUT", key: key, payloadHash: payloadHash, extraHeaders: headers)
+        var request = try signed("PUT", key: key, payloadHash: digest, extraHeaders: headers)
         let response: URLResponse
         if let staged {
             (_, response) = try await session.upload(for: request, fromFile: staged,
