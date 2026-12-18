@@ -492,16 +492,41 @@ struct FileTableView: NSViewRepresentable {
             let themed = parent.themed
             let tint = parent.tint
             let side = iconSide
-            let preview = parent.previews && !item.isDirectory
+            let wantsPreview = parent.previews && !item.isDirectory
+            let linkDestination: Bool? = item.isLink && !item.isPackage && (themed || wantsPreview)
+                ? ThemedFolderIcon.cachedLinkDestinationIsFolder(for: item) : false
+            let needsLinkLookup = linkDestination == nil
+            let preview = wantsPreview && linkDestination != true
+            if themed, let linkDestination, let style = ThemedFolderIcon.style(for: item, linkDestinationIsFolder: linkDestination) {
+                icon.image = ThemedFolderIcon.image(style.theme, side: side, link: style.link, tint: tint)
+                return
+            }
+            if !needsLinkLookup, preview, let image = Self.cachedPreview(of: item, side: side) {
+                icon.image = image
+                return
+            }
+
+            let needsPathIcon = item.isDirectory || item.isPackage || item.isLink
+            let cachedPathIcon = needsPathIcon ? PanePathIcon.cachedImage(for: item.url, side: side, item: item) : nil
+            if let cachedPathIcon { icon.image = cachedPathIcon }
+            let needsPathRead = needsPathIcon && cachedPathIcon == nil
+            guard needsLinkLookup || needsPathRead else {
+                if preview { Self.loadPreview(of: item, side: side, into: icon) }
+                return
+            }
+
             Task { [weak icon] in
-                let style = themed ? await Task.detached(priority: .utility) { ThemedFolderIcon.style(for: item) }.value : nil
-                if let style {
+                let linksToFolder: Bool
+                if let linkDestination { linksToFolder = linkDestination }
+                else { linksToFolder = await ThemedFolderIcon.resolveLinkDestination(for: item) }
+                if needsLinkLookup, themed, let style = ThemedFolderIcon.style(for: item, linkDestinationIsFolder: linksToFolder) {
                     icon?.image = ThemedFolderIcon.image(style.theme, side: side, link: style.link, tint: tint)
-                } else if item.isDirectory || item.isPackage || item.isLink,
-                          let image = await PanePathIcon.image(for: item.url, side: side) {
-                    icon?.image = image
+                    return
                 }
-                if preview, let icon { Self.loadPreview(of: item, side: side, into: icon) }
+                let image = needsPathRead ? await PanePathIcon.image(for: item.url, side: side, item: item) : nil
+                guard let icon else { return }
+                if let image { icon.image = image }
+                if preview && !linksToFolder { Self.loadPreview(of: item, side: side, into: icon) }
             }
         }
 
@@ -726,12 +751,22 @@ struct FileTableView: NSViewRepresentable {
 
         private static let previewCache = NSCache<NSString, NSImage>()
 
+        private static func previewStep(_ side: CGFloat) -> CGFloat { (side / 16).rounded(.up) * 16 }
+
+        private static func previewKey(for item: FileItem, side: CGFloat) -> NSString {
+            "\(item.url.path)|\(Int(side))|\(item.created.timeIntervalSince1970)|\(item.modified.timeIntervalSince1970)|\(item.size)" as NSString
+        }
+
+        private static func cachedPreview(of item: FileItem, side: CGFloat) -> NSImage? {
+            previewCache.object(forKey: previewKey(for: item, side: previewStep(side)))
+        }
+
         /// Replaces the plain file icon with a preview of the file, read in the background.
         static func loadPreview(of item: FileItem, side: CGFloat, into icon: NSImageView) {
             guard item.url.isFileURL else { return }
             // Previews are read in steps of 16 points, so dragging the size slider does not start a new read per step.
-            let side = (side / 16).rounded(.up) * 16
-            let key = "\(item.url.path)|\(Int(side))|\(item.created.timeIntervalSince1970)|\(item.modified.timeIntervalSince1970)|\(item.size)" as NSString
+            let side = previewStep(side)
+            let key = previewKey(for: item, side: side)
             if let hit = previewCache.object(forKey: key) { icon.image = hit; return }
             let request = QLThumbnailGenerator.Request(
                 fileAt: item.url,

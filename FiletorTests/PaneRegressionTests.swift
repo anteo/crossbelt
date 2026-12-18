@@ -199,6 +199,32 @@ private final class PaneBackgroundRows: NSObject, NSTableViewDataSource, NSTable
     ) == nil)
 }
 
+@Test @MainActor func folderLinkIconReusesTheDestinationUntilTheLinkChanges() async throws {
+    let root = try temporaryDirectory()
+    let fm = FileManager.default
+    defer { try? fm.removeItem(at: root) }
+    let folder = root.appending(path: "folder", directoryHint: .isDirectory)
+    let file = root.appending(path: "file")
+    let link = root.appending(path: "Projects")
+    try fm.createDirectory(at: folder, withIntermediateDirectories: false)
+    try Data().write(to: file)
+    try fm.createSymbolicLink(at: link, withDestinationURL: folder)
+
+    let original = FileItem(reference: FileReference(link), isDirectory: false, isLink: true)
+    #expect(ThemedFolderIcon.cachedLinkDestinationIsFolder(for: original) == nil)
+    let destinationIsFolder = await ThemedFolderIcon.resolveLinkDestination(for: original)
+    #expect(destinationIsFolder)
+    #expect(ThemedFolderIcon.cachedLinkDestinationIsFolder(for: original) == true)
+
+    try fm.removeItem(at: link)
+    try fm.createSymbolicLink(at: link, withDestinationURL: file)
+    let replacement = FileItem(reference: FileReference(link), isDirectory: false, isLink: true, modified: .now)
+    #expect(ThemedFolderIcon.cachedLinkDestinationIsFolder(for: replacement) == nil)
+    let newDestinationIsFolder = await ThemedFolderIcon.resolveLinkDestination(for: replacement)
+    #expect(!newDestinationIsFolder)
+    #expect(ThemedFolderIcon.cachedLinkDestinationIsFolder(for: replacement) == false)
+}
+
 @Test @MainActor func paneBackgroundStillAlternatesBelowRowsAfterReloads() throws {
     let frame = NSRect(x: 0, y: 0, width: 260, height: 230)
     let rows = PaneBackgroundRows()

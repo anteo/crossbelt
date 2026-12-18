@@ -229,7 +229,7 @@ struct PaneFileIcon: View {
         }
         .frame(width: side, height: side)
         .accessibilityHidden(true)
-        .task(id: IconRequest(url: url, side: side, preview: preview, themed: themedFolders, tint: tint)) {
+        .task(id: IconRequest(url: url, created: item?.created, modified: item?.modified, side: side, preview: preview, themed: themedFolders, tint: tint)) {
             await load(tint: tint)
         }
     }
@@ -240,9 +240,10 @@ struct PaneFileIcon: View {
             return
         }
         if themedFolders {
-            let style = await Task.detached(priority: .utility) { [item, url] in
-                ThemedFolderIcon.style(for: item ?? FileItem(url: url))
-            }.value
+            let file: FileItem
+            if let item { file = item }
+            else { file = await Task.detached(priority: .utility) { [url] in FileItem(url: url) }.value }
+            let style = await ThemedFolderIcon.loadStyle(for: file)
             guard !Task.isCancelled else { return }
             if let style {
                 let glyph: Bool? = item == nil ? false : large ? true : nil
@@ -252,11 +253,13 @@ struct PaneFileIcon: View {
         }
 
         let url = self.url
-        let fileImage = await PanePathIcon.image(for: url, side: side)
+        let fileImage = await PanePathIcon.image(for: url, side: side, item: item)
         guard !Task.isCancelled else { return }
         image = fileImage
 
-        guard preview, item?.isDirectory == false else { return }
+        guard preview, let item, !item.isDirectory else { return }
+        if item.isLink && !item.isPackage, await ThemedFolderIcon.resolveLinkDestination(for: item) { return }
+        guard !Task.isCancelled else { return }
         let step = (side / 16).rounded(.up) * 16
         let request = QLThumbnailGenerator.Request(fileAt: url, size: CGSize(width: step, height: step),
                                                    scale: NSScreen.main?.backingScaleFactor ?? 2, representationTypes: .thumbnail)
@@ -268,6 +271,8 @@ struct PaneFileIcon: View {
 
     private struct IconRequest: Equatable {
         let url: URL
+        let created: Date?
+        let modified: Date?
         let side: CGFloat
         let preview: Bool
         let themed: Bool
@@ -283,10 +288,14 @@ struct PaneFileIcon: View {
     }()
     private static var loading: [String: Task<CGImage?, Never>] = [:]
 
-    static func image(for url: URL, side: CGFloat) async -> NSImage? {
+    static func cachedImage(for url: URL, side: CGFloat, item: FileItem? = nil) -> NSImage? {
+        cache.object(forKey: cacheKey(for: url, pixels: pixelSize(for: side), item: item) as NSString)
+    }
+
+    static func image(for url: URL, side: CGFloat, item: FileItem? = nil) async -> NSImage? {
         guard url.isFileURL else { return nil }
-        let pixels = max(16, ((side * (NSScreen.main?.backingScaleFactor ?? 2)) / 16).rounded(.up) * 16)
-        let key = "\(Int(pixels)):\(url.path)"
+        let pixels = pixelSize(for: side)
+        let key = cacheKey(for: url, pixels: pixels, item: item)
         if let image = cache.object(forKey: key as NSString) { return image }
         let reader: Task<CGImage?, Never>
         if let existing = loading[key] {
@@ -306,5 +315,15 @@ struct PaneFileIcon: View {
         let image = NSImage(cgImage: bitmap, size: NSSize(width: pixels, height: pixels))
         cache.setObject(image, forKey: key as NSString)
         return image
+    }
+
+    private static func pixelSize(for side: CGFloat) -> CGFloat {
+        max(16, ((side * (NSScreen.main?.backingScaleFactor ?? 2)) / 16).rounded(.up) * 16)
+    }
+
+    private static func cacheKey(for url: URL, pixels: CGFloat, item: FileItem?) -> String {
+        let key = "\(Int(pixels)):\(url.path)"
+        guard let item, item.isLink else { return key }
+        return "\(key)|\(item.created.timeIntervalSinceReferenceDate)|\(item.modified.timeIntervalSinceReferenceDate)"
     }
 }

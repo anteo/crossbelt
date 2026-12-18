@@ -100,11 +100,32 @@ enum ThemedFolderIcon {
 
     // NSCache supports access from multiple threads.
     nonisolated(unsafe) private static let linkCache = NSCache<NSString, NSNumber>()
+    private static var linkReads: [String: Task<Bool, Never>] = [:]
 
-    /// Whether an alias or symbolic link points to a folder.
-    nonisolated static func linksToFolder(_ url: URL) -> Bool {
-        let key = url.path as NSString
+    nonisolated private static func linkCacheKey(for item: FileItem) -> String {
+        "\(item.url.absoluteString)|\(item.created.timeIntervalSinceReferenceDate)|\(item.modified.timeIntervalSinceReferenceDate)"
+    }
+
+    nonisolated static func cachedLinkDestinationIsFolder(for item: FileItem) -> Bool? {
+        linkCache.object(forKey: linkCacheKey(for: item) as NSString)?.boolValue
+    }
+
+    /// Simultaneous rows for the same link share one destination lookup.
+    static func resolveLinkDestination(for item: FileItem) async -> Bool {
+        if let hit = cachedLinkDestinationIsFolder(for: item) { return hit }
+        let key = linkCacheKey(for: item)
+        if let inFlight = linkReads[key] { return await inFlight.value }
+        let reader = Task.detached(priority: .utility) { linksToFolder(item) }
+        linkReads[key] = reader
+        let isFolder = await reader.value
+        linkReads[key] = nil
+        return isFolder
+    }
+
+    private nonisolated static func linksToFolder(_ item: FileItem) -> Bool {
+        let key = linkCacheKey(for: item) as NSString
         if let hit = linkCache.object(forKey: key) { return hit.boolValue }
+        let url = item.url
         var target: URL?
         if (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]))?.isSymbolicLink == true {
             target = url.resolvingSymlinksInPath()
@@ -117,17 +138,26 @@ enum ThemedFolderIcon {
     }
 
     /// The glass look for an item, or nil for files and apps. Aliases of folders get the arrow badge.
-    nonisolated static func style(for item: FileItem) -> (theme: FolderTheme, link: Bool)? {
+    nonisolated static func style(for item: FileItem, linkDestinationIsFolder: Bool) -> (theme: FolderTheme, link: Bool)? {
         if item.isPackage { return nil }
-        if item.isLink, linksToFolder(item.url) { return (FolderTheme(folderName: item.name) ?? .plain, true) }
+        if item.isLink, linkDestinationIsFolder { return (FolderTheme(folderName: item.name) ?? .plain, true) }
         if item.isDirectory { return (FolderTheme(folderName: item.name) ?? .plain, false) }
         return nil
     }
 
+    static func loadStyle(for item: FileItem) async -> (theme: FolderTheme, link: Bool)? {
+        let linkDestinationIsFolder = item.isLink && !item.isPackage ? await resolveLinkDestination(for: item) : false
+        return style(for: item, linkDestinationIsFolder: linkDestinationIsFolder)
+    }
+
     /// The glass icon for a folder when the theme is on, otherwise the system icon.
     static func icon(forFile url: URL, side: CGFloat, tint: FolderTint? = nil) -> NSImage {
-        if UserDefaults.standard.bool(forKey: "themedFolders"), let style = style(for: FileItem(url: url)) {
-            return image(style.theme, side: side, link: style.link, tint: tint)
+        if UserDefaults.standard.bool(forKey: "themedFolders") {
+            let item = FileItem(url: url)
+            let linkDestinationIsFolder = item.isLink && !item.isPackage && linksToFolder(item)
+            if let style = style(for: item, linkDestinationIsFolder: linkDestinationIsFolder) {
+                return image(style.theme, side: side, link: style.link, tint: tint)
+            }
         }
         return NSWorkspace.shared.icon(forFile: url.path)
     }
