@@ -89,7 +89,10 @@ struct FiletorCommands: Commands {
         CommandGroup(replacing: .undoRedo) { menuItems(.history) }
         CommandGroup(replacing: .appSettings) { menuItems(.settings) }
         CommandGroup(after: .pasteboard) { menuItems(.edit) }
-        CommandGroup(after: .toolbar) { menuItems(.view) }
+        CommandGroup(after: .toolbar) {
+            menuItems(.view)
+            if focused != nil { Divider() }
+        }
         CommandMenu("Go") { menuItems(.go) }
         CommandMenu("Tools") { menuItems(.tools) }
         CommandGroup(replacing: .saveItem) { menuItems(.close) }

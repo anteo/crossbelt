@@ -313,23 +313,20 @@ struct AppCommand: Identifiable {
               displayTitle: { $0.app.dual ? "Show One Pane" : "Show Two Panes" }, run: { $0.app.dual.toggle() }),
         .init(id: "swap", title: "Swap Panes", section: .view, menu: .view, group: 1,
               toolbar: .init("swap", "arrow.left.arrow.right"), isEnabled: { $0.app.dual }, run: { $0.app.swapPanes() }),
-        .init(id: "sidebar", title: "Sidebar", section: .view, menu: .view, group: 2,
+        .init(id: "sidebar", title: "Sidebar", section: .view, menu: .view, group: 1,
               state: { $0.app.sidebarVisibility != .detailOnly },
               displayTitle: { $0.app.sidebarVisibility == .detailOnly ? "Show Sidebar" : "Hide Sidebar" }, run: {
             $0.app.sidebarVisibility = $0.app.sidebarVisibility == .detailOnly ? .all : .detailOnly
         }),
         .init(id: "toggleInfoPanel", title: "Info Panel", section: .view,
-              shortcuts: [.init("i", [.command, .option])], menu: .view, group: 2,
+              shortcuts: [.init("i", [.command, .option])], menu: .view, group: 1,
               toolbar: .init("info", "info.circle"), state: { $0.app.showInfo },
               displayTitle: { $0.app.showInfo ? "Hide Info Panel" : "Show Info Panel" }, run: { $0.app.showInfo.toggle() }),
-        .init(id: "transfers", title: "Transfers", section: .view, menu: .view, group: 2,
+        .init(id: "transfers", title: "Transfers", section: .view, menu: .view, group: 1,
               isEnabled: { $0.app.transfers.showsIndicator }, state: { $0.app.showTransfers }, run: { $0.app.showTransfers.toggle() }),
-        .init(id: "reload", title: "Reload", section: .view, shortcuts: [.init("r", [.command, .option])], menu: .view, group: 3,
+        .init(id: "reload", title: "Reload", section: .view, shortcuts: [.init("r", [.command, .option])], menu: .view, group: 2,
               toolbar: .init("reload", "arrow.clockwise"), run: { $0.app.reloadActivePane() }),
-        .init(id: "hidden", title: "Hidden Files", section: .view, shortcuts: [.init(".", [.command, .shift])], menu: .view, group: 3,
-              toolbar: .init("hidden", "eye.slash"), requirement: .directory(.list), state: { $0.pane.showHidden },
-              displayTitle: { $0.pane.showHidden ? "Hide Hidden Files" : "Show Hidden Files" }, run: { $0.pane.toggleHidden() }),
-        .init(id: "sortBy", title: "Sort by", section: .view, menu: .view, group: 3, inPalette: false,
+        .init(id: "sortBy", title: "Sort by", section: .view, menu: .view, group: 2, inPalette: false,
               inShortcuts: false, isEnabled: { c in
                   c.pane.location is NetworkPane || c.pane.viewMode != 2 || c.pane.fileContent != .folder
               }, run: { c in
@@ -344,12 +341,15 @@ struct AppCommand: Identifiable {
                 c.pane.sortOrder = [FileTableView.Coordinator.comparator(for: column, ascending: ascending)]
             }
         }),
-        fileViewOption("foldersFirst", "Keep Folders on Top", \.foldersFirst),
-        fileViewOption("calculateAllFolderSizes", "Calculate All Folder Sizes", \.calculateAllFolderSizes),
+        fileViewOption("foldersFirst", "Keep Folders on Top", \.foldersFirst, group: 2),
+        .init(id: "hidden", title: "Hidden Files", section: .view, shortcuts: [.init(".", [.command, .shift])], menu: .view, group: 3,
+              toolbar: .init("hidden", "eye.slash"), requirement: .directory(.list), state: { $0.pane.showHidden },
+              displayTitle: { $0.pane.showHidden ? "Hide Hidden Files" : "Show Hidden Files" }, run: { $0.pane.toggleHidden() }),
         fileViewOption("showExtensions", "Show File Extensions", \.showExtensions, hideTitle: "Hide File Extensions"),
         fileViewOption("iconPreviews", "Show Icon Previews", \.iconPreviews, hideTitle: "Hide Icon Previews"),
-        .init(id: "customizeToolbar", title: "Customize Toolbar…", section: .view, menu: .view, group: 5, run: { $0.app.showCustomize = true }),
-        .init(id: "restoreToolbar", title: "Restore Toolbar Defaults", section: .view, menu: .view, group: 5, run: { $0.app.toolbarModel.restoreDefaults() }),
+        fileViewOption("calculateAllFolderSizes", "Calculate All Folder Sizes", \.calculateAllFolderSizes),
+        .init(id: "customizeToolbar", title: "Customize Toolbar…", section: .view, menu: .view, group: 4, run: { $0.app.showCustomize = true }),
+        .init(id: "restoreToolbar", title: "Restore Toolbar Defaults", section: .view, menu: .view, group: 4, run: { $0.app.toolbarModel.restoreDefaults() }),
         .init(id: "toolbarLabels", title: "Toolbar Labels", section: .view, inPalette: false, inShortcuts: false,
               displayTitle: { $0.app.toolbarModel.showLabels ? "Icon Only" : "Icon and Text" }, run: {
             $0.app.toolbarModel.showLabels.toggle()
@@ -357,11 +357,11 @@ struct AppCommand: Identifiable {
         }),
         interfaceSize("increaseInterface", "Increase Interface Size", "+", step: 1),
         interfaceSize("decreaseInterface", "Decrease Interface Size", "-", step: -1),
-        .init(id: "actions", title: "Actions…", section: .view, shortcuts: [.init("k")], menu: .view, group: 6, inPalette: false, run: {
+        .init(id: "actions", title: "Actions…", section: .view, shortcuts: [.init("k")], menu: .view, group: 5, inPalette: false, run: {
             $0.app.toggleCommandPalette(dropStackSelection: $0.dropStack)
         }),
         .init(id: "shortcuts", title: "Keyboard Shortcuts", section: .view, shortcuts: [.init("k", [.command, .option])],
-              menu: .view, group: 6, displayTitle: { $0.app.showShortcuts ? "Hide Keyboard Shortcuts" : "Keyboard Shortcuts" }, run: { $0.app.showShortcuts.toggle() }),
+              menu: .view, group: 5, displayTitle: { $0.app.showShortcuts ? "Hide Keyboard Shortcuts" : "Keyboard Shortcuts" }, run: { $0.app.showShortcuts.toggle() }),
     ]
 
     private static let navigationCommands: [AppCommand] = [
@@ -610,9 +610,10 @@ struct AppCommand: Identifiable {
     }
 
     private static func fileViewOption(
-        _ id: String, _ title: String, _ setting: ReferenceWritableKeyPath<FileViewPreferences, Bool>, hideTitle: String? = nil
+        _ id: String, _ title: String, _ setting: ReferenceWritableKeyPath<FileViewPreferences, Bool>,
+        group: Int = 3, hideTitle: String? = nil
     ) -> AppCommand {
-        .init(id: id, title: title, section: .view, menu: .view, group: 4,
+        .init(id: id, title: title, section: .view, menu: .view, group: group,
               menuPresentation: hideTitle == nil ? .toggle : .stateTitle,
               state: { _ in FileViewPreferences.shared[keyPath: setting] },
               displayTitle: { _ in
@@ -622,7 +623,7 @@ struct AppCommand: Identifiable {
     }
 
     private static func interfaceSize(_ id: String, _ title: String, _ key: KeyEquivalent, step: Int) -> AppCommand {
-        .init(id: id, title: title, section: .view, shortcuts: [.init(key)], menu: .view, group: 6,
+        .init(id: id, title: title, section: .view, shortcuts: [.init(key)], menu: .view, group: 4,
               isEnabled: { _ in
                   let current = UIScale.clampedIndex(UserDefaults.standard.object(forKey: "textSize") as? Int ?? 1)
                   return UIScale.factors.indices.contains(current + step)
