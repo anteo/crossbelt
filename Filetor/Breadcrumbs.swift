@@ -105,9 +105,10 @@ struct FolderPaneHeader: View {
             crumbAction("getInfo", in: context)
             crumbAction("revealInFinder", in: context)
             crumbAction("terminal", in: context)
-            Divider()
-            crumbAction("favorites", in: context)
         }
+        Divider()
+        crumbAction("favorites", in: context)
+        crumbAction("saveConnection", in: context)
         if ejectable {
             Divider()
             crumbAction("eject", in: context)

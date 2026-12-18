@@ -1,0 +1,327 @@
+import CryptoKit
+import Foundation
+
+nonisolated final class S3FileSystem: RemoteConnectionProvider, Sendable {
+    let root = URL(string: "filetor-s3://\(UUID().uuidString.lowercased())/")!
+    private let endpoint: URL
+    private let bucket: String
+    private let region: String
+    private let basePrefix: String
+    private let pathStyle: Bool
+    private let credentials: ConnectionSecrets
+    private let session: URLSession
+
+    init(connection: SavedConnection, credentials: ConnectionSecrets, endpoint: URL) throws {
+        guard endpoint.scheme == "https" || credentials.sessionToken.isEmpty else {
+            throw ConnectionError("S3 session tokens require an HTTPS endpoint.")
+        }
+        if endpoint.host == "s3.amazonaws.com", connection.region != "us-east-1",
+           var regional = URLComponents(url: endpoint, resolvingAgainstBaseURL: false) {
+            regional.host = "s3." + connection.region + ".amazonaws.com"
+            guard let url = regional.url else { throw ConnectionError("Invalid S3 region.") }
+            self.endpoint = url
+        } else {
+            self.endpoint = endpoint
+        }
+        bucket = connection.bucket
+        region = connection.region
+        let prefix = connection.prefix.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        basePrefix = prefix.isEmpty ? "" : prefix + "/"
+        pathStyle = connection.pathStyle
+        self.credentials = credentials
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.urlCredentialStorage = nil
+        configuration.httpCookieStorage = nil
+        configuration.timeoutIntervalForRequest = 30
+        session = URLSession(configuration: configuration, delegate: RedirectBlocker(), delegateQueue: nil)
+    }
+
+    var isConnected: Bool { true }
+    func disconnect() async { session.invalidateAndCancel() }
+
+    func capabilities(at reference: FileReference) -> Set<FileOperation> {
+        if reference.url.hasDirectoryPath { return [.list, .read, .write, .createFile, .createDirectory, .copy] }
+        return [.read, .copy]
+    }
+
+    func connect() async throws {
+        let port = endpoint.port ?? (endpoint.scheme == "https" ? 443 : 80)
+        ConnectionDiagnostic.event(.s3, "Connecting", port: port)
+        do {
+            _ = try await page(prefix: basePrefix, limit: 1)
+            ConnectionDiagnostic.event(.s3, "Connected", port: port)
+        } catch {
+            try Task.checkCancellation()
+            let diagnostic: ConnectionDiagnostic
+            if let http = error as? HTTPFailure {
+                diagnostic = ConnectionDiagnostic(kind: .s3, stage: "List bucket", summary: http.summary,
+                                                  reason: "HTTP \(http.status)", port: port)
+            } else if let cocoa = error as? CocoaError, cocoa.code == .fileReadNoSuchFile {
+                diagnostic = ConnectionDiagnostic(kind: .s3, stage: "List bucket", summary: "The S3 endpoint couldn’t find the bucket.",
+                                                  reason: "HTTP 404", port: port)
+            } else if let urlError = error as? URLError {
+                let summary: String
+                switch urlError.code {
+                case .cannotFindHost, .dnsLookupFailed: summary = "Filetor couldn’t resolve the S3 endpoint."
+                case .timedOut: summary = "The S3 endpoint took too long to respond."
+                case .secureConnectionFailed, .serverCertificateUntrusted, .serverCertificateHasUnknownRoot,
+                     .serverCertificateHasBadDate, .serverCertificateNotYetValid:
+                    summary = "The TLS connection to the S3 endpoint failed."
+                default: summary = "Filetor couldn’t reach the S3 endpoint."
+                }
+                diagnostic = ConnectionDiagnostic(kind: .s3, stage: "HTTP connection", summary: summary,
+                                                  reason: ConnectionDiagnostic.errorCode(urlError), port: port)
+            } else {
+                diagnostic = ConnectionDiagnostic(kind: .s3, stage: "List bucket", summary: "Filetor couldn’t read the S3 bucket listing.",
+                                                  reason: ConnectionDiagnostic.errorCode(error), port: port)
+            }
+            throw diagnostic.recorded()
+        }
+    }
+
+    func list(_ directory: FileReference, hidden: Bool, unlessUnchanged: Int?) async throws -> FolderListing? {
+        let prefix = try key(directory)
+        var items: [FileItem] = []
+        var cursor: String?
+        var visited = Set<String>()
+        repeat {
+            try Task.checkCancellation()
+            let listing = try await page(prefix: prefix, cursor: cursor)
+            for value in listing.prefixes where value.hasPrefix(prefix) {
+                let name = String(value.dropFirst(prefix.count).dropLast())
+                guard SavedConnection.validSegment(name), hidden || !name.hasPrefix(".") else { continue }
+                let child = directory.url.appending(path: name, directoryHint: .isDirectory)
+                items.append(FileItem(reference: FileReference(child), isDirectory: true))
+            }
+            for value in listing.objects where value.key.hasPrefix(prefix) {
+                let name = String(value.key.dropFirst(prefix.count))
+                guard SavedConnection.validSegment(name), hidden || !name.hasPrefix(".") else { continue }
+                let child = directory.url.appending(path: name, directoryHint: .notDirectory)
+                items.append(FileItem(reference: FileReference(child), isDirectory: false,
+                                      size: value.size, modified: Self.date(value.modified)))
+            }
+            cursor = listing.cursor
+            if let cursor, !visited.insert(cursor).inserted { throw ConnectionError("The S3 server repeated a listing page.") }
+        } while cursor != nil
+        let signature = items.hashValue
+        return signature == unlessUnchanged ? nil : FolderListing(items: items, signature: signature)
+    }
+
+    func item(_ reference: FileReference) async throws -> FileItem {
+        let object = try key(reference)
+        if reference.url.hasDirectoryPath {
+            if reference.url != root {
+                let listing = try await page(prefix: object, limit: 1)
+                guard !listing.objects.isEmpty || !listing.prefixes.isEmpty else { throw CocoaError(.fileReadNoSuchFile) }
+            }
+            return FileItem(reference: reference, isDirectory: true)
+        }
+        let (_, response) = try await session.data(for: signed("HEAD", key: object))
+        let headers = try Self.checked(response)
+        let size = headers.value(forHTTPHeaderField: "Content-Length").flatMap(Int64.init) ?? 0
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
+        let modified = headers.value(forHTTPHeaderField: "Last-Modified").flatMap(formatter.date(from:)) ?? .distantPast
+        return FileItem(reference: reference, isDirectory: false, size: size, modified: modified)
+    }
+
+    func create(_ target: FileReference, directory: Bool, contentsOf staged: URL?) async throws -> FileMutationItem {
+        let object = try key(target)
+        guard target.url != root else { throw CocoaError(.fileWriteFileExists) }
+        if directory {
+            let listing = try await page(prefix: object, limit: 1)
+            guard listing.objects.isEmpty, listing.prefixes.isEmpty else { throw CocoaError(.fileWriteFileExists) }
+        }
+        return try await put(target, key: object, contentsOf: staged)
+    }
+
+    private func put(_ target: FileReference, key: String, contentsOf staged: URL?) async throws -> FileMutationItem {
+        let payloadHash: String
+        if let staged {
+            let file = try FileHandle(forReadingFrom: staged)
+            defer { try? file.close() }
+            var hash = SHA256()
+            while let data = try file.read(upToCount: 1024 * 1024), !data.isEmpty {
+                try Task.checkCancellation()
+                hash.update(data: data)
+            }
+            payloadHash = Self.hex(hash.finalize())
+        } else {
+            payloadHash = Self.hash(Data())
+        }
+        var request = try signed("PUT", key: key, payloadHash: payloadHash, extraHeaders: ["if-none-match": "*"])
+        let response: URLResponse
+        if let staged {
+            (_, response) = try await session.upload(for: request, fromFile: staged)
+        } else {
+            request.httpBody = Data()
+            (_, response) = try await session.data(for: request)
+        }
+        let result = try Self.checked(response, writing: true)
+        return FileMutationItem(url: target.url, version: result.value(forHTTPHeaderField: "ETag") ?? "")
+    }
+
+    func export(_ reference: FileReference, to staged: URL) async throws -> FileMutationItem {
+        let (file, response) = try await session.download(for: signed("GET", key: key(reference)))
+        defer { try? FileManager.default.removeItem(at: file) }
+        let headers = try Self.checked(response)
+        try Task.checkCancellation()
+        try FileManager.default.moveItem(at: file, to: staged)
+        return FileMutationItem(url: reference.url, version: headers.value(forHTTPHeaderField: "ETag") ?? "")
+    }
+
+    private func key(_ reference: FileReference) throws -> String {
+        guard let path = FileReference.relativePath(of: reference.url, under: root) else { throw ConnectionError("Invalid S3 object path.") }
+        return basePrefix + path.joined(separator: "/") + (reference.url.hasDirectoryPath && !path.isEmpty ? "/" : "")
+    }
+
+    private struct Listing {
+        struct Object {
+            let key: String
+            let size: Int64
+            let modified: String
+        }
+        let prefixes: [String]
+        let objects: [Object]
+        let cursor: String?
+    }
+
+    private func page(prefix: String, cursor: String? = nil, limit: Int? = nil) async throws -> Listing {
+        var query = ["list-type": "2", "prefix": prefix, "delimiter": "/", "encoding-type": "url"]
+        if let cursor { query["continuation-token"] = cursor }
+        if let limit { query["max-keys"] = String(limit) }
+        let (data, response) = try await session.data(for: signed("GET", query: query))
+        _ = try Self.checked(response)
+        let document = try XMLDocument(data: data, options: [.nodeLoadExternalEntitiesNever])
+        guard let result = document.rootElement(), (result.localName ?? result.name) == "ListBucketResult" else {
+            throw ConnectionError("The endpoint did not return an S3 bucket listing.")
+        }
+        func children(_ element: XMLElement, _ name: String) -> [XMLElement] {
+            let unprefixed = element.elements(forName: name)
+            return unprefixed.isEmpty ? element.elements(forLocalName: name, uri: result.uri) : unprefixed
+        }
+        func field(_ element: XMLElement, _ name: String) -> String? {
+            children(element, name).first?.stringValue
+        }
+        let encoded = field(result, "EncodingType") == "url"
+        func decode(_ value: String?) -> String? {
+            guard let value else { return nil }
+            return encoded ? value.removingPercentEncoding : value
+        }
+        let prefixes = children(result, "CommonPrefixes").compactMap { decode(field($0, "Prefix")) }
+        let objects = children(result, "Contents").compactMap { element -> Listing.Object? in
+            guard let value = decode(field(element, "Key")) else { return nil }
+            return Listing.Object(key: value, size: field(element, "Size").flatMap(Int64.init) ?? 0,
+                                  modified: field(element, "LastModified") ?? "")
+        }
+        let next = field(result, "NextContinuationToken")
+        if field(result, "IsTruncated") == "true", next?.isEmpty != false {
+            throw ConnectionError("The S3 listing did not include a continuation token.")
+        }
+        return Listing(prefixes: prefixes, objects: objects, cursor: next)
+    }
+
+    private func signed(_ method: String, key: String = "", query: [String: String] = [:],
+                        payloadHash: String = S3FileSystem.hash(Data()), extraHeaders: [String: String] = [:]) throws -> URLRequest {
+        guard var parts = URLComponents(url: endpoint, resolvingAgainstBaseURL: false), let host = parts.host else {
+            throw ConnectionError("Invalid S3 endpoint.")
+        }
+        if !pathStyle {
+            guard !host.contains(":") else { throw ConnectionError("Use path-style addressing for an IP endpoint.") }
+            parts.host = bucket + "." + host
+        }
+        let base = parts.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let path = "/" + [base, pathStyle ? bucket : "", key].filter { !$0.isEmpty }.joined(separator: "/")
+        let canonicalPath = Self.encode(path, keepingSlash: true)
+        parts.percentEncodedPath = canonicalPath
+        let canonicalQuery = query.map { (Self.encode($0.key), Self.encode($0.value)) }
+            .sorted { $0.0 < $1.0 }.map { "\($0.0)=\($0.1)" }.joined(separator: "&")
+        parts.percentEncodedQuery = canonicalQuery.isEmpty ? nil : canonicalQuery
+        guard let url = parts.url, let signedHost = url.host else { throw ConnectionError("Invalid S3 request address.") }
+
+        let formatter = DateFormatter()
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "yyyyMMdd'T'HHmmss'Z'"
+        let timestamp = formatter.string(from: Date())
+        let day = String(timestamp.prefix(8))
+
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+        var headers = extraHeaders
+        let authority = signedHost.contains(":") && !signedHost.hasPrefix("[") ? "[\(signedHost)]" : signedHost
+        headers["host"] = authority + (parts.port.map { ":\($0)" } ?? "")
+        headers["x-amz-date"] = timestamp
+        headers["x-amz-content-sha256"] = payloadHash
+        if !credentials.sessionToken.isEmpty { headers["x-amz-security-token"] = credentials.sessionToken }
+        let names = headers.keys.sorted()
+        let canonicalHeaders = names.map { "\($0):\(headers[$0]!)\n" }.joined()
+        let signedHeaders = names.joined(separator: ";")
+        let canonicalRequest = [method, canonicalPath, canonicalQuery, canonicalHeaders, signedHeaders, payloadHash].joined(separator: "\n")
+        let scope = "\(day)/\(region)/s3/aws4_request"
+        let message = ["AWS4-HMAC-SHA256", timestamp, scope, Self.hash(Data(canonicalRequest.utf8))].joined(separator: "\n")
+        var signingKey = Data(("AWS4" + credentials.password).utf8)
+        for part in [day, region, "s3", "aws4_request"] { signingKey = Self.hmac(part, with: signingKey) }
+        let signature = Self.hex(Self.hmac(message, with: signingKey))
+        for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
+        request.setValue("AWS4-HMAC-SHA256 Credential=\(credentials.accessKey)/\(scope), SignedHeaders=\(signedHeaders), Signature=\(signature)",
+                         forHTTPHeaderField: "Authorization")
+        return request
+    }
+
+    private static func encode(_ value: String, keepingSlash: Bool = false) -> String {
+        let unreserved = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~" + (keepingSlash ? "/" : "")
+        return value.addingPercentEncoding(withAllowedCharacters: CharacterSet(charactersIn: unreserved)) ?? ""
+    }
+
+    private static func hash(_ data: Data) -> String { hex(SHA256.hash(data: data)) }
+
+    private static func hmac(_ message: String, with key: Data) -> Data {
+        Data(HMAC<SHA256>.authenticationCode(for: Data(message.utf8), using: SymmetricKey(data: key)))
+    }
+
+    private static func hex(_ bytes: some Sequence<UInt8>) -> String {
+        bytes.map { String(format: "%02x", $0) }.joined()
+    }
+
+    private static func date(_ value: String) -> Date {
+        let format = ISO8601DateFormatter()
+        format.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = format.date(from: value) { return date }
+        format.formatOptions = [.withInternetDateTime]
+        return format.date(from: value) ?? .distantPast
+    }
+
+    private static func checked(_ response: URLResponse, writing: Bool = false) throws -> HTTPURLResponse {
+        guard let response = response as? HTTPURLResponse else { throw ConnectionError("Invalid response from the S3 server.") }
+        switch response.statusCode {
+        case 200...299: return response
+        case 412 where writing: throw CocoaError(.fileWriteFileExists)
+        case 404: throw CocoaError(.fileReadNoSuchFile)
+        default: throw HTTPFailure(status: response.statusCode)
+        }
+    }
+
+    private struct HTTPFailure: LocalizedError {
+        let status: Int
+
+        var summary: String {
+            switch status {
+            case 401, 403: "S3 denied access. Check the credentials and bucket permissions."
+            case 301, 307, 308: "The S3 endpoint redirected the request. Check the endpoint and region."
+            default: "The S3 server returned HTTP \(status)."
+            }
+        }
+
+        var errorDescription: String? { summary }
+    }
+
+    nonisolated private final class RedirectBlocker: NSObject, URLSessionTaskDelegate {
+        func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                        newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+            completionHandler(nil)
+        }
+    }
+}

@@ -438,7 +438,7 @@ struct SettingsSheet: View {
             group("Sidebar sections") {
                 let items: [(id: String, title: String)] = [
                     ("Favorites", "Favorites"), ("Cloud", "Cloud Storage"), ("Disks", "Disks"),
-                    ("Network", "Network"), ("Searches", "Searches"), ("Tags", "Tags")]
+                    ("Network", "Network"), ("Connections", "Connections"), ("Searches", "Searches"), ("Tags", "Tags")]
                 ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                     switchRow(item.title, isOn: Binding(
                         get: { !hiddenSections.split(separator: ",").map(String.init).contains(item.id) },

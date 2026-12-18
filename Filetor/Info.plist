@@ -8,6 +8,11 @@
 	<string>Filetor turns your speech into text for the search field.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Filetor looks for file servers on your local network so you can open them from the sidebar.</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_smb._tcp</string>

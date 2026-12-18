@@ -515,7 +515,7 @@ struct SavedSearchSheet: View {
     private var folderChoices: [FolderChoice] {
         var out = [FolderChoice(title: folderTitle(""), path: "")]
         var seen: Set<String> = [""]
-        for p in [draft.folder] + app.favorites.urls.map(\.path) where !p.isEmpty && !seen.contains(p) {
+        for p in [draft.folder] + app.favorites.urls.filter(\.isFileURL).map(\.path) where !p.isEmpty && !seen.contains(p) {
             seen.insert(p)
             out.append(FolderChoice(title: folderTitle(p), path: p))
         }

@@ -73,6 +73,7 @@ struct GoToFolderPopup: View {
     private enum Action {
         case folder(URL)
         case connect(String)
+        case savedConnection(UUID)
     }
 
     private struct Row: Identifiable {
@@ -162,7 +163,7 @@ struct GoToFolderPopup: View {
         directorySnapshot = (query, entries)
     }
 
-    private var recentServers: [String] { recentServersRaw.split(separator: "\n").map(String.init) }
+    private var recentServers: [String] { recentServersRaw.split(separator: "\n").compactMap { SavedConnection.historyAddress(String($0)) } }
     private var recentFolders: [String] { RecentFolderHistory.shared.paths }
 
     private func abbreviated(_ path: String) -> String {
@@ -184,6 +185,11 @@ struct GoToFolderPopup: View {
     private func serverRow(_ address: String) -> Row {
         Row(id: "server:" + address, icon: "desktopcomputer", tinted: true, title: serverTitle(address),
             kind: "Server", action: .connect(address), completion: address)
+    }
+
+    private func savedRow(_ connection: SavedConnection) -> Row {
+        Row(id: "saved-connection:" + connection.id.uuidString, icon: connection.kind.icon, tinted: true,
+            title: connection.title, kind: connection.kind.title, action: .savedConnection(connection.id), completion: nil)
     }
 
     // MARK: Rows
@@ -211,10 +217,14 @@ struct GoToFolderPopup: View {
                                action: .folder(url), completion: abbreviated(p) + "/"))
             }
             for r in recentServers.prefix(3) { out.append(serverRow(r)) }
+            out += app.connections.items.prefix(3).map(savedRow)
             return out
         }
-        guard let directorySnapshot, directorySnapshot.query == directoryQuery else { return [] }
-        return Self.suggestions(in: directorySnapshot.entries, prefix: split.prefix).map { e in
+        let matches = trimmed.contains("/") ? [] : app.connections.items.filter {
+            $0.title.localizedCaseInsensitiveContains(trimmed)
+        }.prefix(3).map(savedRow)
+        guard let directorySnapshot, directorySnapshot.query == directoryQuery else { return matches }
+        return matches + Self.suggestions(in: directorySnapshot.entries, prefix: split.prefix).map { e in
             Row(id: "entry:" + e.url.absoluteString, icon: e.isFolder ? "folder.fill" : "doc", tinted: e.isFolder,
                 title: e.url.lastPathComponent, kind: e.isFolder ? "Folder" : "File",
                 action: .folder(e.url), completion: displayPath(e.url, isFolder: e.isFolder))
@@ -279,12 +289,32 @@ struct GoToFolderPopup: View {
     /// Mounts the share; the popup stays open ("Connecting…") until macOS has finished or failed.
     private func connect(_ address: String) {
         guard !isBusy else { return }
-        guard let url = URL(string: address), url.scheme != nil else { message = "Not a server address"; return }
+        guard let url = URL(string: address), let connection = SavedConnection.from(url),
+              let clean = SavedConnection.historyAddress(address) else {
+            message = "Use a supported address without a password or query."
+            return
+        }
+        if let saved = app.connections.items.first(where: {
+            $0.kind == connection.kind && $0.address == connection.address && $0.kind != .s3
+        }) {
+            let pane = app.active
+            recentServersRaw = remember(recentServersRaw, adding: clean)
+            close()
+            app.openConnection(saved, in: pane)
+            return
+        }
+        if !connection.kind.usesSystemMount {
+            let pane = app.active
+            recentServersRaw = remember(recentServersRaw, adding: clean)
+            close()
+            app.showConnectionForm(connection, in: pane)
+            return
+        }
         guard app.connect(.address(url), in: app.active, fromGoTo: true) else {
             message = "Another connection is in progress."
             return
         }
-        recentServersRaw = remember(recentServersRaw, adding: address)
+        recentServersRaw = remember(recentServersRaw, adding: clean)
         waiting = true
     }
 
@@ -292,6 +322,11 @@ struct GoToFolderPopup: View {
         switch action {
         case .folder(let url): go(to: url)
         case .connect(let address): connect(address)
+        case .savedConnection(let id):
+            guard let connection = app.connections.item(id) else { return }
+            let pane = app.active
+            close()
+            app.openConnection(connection, in: pane)
         }
     }
 
@@ -301,7 +336,11 @@ struct GoToFolderPopup: View {
             if let address = serverAddress { connect(address) } else { message = "Add a server name" }
             return
         }
-        if trimmed.isEmpty { message = "Type a path or server address"; return }
+        if list.indices.contains(index), case .savedConnection = list[index].action {
+            run(list[index].action)
+            return
+        }
+        if trimmed.isEmpty && !untouched { message = "Type a path or server address"; return }
         if untouched {
             if list.indices.contains(index) { run(list[index].action) } else { go(to: exact) }
             return
@@ -417,7 +456,7 @@ struct GoToFolderPopup: View {
                 if !isBusy, !list.isEmpty {
                     Divider()
                     if untouched {
-                        Text("Recent")
+                        Text(app.connections.items.isEmpty ? "Recent" : "Recent and Saved")
                             .font(.system(size: 12 * s))
                             .foregroundStyle(Color.primary.opacity(0.45))
                             .padding(.horizontal, 18)
@@ -458,10 +497,17 @@ struct GoToFolderPopup: View {
                             Text("connects to a server, for example smb://nas.local/media")
                         }
                         HStack(spacing: 8) {
-                            chip("afp://", insert: "afp://")
+                            chip("sftp://", insert: "sftp://")
+                            chip("s3://", insert: "s3://")
                             chip("nfs://", insert: "nfs://")
                             chip("https://", insert: "https://")
-                            Text("also work (https:// is WebDAV)")
+                            Spacer()
+                            Button("New Connection…") {
+                                let pane = app.active
+                                close()
+                                app.showConnectionForm(in: pane)
+                            }
+                            .buttonStyle(.link)
                         }
                     }
                     .font(.system(size: 12 * s))

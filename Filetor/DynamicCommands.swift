@@ -37,12 +37,14 @@ extension CommandCatalog {
 
         let retained = ShortcutPreferences.shared.overrides.keys.sorted().compactMap { id -> AppCommand? in
             guard id.hasPrefix(folderPrefix), seen.insert(id).inserted,
-                  let url = URL(string: String(id.dropFirst(folderPrefix.count))), url.isFileURL,
+                  let url = URL(string: String(id.dropFirst(folderPrefix.count))),
+                  url.isFileURL || SavedConnection.favoriteID(url).flatMap(app.connections.item) != nil,
                   ShortcutPreferences.shared.overrides[id]?.isEmpty == false else { return nil }
             return folder(url)
         }
         return [
             DynamicGroup(title: "Favorites", menu: .go, commands: favorites),
+            DynamicGroup(title: "Connections", menu: .go, commands: app.connections.items.map(connection)),
             DynamicGroup(title: "Recent Folders", menu: .go, commands: recent),
             DynamicGroup(title: "Folder Shortcuts", menu: .go, commands: retained),
             DynamicGroup(title: "Saved Searches", menu: .go, commands: SavedSearchStore.shared.items.map(savedSearch)),
@@ -51,12 +53,27 @@ extension CommandCatalog {
     }
 
     static func folder(_ url: URL, title: String? = nil) -> AppCommand {
+        if let id = SavedConnection.favoriteID(url) {
+            return AppCommand(id: folderPrefix + url.absoluteString, title: title ?? url.lastPathComponent,
+                              section: .navigation, menu: .go,
+                              isEnabled: { $0.app.connections.item(id) != nil && $0.app.connectionSessions.opening == nil },
+                              run: { $0.app.openFavorite(url, in: $0.pane) })
+        }
         let folderURL = URL(filePath: url.standardizedFileURL.path, directoryHint: .isDirectory)
         let name = title ?? (folderURL.lastPathComponent.isEmpty ? "/" : folderURL.lastPathComponent)
         return AppCommand(id: folderPrefix + folderURL.absoluteString, title: name, section: .navigation, menu: .go,
                           isEnabled: { $0.pane.fileSystems.allows(.list, at: folderURL) },
                           shortcutDetail: (folderURL.path as NSString).abbreviatingWithTildeInPath, run: {
             $0.pane.navigate(to: folderURL)
+        })
+    }
+
+    static func connection(_ profile: SavedConnection) -> AppCommand {
+        AppCommand(id: "connection:" + profile.id.uuidString, title: profile.title, section: .navigation, menu: .go,
+                   isEnabled: { $0.app.connectionSessions.opening == nil && $0.app.connections.item(profile.id) != nil },
+                   shortcutDetail: profile.kind.title, run: { context in
+            guard let saved = context.app.connections.item(profile.id) else { return }
+            context.app.openConnection(saved, in: context.pane)
         })
     }
 

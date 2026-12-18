@@ -480,10 +480,14 @@ struct AppCommand: Identifiable {
               requirement: .localSelection, run: { $0.app.touch($0.urls) }),
         .init(id: "airdrop", title: "AirDrop", section: .files, toolbar: .init("airdrop", "airplayaudio"),
               requirement: .localSelection, run: { $0.app.airDrop($0.urls) }),
-        .init(id: "favorites", title: "Add to Favorites", section: .files, requirement: .localSelection,
-              isEnabled: { $0.items.contains(where: \.isDirectory) }, run: {
-            $0.app.favorites.insert($0.items.filter(\.isDirectory).map(\.url), before: nil)
+        .init(id: "favorites", title: "Add to Favorites", section: .files,
+              isEnabled: { c in c.items.contains(where: c.app.canFavorite) }, run: { c in
+            c.app.addFavorites(c.items.filter(c.app.canFavorite).map(\.url), in: c.pane)
         }),
+        .init(id: "newConnection", title: "New Connection…", section: .navigation, menu: .go, group: 1,
+              run: { $0.app.showConnectionForm(in: $0.pane) }),
+        .init(id: "saveConnection", title: "Save Connection…", section: .navigation, menu: .go, group: 1,
+              isEnabled: { $0.app.canSaveConnection(in: $0.pane) }, run: { $0.app.saveCurrentConnection(in: $0.pane) }),
         .init(id: "showInFolder", title: "Show in Folder", section: .navigation, inPalette: false, inShortcuts: false,
               isEnabled: { $0.items.count == 1 && ($0.pane.searchActive || $0.pane.tagFilter != nil) }, run: { c in
             if let url = c.items.first?.url {

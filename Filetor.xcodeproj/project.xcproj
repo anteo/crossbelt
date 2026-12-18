@@ -13,6 +13,30 @@
   "packages": [
     {
       "kind": "remote",
+      "repository": "https://github.com/apple/swift-nio.git",
+      "version": {
+        "up-to-next-major-version": "2.81.0",
+      },
+    }, {
+      "kind": "remote",
+      "repository": "https://github.com/Wellz26/swift-nio-ssh.git",
+      "version": {
+        "up-to-next-minor-version": "0.3.4",
+      },
+    }, {
+      "kind": "remote",
+      "repository": "https://github.com/apple/swift-crypto.git",
+      "version": {
+        "up-to-next-major-version": "3.12.3",
+      },
+    }, {
+      "kind": "remote",
+      "repository": "https://github.com/orlandos-nl/Citadel",
+      "version": {
+        "up-to-next-major-version": "0.12.1",
+      },
+    }, {
+      "kind": "remote",
       "repository": "https://github.com/SDWebImage/libwebp-Xcode",
       "version": {
         "up-to-next-major-version": "1.6.0",
@@ -58,8 +82,28 @@
       ],
       "package-product-members": [
         {
+          "package": "Citadel",
+          "product-name": "Citadel",
+          "build-phase": { "build-phase": "frameworks" },
+        }, {
           "package": "libwebp-Xcode",
           "product-name": "libwebp",
+          "build-phase": { "build-phase": "frameworks" },
+        }, {
+          "package": "swift-crypto",
+          "product-name": "Crypto",
+          "build-phase": { "build-phase": "frameworks" },
+        }, {
+          "package": "swift-nio",
+          "product-name": "NIOCore",
+          "build-phase": { "build-phase": "frameworks" },
+        }, {
+          "package": "swift-nio",
+          "product-name": "NIOPosix",
+          "build-phase": { "build-phase": "frameworks" },
+        }, {
+          "package": "swift-nio-ssh",
+          "product-name": "NIOSSH",
           "build-phase": { "build-phase": "frameworks" },
         },
       ],

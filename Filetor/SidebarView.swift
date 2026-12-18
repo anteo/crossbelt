@@ -42,10 +42,10 @@ struct SidebarView: View {
     /// Entry types that can be shown or hidden from the sidebar's context menu.
     private static let hideable: [(id: String, title: String)] = [
         ("Favorites", "Favorites"), ("Cloud", "Cloud Storage"), ("Disks", "Disks"),
-        ("Network", "Network"), ("Searches", "Searches"), ("Tags", "Tags"),
+        ("Network", "Network"), ("Connections", "Connections"), ("Searches", "Searches"), ("Tags", "Tags"),
         (AppModel.dropStackSection, "Drop Stack")]
     private var locationsVisible: Bool {
-        ["Cloud", "Disks", "Network"].contains { !hiddenSections.contains($0) }
+        ["Cloud", "Disks", "Network", "Connections"].contains { !hiddenSections.contains($0) }
     }
 
     private var hiddenSections: Set<String> { Set(hiddenRaw.split(separator: ",").map(String.init)) }
@@ -127,7 +127,7 @@ struct SidebarView: View {
             draggingFavorite: draggingFavorite,
             acceptsURLs: urls,
             move: { from, to in moveSection(from, onto: to) },
-            favorites: app.favorites
+            app: app
         )
     }
 
@@ -175,7 +175,11 @@ struct SidebarView: View {
             all += cloud.map { LocationEntry(id: "cloud:" + $0.url.path, place: $0, ejectable: false) }
         }
         if !hiddenSections.contains("Disks") {
-            all += devices.map { LocationEntry(id: "disk:" + $0.url.path, place: $0, ejectable: $0.url.path != "/") }
+            let represented = hiddenSections.contains("Connections") ? [] : app.connectionSessions.representedMountPaths(
+                devices.map(\.mount), saved: app.connections.items
+            )
+            all += devices.map(\.place).filter { !represented.contains($0.url.standardizedFileURL.path) }
+                .map { LocationEntry(id: "disk:" + $0.url.path, place: $0, ejectable: $0.url.path != "/") }
         }
         if !hiddenSections.contains("Network") {
             all.append(LocationEntry(id: "network", place: nil, ejectable: false))
@@ -203,7 +207,73 @@ struct SidebarView: View {
             ForEach(isCollapsed("Locations") ? [] : locationEntries) { e in
                 locationRow(e)
             }
+            if !isCollapsed("Locations"), !hiddenSections.contains("Connections") {
+                connectionsSection
+            }
         }
+    }
+
+    private var connectionsSection: some View {
+        VStack(alignment: .leading, spacing: 2 * s) {
+            sectionHeader("Connections", addCommand: CommandCatalog["newConnection"], draggable: false)
+                .padding(.top, 5 * s)
+
+            if !isCollapsed("Connections") {
+                ForEach(app.connections.items) { connection in
+                    let session = app.connectionSessions.active[connection.id]
+                    let connected = session?.usable == true
+                    let active = app.active.fileDirectory.flatMap { directory in
+                        session.flatMap { FileReference.relativePath(of: directory, under: $0.root) }
+                    } != nil
+                    let opening = app.connectionSessions.opening == connection.id
+                    HStack(spacing: 8 * s) {
+                        Button { app.openConnection(connection, in: app.active) } label: {
+                            HStack(spacing: 8 * s) {
+                                Image(systemName: connection.kind.icon)
+                                    .foregroundStyle(Color.filetor)
+                                    .frame(width: 20 * s)
+                                Text(connection.title).lineLimit(1)
+                            }
+                            .font(.system(size: 13 * s))
+                            .padding(.vertical, 5 * s)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .help(connection.kind.title + " · " + (connection.url?.host ?? connection.title))
+
+                        if opening {
+                            ProgressView().controlSize(.small)
+                        } else if connected {
+                            ejectButton("Disconnect") { app.disconnectConnection(connection) }
+                        }
+                    }
+                    .padding(.horizontal, 8)
+                    .background(RoundedRectangle(cornerRadius: 7).fill(active ? Color.primary.opacity(0.09) : Color.clear))
+                    .contentShape(Rectangle())
+                    .disabled(app.connectionSessions.opening != nil)
+                    .contextMenu {
+                        Button("Edit…") { app.editConnection(connection) }
+                        if connected {
+                            Button("Disconnect") { app.disconnectConnection(connection) }
+                        }
+                        Divider()
+                        Button("Remove Connection") { app.removeConnection(connection) }
+                    }
+                }
+            }
+        }
+    }
+
+    private func ejectButton(_ title: LocalizedStringKey, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: "eject.fill")
+                .font(.system(size: 10 * s))
+                .foregroundStyle(Color.primary.opacity(0.5))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(title))
+        .help(Text(title))
     }
 
     @ViewBuilder private func locationRow(_ e: LocationEntry) -> some View {
@@ -225,13 +295,9 @@ struct SidebarView: View {
                 .lineLimit(1)
             Spacer(minLength: 0)
             if e.ejectable, let p = e.place {
-                Button { CommandCatalog["eject"].perform(in: CommandContext(app: app, targetURL: p.url)) } label: {
-                    Image(systemName: "eject.fill")
-                        .font(.system(size: 10 * s))
-                        .foregroundStyle(Color.primary.opacity(0.5))
+                ejectButton("Eject") {
+                    CommandCatalog["eject"].perform(in: CommandContext(app: app, targetURL: p.url))
                 }
-                .buttonStyle(.plain)
-                .help("Eject")
             }
         }
         .padding(.horizontal, 8)
@@ -262,15 +328,22 @@ struct SidebarView: View {
 
     @State private var tick = 0
     @State private var availableCloud: [CloudLocation] = []
-    @State private var devices: [Place] = []
+    @State private var devices: [MountedDevice] = []
 
-    nonisolated private static func readMountedDevices() -> [Place] {
-        let keys: [URLResourceKey] = [.volumeNameKey, .volumeIsInternalKey]
+    nonisolated private struct MountedDevice: Equatable, Sendable {
+        let place: Place
+        let mount: ConnectionSessions.MountedShare
+    }
+
+    nonisolated private static func readMountedDevices() -> [MountedDevice] {
+        let keys: [URLResourceKey] = [.volumeNameKey, .volumeIsInternalKey, .volumeURLForRemountingKey]
         let vols = FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: keys, options: [.skipHiddenVolumes]) ?? []
         return vols.map { url in
             let v = try? url.resourceValues(forKeys: Set(keys))
             let name = url.path == "/" ? FileManager.default.displayName(atPath: "/") : (v?.volumeName ?? url.lastPathComponent)
-            return Place(name: name, icon: (v?.volumeIsInternal ?? true) ? "internaldrive" : "externaldrive", url: url)
+            let place = Place(name: name, icon: (v?.volumeIsInternal ?? true) ? "internaldrive" : "externaldrive", url: url)
+            let address = v?.volumeURLForRemounting.flatMap { SavedConnection.historyAddress($0.absoluteString) }
+            return MountedDevice(place: place, mount: .init(root: url, address: address))
         }
     }
 
@@ -279,6 +352,11 @@ struct SidebarView: View {
         let mounted = await withTaskCancellationHandler { await reader.value } onCancel: { reader.cancel() }
         guard !Task.isCancelled else { return }
         if devices != mounted { devices = mounted }
+        recognizeMountedConnections()
+    }
+
+    private func recognizeMountedConnections() {
+        app.connectionSessions.recognizeMountedShares(devices.map(\.mount), saved: app.connections.items)
     }
 
     private var cloud: [Place] {
@@ -338,10 +416,11 @@ struct SidebarView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in tick += 1 }
         .task(id: tick) { await refreshCloudLocations() }
         .task(id: tick) { await refreshMountedDevices() }
+        .onChange(of: app.connections.items) { _, _ in recognizeMountedConnections() }
     }
 
-    private func sectionHeader(_ title: String, addCommand: AppCommand? = nil) -> some View {
-        HStack(spacing: 4) {
+    @ViewBuilder private func sectionHeader(_ title: String, addCommand: AppCommand? = nil, draggable: Bool = true) -> some View {
+        let header = HStack(spacing: 4) {
             Button {
                 withAnimation(.easeInOut(duration: 0.15)) { toggleCollapsed(title) }
             } label: {
@@ -385,12 +464,17 @@ struct SidebarView: View {
         .padding(.bottom, 2 * s)
         .contentShape(Rectangle())
         .onHover { hoveredHeader = $0 ? title : (hoveredHeader == title ? nil : hoveredHeader) }
-        .onDrag {
-            draggingSection = title
-            watchDragEnd()
-            return NSItemProvider(object: title as NSString)
-        } preview: {
-            dragCard(title)
+
+        if draggable {
+            header.onDrag {
+                draggingSection = title
+                watchDragEnd()
+                return NSItemProvider(object: title as NSString)
+            } preview: {
+                dragCard(title)
+            }
+        } else {
+            header
         }
     }
 
@@ -398,7 +482,10 @@ struct SidebarView: View {
         VStack(alignment: .leading, spacing: 2 * s) {
             sectionHeader(title)
             ForEach(isCollapsed(title) ? [] : places) { p in
-                let on = app.active.isShowingFolder(p.url)
+                let on = app.active.isShowingFolder(p.url) || (SavedConnection.favoriteID(p.url).flatMap { id in
+                    let path = p.url.pathComponents.filter { $0 != "/" }
+                    return app.connectionSessions.active[id]?.resolve(path)
+                }.map { app.active.isShowingFolder($0) } ?? false)
                 HStack(spacing: 8 * s) {
                     if isFavorites, themedFolders, ["folder", "menubar.dock.rectangle", "doc", "arrow.down.circle", "house", "square.grid.2x2"].contains(p.icon) {
                         Image(nsImage: ThemedFolderIcon.image(FolderTheme(folderName: p.name) ?? .plain, side: 22 * s, glyph: false))
@@ -418,13 +505,9 @@ struct SidebarView: View {
                         .lineLimit(1)
                     Spacer(minLength: 0)
                     if ejectURLs.contains(p.url) {
-                        Button { CommandCatalog["eject"].perform(in: CommandContext(app: app, targetURL: p.url)) } label: {
-                            Image(systemName: "eject.fill")
-                                .font(.system(size: 10 * s))
-                                .foregroundStyle(Color.primary.opacity(0.5))
+                        ejectButton("Eject") {
+                            CommandCatalog["eject"].perform(in: CommandContext(app: app, targetURL: p.url))
                         }
-                        .buttonStyle(.plain)
-                        .help("Eject")
                     }
                 }
                 .padding(.horizontal, 8)
@@ -640,7 +723,7 @@ struct FavoriteRowModifier<Card: View>: ViewModifier {
                     onDragStart()
                     // Plain text, like the Locations rows: a file URL made macOS treat the drag as a file drag,
                     // and it froze when the pointer crossed the window edge.
-                    return NSItemProvider(object: ("filetor-favorite:" + url.path) as NSString)
+                    return NSItemProvider(object: ("filetor-favorite:" + url.absoluteString) as NSString)
                 } preview: {
                     card
                 }
@@ -657,12 +740,20 @@ struct FavoriteRowModifier<Card: View>: ViewModifier {
 
 /// Reads file URLs from a drop and hands each one over on the main actor.
 @MainActor
-func addDroppedURLs(_ info: DropInfo, to store: FavoritesStore, before: URL?) {
-    for provider in info.itemProviders(for: [.fileURL]) {
-        _ = provider.loadObject(ofClass: URL.self) { url, _ in
-            guard let url else { return }
-            Task { @MainActor in store.insert([url], before: before) }
+func addDroppedURLs(_ info: DropInfo, to app: AppModel, before: URL?) {
+    let providers = info.itemProviders(for: [.fileURL])
+    let pane = app.active
+    Task {
+        var folders: [URL] = []
+        for provider in providers {
+            let url: URL? = await withCheckedContinuation { continuation in
+                _ = provider.loadObject(ofClass: URL.self) { url, _ in continuation.resume(returning: url) }
+            }
+            if let url, (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
+                folders.append(url)
+            }
         }
+        app.addFavorites(folders, in: pane, before: before)
     }
 }
 
@@ -686,7 +777,7 @@ struct FavoriteRowDropDelegate: DropDelegate {
 
     func performDrop(info: DropInfo) -> Bool {
         if dragging != nil { dragging = nil; return true }
-        addDroppedURLs(info, to: app.favorites, before: url)
+        addDroppedURLs(info, to: app, before: url)
         return true
     }
 }
@@ -699,7 +790,7 @@ struct SectionDropDelegate: DropDelegate {
     let draggingFavorite: URL?
     let acceptsURLs: Bool
     let move: (String, String) -> Void
-    let favorites: FavoritesStore
+    let app: AppModel
 
     func validateDrop(info: DropInfo) -> Bool {
         dragging != nil || draggingFavorite != nil || (acceptsURLs && info.hasItemsConforming(to: [.fileURL]))
@@ -718,7 +809,7 @@ struct SectionDropDelegate: DropDelegate {
         if dragging != nil { dragging = nil; return true }
         if draggingFavorite != nil { return true }
         guard acceptsURLs else { return false }
-        addDroppedURLs(info, to: favorites, before: nil)
+        addDroppedURLs(info, to: app, before: nil)
         return true
     }
 }

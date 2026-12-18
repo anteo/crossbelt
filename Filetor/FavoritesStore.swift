@@ -4,12 +4,16 @@ import Observation
 /// Sidebar favorites: folders the user keeps, saved between launches.
 @Observable
 final class FavoritesStore {
+    static let shared = FavoritesStore()
     private(set) var urls: [URL]
     private static let key = "favorites.v1"
 
     init() {
         if let saved = UserDefaults.standard.array(forKey: Self.key) as? [String] {
-            urls = saved.map { URL(filePath: $0) }
+            urls = saved.map { value in
+                if let url = URL(string: value), SavedConnection.favoriteID(url) != nil { return url }
+                return URL(filePath: value)
+            }
         } else {
             let home = FileManager.default.homeDirectoryForCurrentUser
             urls = [
@@ -23,14 +27,18 @@ final class FavoritesStore {
     }
 
     private func save() {
-        UserDefaults.standard.set(urls.map(\.path), forKey: Self.key)
+        UserDefaults.standard.set(urls.map { $0.isFileURL ? $0.path : $0.absoluteString }, forKey: Self.key)
     }
 
     /// Adds folders (or moves existing ones) before `target`; with no target they go to the end.
     func insert(_ new: [URL], before target: URL?) {
         for u in new {
-            var isDir: ObjCBool = false
-            guard FileManager.default.fileExists(atPath: u.path, isDirectory: &isDir), isDir.boolValue else { continue }
+            if u.isFileURL {
+                var isDir: ObjCBool = false
+                guard FileManager.default.fileExists(atPath: u.path, isDirectory: &isDir), isDir.boolValue else { continue }
+            } else {
+                guard SavedConnection.favoriteID(u) != nil else { continue }
+            }
             urls.removeAll { $0 == u }
             if let target, let i = urls.firstIndex(of: target) {
                 urls.insert(u, at: i)
@@ -57,6 +65,10 @@ final class FavoritesStore {
     func contains(_ url: URL) -> Bool { urls.contains(url) }
 
     func place(for url: URL) -> Place {
+        if let id = SavedConnection.favoriteID(url) {
+            let name = url.path == "/" ? ConnectionStore.shared.item(id)?.title ?? "Connection" : url.lastPathComponent
+            return Place(name: name, icon: "folder", url: url)
+        }
         let home = FileManager.default.homeDirectoryForCurrentUser
         switch url.path {
         case home.path: return Place(name: "Home", icon: "house", url: url)

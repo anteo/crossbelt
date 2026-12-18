@@ -1,0 +1,475 @@
+@preconcurrency import Citadel
+import Crypto
+import Darwin
+import Foundation
+import NIOCore
+import NIOPosix
+@preconcurrency import NIOSSH
+
+nonisolated struct SSHHostVerification: LocalizedError {
+    let key: String
+    let changed: Bool
+
+    var fingerprint: String {
+        guard let encoded = key.split(separator: " ").dropFirst().first,
+              let data = Data(base64Encoded: String(encoded)) else { return key }
+        let hash = Data(SHA256.hash(data: data)).base64EncodedString().replacingOccurrences(of: "=", with: "")
+        return "SHA256:" + hash
+    }
+
+    var errorDescription: String? {
+        changed ? "The SSH host key has changed." : "Verify the SSH host key before connecting."
+    }
+}
+
+nonisolated final class SFTPFileSystem: RemoteConnectionProvider, @unchecked Sendable {
+    private enum LoginMethod: String {
+        case none = "no credentials"
+        case password
+        case key = "SSH key"
+    }
+
+    let root = URL(string: "filetor-sftp://\(UUID().uuidString.lowercased())/")!
+    private let ssh: SSHClient
+    private let sftp: SFTPClient
+    private let base: String
+
+    private init(ssh: SSHClient, sftp: SFTPClient, base: String) {
+        self.ssh = ssh
+        self.sftp = sftp
+        self.base = base
+    }
+
+    @concurrent
+    static func connect(_ connection: SavedConnection, at address: URL, credentials: ConnectionSecrets,
+                        trustedKey: String?) async throws -> SFTPFileSystem {
+        guard let host = address.host(percentEncoded: false), let user = address.user(percentEncoded: false) else {
+            throw ConnectionError("Enter an SFTP server and username.")
+        }
+        let port = address.port ?? 22
+        let loginMethod: LoginMethod = connection.keyFile != nil ? .key : (credentials.password.isEmpty ? .none : .password)
+        ConnectionDiagnostic.event(.sftp, "Connecting with \(loginMethod.rawValue)", port: port)
+
+        let authentication: @Sendable () -> SSHAuthenticationMethod
+        if let keyFile = connection.keyFile {
+            let passphrase = credentials.password.isEmpty ? nil : Data(credentials.password.utf8)
+            let securityScoped = keyFile.startAccessingSecurityScopedResource()
+            defer { if securityScoped { keyFile.stopAccessingSecurityScopedResource() } }
+            let data: Data
+            do { data = try Data(contentsOf: keyFile) }
+            catch {
+                throw ConnectionDiagnostic(kind: .sftp, stage: "Read private key", summary: "Filetor couldn’t read the SSH private key.",
+                                           reason: ConnectionDiagnostic.errorCode(error), port: port).recorded()
+            }
+            guard let key = try? Curve25519.Signing.PrivateKey(sshEd25519: data, decryptionKey: passphrase) else {
+                throw privateKeyDecodingFailure(data, port: port).recorded()
+            }
+            authentication = { .ed25519(username: user, privateKey: key) }
+        } else if loginMethod == .none {
+            authentication = { .custom(CredentiallessLogin(username: user)) }
+        } else {
+            authentication = { .passwordBased(username: user, password: credentials.password) }
+        }
+
+        let validator = HostValidator(expected: trustedKey)
+        var settings = SSHClientSettings(host: host, port: port,
+                                         authenticationMethod: authentication, hostKeyValidator: .custom(validator))
+        settings.algorithms = transportAlgorithms()
+        let tcpTimeout = TimeAmount.seconds(15)
+        settings.connectTimeout = tcpTimeout
+        let ssh: SSHClient
+        do {
+            ssh = try await SSHClient.connect(to: settings)
+        } catch {
+            try Task.checkCancellation()
+            if let rejected = validator.rejected() {
+                ConnectionDiagnostic.event(.sftp, rejected.changed ? "SSH host key changed" : "SSH host key confirmation required", port: port)
+                throw rejected
+            }
+            throw sshFailure(error, port: port, tcpTimeout: tcpTimeout, loginMethod: loginMethod,
+                             hostVerified: validator.hostVerified).recorded()
+        }
+        var stage = "Start SFTP subsystem"
+        do {
+            try Task.checkCancellation()
+            let sftp = try await ssh.openSFTP()
+            stage = "Open starting folder"
+            let location = address.path
+            let base = try await sftp.getRealPath(atPath: location.isEmpty ? "." : location)
+            let attributes = try await sftp.getAttributes(at: base)
+            if let mode = attributes.permissions, mode & 0o170000 != 0o040000 {
+                throw ConnectionDiagnostic(kind: .sftp, stage: stage, summary: "The SFTP starting path is not a directory.",
+                                           reason: "Expected a directory", port: port)
+            }
+            ConnectionDiagnostic.event(.sftp, "Connected", port: port)
+            return SFTPFileSystem(ssh: ssh, sftp: sftp, base: base)
+        } catch {
+            try? await ssh.close()
+            try Task.checkCancellation()
+            if let diagnostic = error as? ConnectionDiagnostic { throw diagnostic.recorded() }
+            let summary = stage == "Start SFTP subsystem"
+                ? "SSH login succeeded, but the server couldn’t start SFTP."
+                : "Filetor couldn’t open the starting folder over SFTP."
+            let status = sftpStatus(error)
+            throw ConnectionDiagnostic(kind: .sftp, stage: stage, summary: summary,
+                                       reason: status.map { "SFTP status \($0.errorCode.rawValue)" }
+                                           ?? ConnectionDiagnostic.errorCode(error), port: port).recorded()
+        }
+    }
+
+    private static func privateKeyDecodingFailure(_ data: Data, port: Int) -> ConnectionDiagnostic {
+        func failure(_ summary: String, _ reason: String) -> ConnectionDiagnostic {
+            ConnectionDiagnostic(kind: .sftp, stage: "Read private key", summary: summary, reason: reason, port: port)
+        }
+
+        let fallback = failure("Couldn’t open the SSH private key. Use an OpenSSH Ed25519 key and verify its passphrase.",
+                               "Private key decoding failed")
+        let lines = String(decoding: data, as: UTF8.self).split(whereSeparator: \.isNewline)
+        guard lines.first == "-----BEGIN OPENSSH PRIVATE KEY-----",
+              lines.last == "-----END OPENSSH PRIVATE KEY-----",
+              let payload = Data(base64Encoded: lines.dropFirst().dropLast().joined()) else { return fallback }
+
+        let magic = "openssh-key-v1\0"
+        var buffer = ByteBuffer(bytes: payload)
+        guard buffer.readString(length: magic.utf8.count) == magic,
+              let cipher = buffer.readLengthPrefixedSlice(as: UInt32.self) else { return fallback }
+
+        // Citadel 0.12.1 accepts unencrypted keys and AES-CTR keys with fewer than 32 bcrypt rounds.
+        switch String(buffer: cipher) {
+        case "none", "aes128-ctr", "aes256-ctr":
+            break
+        default:
+            return failure("Filetor doesn’t support this private key’s encryption. Use an OpenSSH Ed25519 key encrypted with AES-CTR.",
+                           "Unsupported private key cipher")
+        }
+
+        guard let kdf = buffer.readLengthPrefixedSlice(as: UInt32.self), String(buffer: kdf) == "bcrypt",
+              var options = buffer.readLengthPrefixedSlice(as: UInt32.self),
+              options.readLengthPrefixedSlice(as: UInt32.self) != nil,
+              let rounds = options.readInteger(as: UInt32.self), rounds >= 32 else { return fallback }
+        return failure("Filetor can open keys with up to 31 bcrypt rounds. This private key uses \(rounds).",
+                       "Unsupported bcrypt round count")
+    }
+
+    private static func sshFailure(_ error: Error, port: Int, tcpTimeout: TimeAmount,
+                                   loginMethod: LoginMethod, hostVerified: Bool) -> ConnectionDiagnostic {
+        func failure(_ stage: String, _ summary: String, _ reason: String) -> ConnectionDiagnostic {
+            ConnectionDiagnostic(kind: .sftp, stage: stage, summary: summary, reason: reason, port: port)
+        }
+
+        func closed(_ reason: String) -> ConnectionDiagnostic {
+            if hostVerified {
+                return failure("SSH authentication", "The SSH connection closed during login.", reason)
+            }
+            return failure("SSH connection", "The connection closed before Filetor could verify the server’s SSH key.", reason)
+        }
+
+        if let ssh = error as? NIOSSHError {
+            let reason = String(describing: ssh.type)
+            switch ssh.type {
+            case .keyExchangeNegotiationFailure, .unknownPublicKey, .unknownSignature:
+                return failure("SSH handshake", "Filetor and the server couldn’t agree on compatible SSH algorithms.", reason)
+            case .unsupportedVersion:
+                return failure("SSH handshake", "The server uses an SSH version that Filetor doesn’t support.", reason)
+            case .tcpShutdown:
+                return closed("TCP connection closed")
+            default:
+                return failure("SSH handshake", "The SSH session closed before login completed.", reason)
+            }
+        }
+        if let auth = error as? SSHClientError {
+            let summary: String
+            switch auth {
+            case .unsupportedPasswordAuthentication: summary = "The SSH server doesn’t allow password authentication."
+            case .unsupportedPrivateKeyAuthentication: summary = "The SSH server doesn’t allow public-key authentication."
+            case .allAuthenticationOptionsFailed:
+                summary = switch loginMethod {
+                case .none: "The SSH server requires a password or SSH key for this account."
+                case .password: "The SSH server didn’t accept password login for this account."
+                case .key: "The SSH server didn’t accept key login for this account."
+                }
+            default: summary = "The SSH server rejected the selected login method or credentials."
+            }
+            return failure("SSH authentication", summary, "\(auth) · \(loginMethod.rawValue)")
+        }
+
+        let connection = error as? NIOConnectionError
+        let attempted = connection?.connectionErrors.first?.error ?? error
+        if let io = attempted as? IOError {
+            if io.errnoCode == ECONNRESET { return closed("Connection reset by peer (POSIX \(io.errnoCode))") }
+            let summary: String
+            switch io.errnoCode {
+            case ECONNREFUSED: summary = "The server refused the TCP connection. Check the SSH port and whether the service is running."
+            case ETIMEDOUT: summary = "Connecting to the SSH port timed out."
+            case EHOSTUNREACH, ENETUNREACH: summary = "The SSH server is unreachable from this network."
+            default: summary = "Filetor couldn’t connect to the SSH port."
+            }
+            return failure("TCP connection", summary, "POSIX \(io.errnoCode)")
+        }
+        if let channel = attempted as? ChannelError {
+            switch channel {
+            case .connectTimeout(let duration) where duration == tcpTimeout:
+                return failure("TCP connection", "Connecting to the SSH port timed out.", "TCP connection timed out")
+            case .connectTimeout:
+                return failure("SSH login", "The server did not finish the SSH handshake or login in time.", "SSH login timed out")
+            case .eof, .inputClosed, .ioOnClosedChannel:
+                return closed("Connection closed")
+            default:
+                break
+            }
+        }
+        if let connection, connection.connectionErrors.isEmpty,
+           connection.dnsAError != nil || connection.dnsAAAAError != nil {
+            return failure("DNS lookup", "Filetor couldn’t resolve the SSH server name.", "Address lookup failed")
+        }
+        let reason = ConnectionDiagnostic.errorCode(attempted)
+        if reason.hasPrefix("Citadel.ClientHandshakeHandler."), reason.hasSuffix(".Disconnected") {
+            return closed("Connection closed")
+        }
+        return failure("SSH connection", "The SSH connection ended before login completed.", reason)
+    }
+
+    var isConnected: Bool { sftp.isActive }
+    func disconnect() async { try? await ssh.close() }
+
+    func capabilities(at reference: FileReference) -> Set<FileOperation> {
+        if reference.sameLocation(as: root) { return [.list, .read, .write, .createFile, .createDirectory, .copy] }
+        if reference.url.hasDirectoryPath { return [.list, .read, .write, .createFile, .createDirectory, .copy] }
+        return [.read, .copy]
+    }
+
+    func list(_ directory: FileReference, hidden: Bool, unlessUnchanged: Int?) async throws -> FolderListing? {
+        do {
+            let location = try await checkedPath(directory)
+            let response = try await sftp.listDirectory(atPath: location)
+            let items = response.flatMap(\.components).compactMap { child -> FileItem? in
+                let name = child.filename
+                guard SavedConnection.validSegment(name), hidden || !name.hasPrefix(".") else { return nil }
+                let folder = child.attributes.permissions.map { $0 & 0o170000 == 0o040000 } ?? child.longname.hasPrefix("d")
+                let url = directory.url.appending(path: name, directoryHint: folder ? .isDirectory : .notDirectory)
+                return Self.item(child.attributes, at: FileReference(url), directory: folder)
+            }
+            let signature = items.hashValue
+            return signature == unlessUnchanged ? nil : FolderListing(items: items, signature: signature)
+        } catch {
+            throw Self.readable(error)
+        }
+    }
+
+    func item(_ reference: FileReference) async throws -> FileItem {
+        do {
+            let location = try path(reference)
+            let attributes = try await sftp.getAttributes(at: location)
+            _ = try await checkedPath(reference)
+            return Self.item(attributes, at: reference, directory: attributes.permissions.map {
+                $0 & 0o170000 == 0o040000
+            } ?? reference.url.hasDirectoryPath)
+        } catch {
+            throw Self.readable(error)
+        }
+    }
+
+    func create(_ target: FileReference, directory: Bool, contentsOf staged: URL?) async throws -> FileMutationItem {
+        guard target.url != root else { throw CocoaError(.fileWriteFileExists) }
+        let destination = try path(target)
+        do {
+            let parent = try await checkedPath(FileReference(target.parentDirectory))
+            if directory {
+                try await sftp.createDirectory(atPath: destination)
+            } else if let staged {
+                let temporary = (parent as NSString).appendingPathComponent(".filetor-\(UUID().uuidString).part")
+                do {
+                    try await upload(staged, to: temporary)
+                    try Task.checkCancellation()
+                    // Standard SFTP rename rejects an existing destination.
+                    try await sftp.rename(at: temporary, to: destination)
+                } catch {
+                    try? await sftp.remove(at: temporary)
+                    throw error
+                }
+            } else {
+                let handle = try await sftp.openFile(filePath: destination, flags: [.write, .create, .forceCreate])
+                try await handle.close()
+            }
+            return FileMutationItem(url: target.url, version: "")
+        } catch {
+            if !(error is CancellationError), (try? await sftp.getAttributes(at: destination)) != nil {
+                throw CocoaError(.fileWriteFileExists)
+            }
+            throw Self.readable(error)
+        }
+    }
+
+    private static func version(of attributes: SFTPFileAttributes) throws -> String {
+        guard let modified = attributes.accessModificationTime?.modificationTime else {
+            throw ConnectionError("The SFTP server did not report the item's modification time.")
+        }
+        return "\(attributes.permissions ?? 0):\(attributes.uidgid?.userId ?? 0):\(attributes.uidgid?.groupId ?? 0):\(attributes.size ?? 0):\(modified.timeIntervalSince1970)"
+    }
+
+    func export(_ reference: FileReference, to staged: URL) async throws -> FileMutationItem {
+        do {
+            let remotePath = try await checkedPath(reference)
+            return try await sftp.withFile(filePath: remotePath, flags: .read) { remote in
+                let attributes = try await remote.readAttributes()
+                try Data().write(to: staged, options: .withoutOverwriting)
+                let file = try FileHandle(forWritingTo: staged)
+                defer { try? file.close() }
+                let digest = try await Self.digest(remote, writingTo: file)
+                let after = try await remote.readAttributes()
+                guard attributes.size == after.size,
+                      attributes.accessModificationTime?.modificationTime == after.accessModificationTime?.modificationTime else {
+                    throw ConnectionError("The SFTP file changed during the download.")
+                }
+                let version = (try? Self.version(of: after)).map { $0 + "|" + digest } ?? ""
+                return FileMutationItem(url: reference.url, version: version)
+            }
+        } catch {
+            throw Self.readable(error)
+        }
+    }
+
+    private func upload(_ staged: URL, to destination: String) async throws {
+        let source = try FileHandle(forReadingFrom: staged)
+        defer { try? source.close() }
+        try await sftp.withFile(filePath: destination, flags: [.write, .create, .forceCreate]) { remote in
+            var offset: UInt64 = 0
+            while let bytes = try source.read(upToCount: 128 * 1024), !bytes.isEmpty {
+                try Task.checkCancellation()
+                try await remote.write(ByteBuffer(bytes: bytes), at: offset)
+                offset += UInt64(bytes.count)
+
+            }
+        }
+    }
+
+    private static func digest(_ remote: SFTPFile, writingTo file: FileHandle? = nil) async throws -> String {
+        var digest = SHA256()
+        var offset: UInt64 = 0
+        while true {
+            try Task.checkCancellation()
+            let bytes = try await remote.read(from: offset, length: 32_000)
+            if bytes.readableBytes == 0 { break }
+            let data = Data(bytes.readableBytesView)
+            digest.update(data: data)
+            try file?.write(contentsOf: data)
+            offset += UInt64(bytes.readableBytes)
+
+        }
+        return Data(digest.finalize()).base64EncodedString()
+    }
+
+    private func checkedPath(_ reference: FileReference) async throws -> String {
+        let path = try path(reference)
+        guard try await sftp.getRealPath(atPath: path) == path else {
+            throw ConnectionError("This SFTP path resolves through a symbolic link.")
+        }
+        return path
+    }
+
+    private func path(_ reference: FileReference) throws -> String {
+        guard let relative = FileReference.relativePath(of: reference.url, under: root) else {
+            throw ConnectionError("Invalid SFTP path.")
+        }
+        if relative.isEmpty { return base }
+        return (base.hasSuffix("/") ? base : base + "/") + relative.joined(separator: "/")
+    }
+
+    private static func item(_ attributes: SFTPFileAttributes, at reference: FileReference, directory: Bool) -> FileItem {
+        let type = attributes.permissions.map { $0 & 0o170000 }
+        let link = type.map { $0 != 0 && $0 != 0o040000 && $0 != 0o100000 } ?? false
+        return FileItem(reference: reference, isDirectory: directory, isLink: link, size: Int64(clamping: attributes.size ?? 0),
+                        modified: attributes.accessModificationTime?.modificationTime ?? .distantPast)
+    }
+
+    private static func sftpStatus(_ error: Error) -> SFTPMessage.Status? {
+        if let failure = error as? SFTPError, case .errorStatus(let response) = failure { return response }
+        return error as? SFTPMessage.Status
+    }
+
+    private static func readable(_ error: Error) -> Error {
+        let status = sftpStatus(error)
+        switch status?.errorCode {
+        case .some(.noSuchFile): return CocoaError(.fileReadNoSuchFile)
+        case .some(.permissionDenied): return ConnectionError("The SFTP server denied access.")
+        case .some: return ConnectionError("The SFTP server rejected the operation.")
+        case nil: return error
+        }
+    }
+
+    private struct CredentiallessLogin: NIOSSHClientUserAuthenticationDelegate {
+        let username: String
+
+        func nextAuthenticationType(availableMethods: NIOSSHAvailableUserAuthenticationMethods,
+                                    nextChallengePromise: EventLoopPromise<NIOSSHUserAuthenticationOffer?>) {
+            nextChallengePromise.succeed(NIOSSHUserAuthenticationOffer(username: username, serviceName: "", offer: .none))
+        }
+    }
+
+    private static func transportAlgorithms() -> SSHAlgorithms {
+        var algorithms = SSHAlgorithms()
+        algorithms.transportProtectionSchemes = .add([AES128CTRWithSHA256.self])
+        return algorithms
+    }
+
+    /// Limit Citadel's AES-CTR implementation to HMAC-SHA-256.
+    nonisolated private final class AES128CTRWithSHA256: NIOSSHTransportProtection {
+        private static let macName = "hmac-sha2-256"
+        static let cipherName = AES128CTR.cipherName
+        static let cipherBlockSize = AES128CTR.cipherBlockSize
+        static let macNames = [macName]
+
+        private let transport: AES128CTR
+        var macBytes: Int { transport.macBytes }
+
+        static func keySizes(forMac mac: String?) throws -> ExpectedKeySizes {
+            guard mac == macName else { throw CitadelError.invalidMac }
+            return try AES128CTR.keySizes(forMac: mac)
+        }
+
+        init(initialKeys: NIOSSHSessionKeys, mac: String?) throws {
+            guard mac == Self.macName else { throw CitadelError.invalidMac }
+            transport = try AES128CTR(initialKeys: initialKeys, mac: mac)
+        }
+
+        func updateKeys(_ newKeys: NIOSSHSessionKeys) throws {
+            try transport.updateKeys(newKeys)
+        }
+
+        func decryptFirstBlock(_ source: inout ByteBuffer) throws {
+            try transport.decryptFirstBlock(&source)
+        }
+
+        func decryptAndVerifyRemainingPacket(_ source: inout ByteBuffer, sequenceNumber: UInt32) throws -> ByteBuffer {
+            try transport.decryptAndVerifyRemainingPacket(&source, sequenceNumber: sequenceNumber)
+        }
+
+        func encryptPacket(_ packet: NIOSSHEncryptablePayload, to outboundBuffer: inout ByteBuffer, sequenceNumber: UInt32) throws {
+            try transport.encryptPacket(packet, to: &outboundBuffer, sequenceNumber: sequenceNumber)
+        }
+    }
+
+    private final class HostValidator: NIOSSHClientServerAuthenticationDelegate, @unchecked Sendable {
+        private let expected: String?
+        private let lock = NSLock()
+        private var rejection: SSHHostVerification?
+        private var verified = false
+
+        init(expected: String?) { self.expected = expected }
+
+        func validateHostKey(hostKey: NIOSSHPublicKey, validationCompletePromise: EventLoopPromise<Void>) {
+            let key = String(openSSHPublicKey: hostKey)
+            guard key == expected else {
+                let failure = SSHHostVerification(key: key, changed: expected != nil)
+                lock.withLock { rejection = failure }
+                validationCompletePromise.fail(failure)
+                return
+            }
+            lock.withLock { verified = true }
+            validationCompletePromise.succeed(())
+        }
+
+        var hostVerified: Bool { lock.withLock { verified } }
+        func rejected() -> SSHHostVerification? { lock.withLock { rejection } }
+    }
+}

@@ -180,7 +180,10 @@ final class AppModel {
         showPalette.toggle()
     }
     var showConnect = false
-    let favorites = FavoritesStore()
+    let favorites = FavoritesStore.shared
+    let connections = ConnectionStore.shared
+    let connectionSessions = ConnectionSessions()
+    var connectionSheet: ConnectionSheetRequest?
     let network = NetworkBrowser()
     let downloadSorter = DownloadsSorter()
     /// Notice after Downloads files were sorted, with the closure that moves them back.
@@ -559,8 +562,10 @@ final class AppModel {
                   self.groups.contains(where: { $0.tabs.contains { $0 === pane } }),
                   !fromGoTo || self.active === pane else { return }
             switch result {
-            case .mounted(let url): pane.navigate(to: url)
-            case .failed(let message): self.alert = message
+            case .mounted(let url, let address):
+                self.connectionSessions.recordMount(url, requested: address, in: self.connections)
+                pane.navigate(to: url)
+            case .failed(let diagnostic): self.alert = diagnostic.report
             case .noMountPoint: break
             }
         }
@@ -1044,10 +1049,10 @@ final class AppModel {
     /// Files dropped onto a pane or folder (from the other pane, Drop Stack, Finder).
     /// Moves every pane that is inside the volume to Home, then ejects it off the main thread.
     func eject(_ volume: URL) {
-        let prefix = volume.standardizedFileURL.path
+        let root = volume.standardizedFileURL
         let home = URL(filePath: NSHomeDirectory())
         for g in groups {
-            for t in g.tabs where t.currentURL.isFileURL && t.currentURL.standardizedFileURL.path.hasPrefix(prefix) {
+            for t in g.tabs where t.currentURL.isFileURL && t.currentURL.standardizedFileURL.pathComponents.starts(with: root.pathComponents) {
                 t.navigate(to: home)
             }
         }

@@ -22,8 +22,8 @@ final class NetworkBrowser: NSObject, NetServiceBrowserDelegate, NetServiceDeleg
     }
 
     enum ConnectionResult {
-        case mounted(URL)
-        case failed(String)
+        case mounted(URL, address: URL)
+        case failed(ConnectionDiagnostic)
         case noMountPoint
     }
 
@@ -81,7 +81,7 @@ final class NetworkBrowser: NSObject, NetServiceBrowserDelegate, NetServiceDeleg
         case .address(let address):
             let name = address.host ?? address.absoluteString
             connecting = name
-            mount(address, name: name)
+            mount(address)
         }
         return true
     }
@@ -89,7 +89,7 @@ final class NetworkBrowser: NSObject, NetServiceBrowserDelegate, NetServiceDeleg
     /// Resolves the host name of the server, then macOS mounts it (and asks for the login).
     private func resolveAndMount(_ server: NetworkServer) {
         if let host = server.host, let url = URL(string: "smb://\(host)") {
-            mount(url, name: server.name)
+            mount(url)
             return
         }
         let svc = NetService(domain: "local.", type: server.type, name: server.name)
@@ -99,25 +99,61 @@ final class NetworkBrowser: NSObject, NetServiceBrowserDelegate, NetServiceDeleg
     }
 
     /// Mounts the share without opening a Finder window; macOS asks for the login itself.
-    private func mount(_ url: URL, name: String) {
+    private func mount(_ url: URL) {
         Task.detached {
+            let kind = ConnectionKind(scheme: url.scheme) ?? .smb
+            ConnectionDiagnostic.event(kind, "Mounting with macOS", port: url.port)
             let opts = NSMutableDictionary()
             opts["UIOption"] = "AllowUI"
             var points: Unmanaged<CFArray>?
             let rc = NetFSMountURLSync(url as CFURL, nil, nil, nil, opts, nil, &points)
             let paths = (points?.takeRetainedValue() as? [String]) ?? []
+            var point = paths.first.map { URL(filePath: $0, directoryHint: .isDirectory) }
+            if point == nil, rc == 0 || rc == EEXIST { point = Self.existingMount(for: url) }
+            let mounted = point
+            let failure: ConnectionDiagnostic?
+            if mounted != nil {
+                ConnectionDiagnostic.event(kind, "Mounted", port: url.port)
+                failure = nil
+            } else if rc == -128 {
+                failure = nil
+            } else {
+                let summary = rc == 0 || rc == EEXIST
+                    ? "macOS did not return a mount point."
+                    : "macOS couldn’t mount the network share."
+                failure = ConnectionDiagnostic(kind: kind, stage: "Mount with macOS", summary: summary,
+                                               reason: "NetFS \(rc)", port: url.port).recorded()
+            }
             await MainActor.run {
-                let error = rc != 0 && rc != -128 && rc != 17 ? "Couldn't connect to \(name) (error \(rc))." : nil
-                self.finishConnection(at: paths.first.map { URL(filePath: $0) }, error: error)
+                self.finishConnection(at: mounted, address: url, error: failure)
             }
         }
     }
 
-    private func finishConnection(at url: URL? = nil, error: String? = nil) {
+    nonisolated private static func existingMount(for address: URL) -> URL? {
+        let path = address.pathComponents.filter { $0 != "/" }
+        guard !path.isEmpty else { return nil }
+        let volumes = FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: [.volumeURLForRemountingKey],
+                                                            options: [.skipHiddenVolumes]) ?? []
+        let matches = volumes.compactMap { volume -> URL? in
+            guard let remote = try? volume.resourceValues(forKeys: [.volumeURLForRemountingKey]).volumeURLForRemounting,
+                  remote.scheme?.lowercased() == address.scheme?.lowercased(),
+                  remote.host?.lowercased() == address.host?.lowercased(), remote.port == address.port else { return nil }
+            if let user = address.user, user != remote.user { return nil }
+            let prefix = remote.pathComponents.filter { $0 != "/" }
+            guard !prefix.isEmpty, path.starts(with: prefix) else { return nil }
+            let remainder = Array(path.dropFirst(prefix.count))
+            guard remainder.allSatisfy(SavedConnection.validSegment) else { return nil }
+            return remainder.reduce(volume) { $0.appending(path: $1, directoryHint: .isDirectory) }
+        }
+        return matches.count == 1 ? matches.first : nil
+    }
+
+    private func finishConnection(at url: URL? = nil, address: URL? = nil, error: ConnectionDiagnostic? = nil) {
         let complete = connectionFinished
         connectionFinished = nil
         connecting = nil
-        if let url { complete?(.mounted(url)) }
+        if let url, let address { complete?(.mounted(url, address: address)) }
         else if let error { complete?(.failed(error)) }
         else { complete?(.noMountPoint) }
     }
@@ -328,27 +364,31 @@ final class NetworkBrowser: NSObject, NetServiceBrowserDelegate, NetServiceDeleg
 
     nonisolated func netServiceDidResolveAddress(_ sender: NetService) {
         let host = (sender.hostName ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "."))
-        let scheme = sender.type.hasPrefix("_afp") ? "afp" : "smb"
-        let name = sender.name
+        let kind: ConnectionKind = sender.type.hasPrefix("_afp") ? .afp : .smb
         let key = ObjectIdentifier(sender)
         Task { @MainActor in
             guard let resolving = self.resolving, ObjectIdentifier(resolving) == key else { return }
             self.resolving = nil
-            if !host.isEmpty, let url = URL(string: "\(scheme)://\(host)") {
-                self.mount(url, name: name)
+            if !host.isEmpty, let url = URL(string: "\(kind.rawValue)://\(host)") {
+                self.mount(url)
             } else {
-                self.finishConnection(error: "Couldn't reach \(name).")
+                self.finishConnection(error: Self.bonjourFailure(kind))
             }
         }
     }
 
     nonisolated func netService(_ sender: NetService, didNotResolve errorDict: [String: NSNumber]) {
-        let name = sender.name
+        let kind: ConnectionKind = sender.type.hasPrefix("_afp") ? .afp : .smb
         let key = ObjectIdentifier(sender)
         Task { @MainActor in
             guard let resolving = self.resolving, ObjectIdentifier(resolving) == key else { return }
             self.resolving = nil
-            self.finishConnection(error: "Couldn't reach \(name).")
+            self.finishConnection(error: Self.bonjourFailure(kind))
         }
+    }
+
+    nonisolated private static func bonjourFailure(_ kind: ConnectionKind) -> ConnectionDiagnostic {
+        ConnectionDiagnostic(kind: kind, stage: "Resolve Bonjour service", summary: "Filetor couldn’t find the shared server’s address.",
+                             reason: "Bonjour resolution failed").recorded()
     }
 }

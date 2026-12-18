@@ -131,7 +131,11 @@ struct ContentView: View {
             case .history: UndoFailureSheet(app: app)
             }
         }
+        .sheet(item: $model.connectionSheet) { request in
+            ConnectSheet(app: app, request: request)
+        }
         .modifier(AppAlerts(app: app))
+        .onDisappear { app.releaseRemoteConnections() }
         .task { await app.restoreSession() }
         .task {
             app.network.start()
