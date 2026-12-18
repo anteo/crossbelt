@@ -792,20 +792,31 @@ struct SearchOptionsPopover: View {
         Binding(
             get: { draft.folder.isEmpty ? 2 : (draft.includesSubfolders ? 1 : 0) },
             set: { choice in
-                draft.folder = choice == 2 ? "" : (pane.fileDirectory ?? pane.currentURL).path
+                if choice == 2 { draft.folder = "" }
+                else if draft.folder.isEmpty { draft.folder = (pane.fileDirectory ?? pane.browsingDirectory).path }
                 draft.recursive = choice == 1
             }
         )
     }
 
+    private var scopeFolderName: String? {
+        let directory = draft.folder.isEmpty
+            ? pane.fileDirectory ?? pane.browsingDirectory
+            : URL(fileURLWithPath: draft.folder, isDirectory: true)
+        guard !FileReference(directory).sameLocation(as: pane.browsingDirectory) else { return nil }
+        return directory.path == "/" ? "/" : directory.lastPathComponent
+    }
+
     var body: some View {
         let _ = historyVersion
+        let suggestions = SearchHistory.suggestions(includeAI: showsAI)
+        let folderName = scopeFolderName
         VStack(alignment: .leading, spacing: 12) {
             Text("Search Options").font(.headline)
             SearchFilterRow("Search in", scale: scale) {
                 Picker("Search in", selection: scope) {
-                    Text("This Folder").tag(0)
-                    Text("Folder and Subfolders").tag(1)
+                    Text(folderName ?? "This Folder").tag(0)
+                    Text(folderName.map { "\($0) + subfolders" } ?? "Folder and Subfolders").tag(1)
                     Text("This Mac").tag(2)
                 }
                 .labelsHidden()
@@ -815,28 +826,20 @@ struct SearchOptionsPopover: View {
             }
             SearchFilterFields(draft: $draft, s: scale)
                 .id(draft.id)
-            if showsAI {
+            if let firstSuggestion = suggestions.first {
                 Divider()
-                ForEach(SearchHistory.suggestions, id: \.self) { prompt in
-                    Button(prompt) {
-                        close()
-                        pane.askAI(prompt)
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(Color.filetor)
-                    .lineLimit(1)
-                    .help(prompt)
-                    .contextMenu {
-                        if SearchHistory.frequent(50).contains(prompt) {
-                            Button("Remove from Search History") {
-                                let command = CommandCatalog["removeSearchSuggestion"]
-                                if command.perform(in: CommandContext(app: app, sourcePane: pane, text: prompt)) {
-                                    historyVersion += 1
-                                }
-                            }
+                VStack(alignment: .leading, spacing: 8 * scale) {
+                    Text(firstSuggestion.isRecent ? "Recent Searches" : "Suggested Searches")
+                        .font(.system(size: 12 * scale, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                    SuggestionFlow(spacing: 6 * scale) {
+                        ForEach(suggestions, id: \.self) { suggestion in
+                            suggestionButton(suggestion)
                         }
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Divider()
             }
             HStack {
                 Button("Clear") {
@@ -852,16 +855,62 @@ struct SearchOptionsPopover: View {
                     close()
                     app.savedSearchDialog = query
                 }
+                .help("Create a saved search in the sidebar")
+                .accessibilityLabel("Save Search to Sidebar")
                 .disabled(draft.isEmpty)
-                Button("Apply") {
-                    pane.applySearch(draft)
-                    close()
-                    app.focusContent(of: pane)
-                }
-                .keyboardShortcut(.defaultAction)
+                Button("Apply") { apply(draft) }
+                    .keyboardShortcut(.defaultAction)
             }
         }
         .font(.system(size: 13 * scale))
         .padding(16)
+    }
+
+    private func suggestionButton(_ suggestion: SearchHistory.Suggestion) -> some View {
+        let isAI = suggestion.kind == .ai
+        return Button {
+            if let query = suggestion.query {
+                apply(query, replaying: suggestion)
+            } else if isAI {
+                close()
+                pane.askAI(suggestion.text)
+            } else {
+                apply(SavedSearch(folder: pane.browsingDirectory.path,
+                                  nameContains: suggestion.text,
+                                  recursive: pane.searchSubfolders), replaying: suggestion)
+            }
+        } label: {
+            HStack(spacing: 4 * scale) {
+                if isAI {
+                    Image(systemName: "sparkles")
+                        .foregroundStyle(Color.filetor)
+                        .accessibilityHidden(true)
+                }
+                Text(suggestion.text)
+                    .lineLimit(1)
+                    .frame(maxWidth: 250 * scale, alignment: .leading)
+            }
+        }
+        .buttonStyle(PathsButtonStyle(scale: scale))
+        .accessibilityLabel(Text(isAI ? "AI Search: \(suggestion.text)" : suggestion.text))
+        .help(suggestion.text)
+        .contextMenu {
+            if suggestion.isRecent {
+                let command = CommandCatalog["removeSearchSuggestion"]
+                Button(command.title) {
+                    if command.perform(in: CommandContext(app: app, sourcePane: pane, searchSuggestion: suggestion)) {
+                        historyVersion += 1
+                    }
+                }
+            }
+        }
+    }
+
+    private func apply(_ query: SavedSearch, replaying suggestion: SearchHistory.Suggestion? = nil) {
+        let aiPrompt = suggestion?.kind == .ai ? suggestion?.text : nil
+        pane.applySearch(query, aiPrompt: aiPrompt)
+        SearchHistory.record(pane.currentSearch, kind: aiPrompt == nil ? .files : .ai, prompt: aiPrompt)
+        close()
+        app.focusContent(of: pane)
     }
 }

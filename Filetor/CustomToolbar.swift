@@ -471,14 +471,18 @@ struct CustomToolbar: View {
                 .textFieldStyle(.plain)
                 .focused($searchFocused)
                 .onSubmit {
-                    pane.submitSearchText()
+                    pane.confirmSearchText()
                     focusActivePane()
                 }
                 .background {
-                    FilePaneFocusHandler(app: app, isFocused: { searchFocused }, onEscape: {
-                        pane.clearSearch()
-                        focusActivePane()
-                    })
+                    FilePaneFocusHandler(
+                        app: app, isFocused: { searchFocused },
+                        onTab: { pane.confirmSearchText() },
+                        onEscape: {
+                            clearSearch(in: pane)
+                            focusActivePane()
+                        }
+                    )
                 }
                 .frame(minWidth: 0, maxWidth: .infinity)
                 .id(pane.id)

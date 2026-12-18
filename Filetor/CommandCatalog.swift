@@ -104,6 +104,7 @@ struct CommandContext {
     var flag: Bool? = nil
     var drop: Drop? = nil
     var tab: PaneModel? = nil
+    var searchSuggestion: SearchHistory.Suggestion? = nil
 
     var pane: PaneModel { sourcePane ?? app.active }
     var items: [FileItem] { selection ?? pane.selectedFiles(ordered: false) }
@@ -559,8 +560,10 @@ struct AppCommand: Identifiable {
         }),
         .init(id: "removeSidebarTag", title: "Remove from Sidebar", section: .navigation, inPalette: false, inShortcuts: false,
               isEnabled: { $0.text != nil }, run: { c in if let tag = c.text { TagStore.shared.remove(tag) } }),
-        .init(id: "removeSearchSuggestion", title: "Remove from suggestions", section: .navigation, inPalette: false, inShortcuts: false,
-              isEnabled: { $0.text != nil }, run: { c in if let text = c.text { SearchHistory.remove(text) } }),
+        .init(id: "removeSearchSuggestion", title: "Remove from Search History", section: .navigation, inPalette: false, inShortcuts: false,
+              isEnabled: { $0.searchSuggestion?.isRecent == true }, run: { c in
+            if let suggestion = c.searchSuggestion { SearchHistory.remove(suggestion) }
+        }),
         .init(id: "sidebarSettings", title: "Sidebar Settings…", section: .view, inPalette: false, inShortcuts: false, run: {
             $0.app.settingsPage = SettingsPage.window
             $0.app.showSettings = true

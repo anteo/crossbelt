@@ -1,60 +1,81 @@
 import SwiftUI
 
-/// Remembers the searches asked through the AI, on this Mac only.
+/// Remembers recent search queries on this Mac.
 enum SearchHistory {
-    private struct Entry: Codable {
-        var text: String
-        var count: Int
-        var last: Date
+    enum Kind: Hashable {
+        case files, ai
+
+        var storageKey: String {
+            switch self {
+            case .files: "fileSearchHistory"
+            case .ai: "aiSearchHistory"
+            }
+        }
     }
 
-    private static let key = "aiSearchHistory"
+    struct Suggestion: Hashable {
+        let text: String
+        let kind: Kind
+        let isRecent: Bool
+        let query: SavedSearch?
+    }
+
+    private struct Entry: Codable {
+        var text: String
+        var last: Date
+        var query: SavedSearch?
+    }
+
+    private static let visiblePerKind = 4
+    private static let historyLimit = 50
     private static let examples = ["VectorCraft and Illustrator files from last week", "PDFs from last week",
                                    "Photos from last week", "Zip files from this month"]
 
-    static var suggestions: [String] {
-        let recent = frequent(examples.count)
-        return Array((recent + examples.filter { example in
-            !recent.contains { $0.caseInsensitiveCompare(example) == .orderedSame }
-        }).prefix(examples.count))
+    static func suggestions(includeAI: Bool) -> [Suggestion] {
+        let kinds: [Kind] = includeAI ? [.files, .ai] : [.files]
+        let recent = kinds.flatMap { kind -> [(suggestion: Suggestion, last: Date)] in
+            load(kind).prefix(visiblePerKind).map { entry in
+                (Suggestion(text: entry.text, kind: kind, isRecent: true, query: entry.query), entry.last)
+            }
+        }
+        var result = recent.sorted { $0.last > $1.last }.map { $0.suggestion }
+        if includeAI, result.isEmpty, UserDefaults.standard.data(forKey: Kind.ai.storageKey) == nil {
+            result = examples.prefix(visiblePerKind).map {
+                Suggestion(text: $0, kind: .ai, isRecent: false, query: nil)
+            }
+        }
+        return result
     }
 
-    private static func load() -> [Entry] {
-        guard let data = UserDefaults.standard.data(forKey: key),
+    private static func load(_ kind: Kind) -> [Entry] {
+        guard let data = UserDefaults.standard.data(forKey: kind.storageKey),
               let entries = try? JSONDecoder().decode([Entry].self, from: data) else { return [] }
-        return entries
-    }
-
-    static func record(_ text: String) {
-        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !clean.isEmpty else { return }
-        var entries = load()
-        if let index = entries.firstIndex(where: { $0.text.caseInsensitiveCompare(clean) == .orderedSame }) {
-            entries[index].count += 1
-            entries[index].text = clean
-            entries[index].last = Date()
-        } else {
-            entries.append(Entry(text: clean, count: 1, last: Date()))
+        var seen = Set<String>()
+        return entries.sorted { $0.last > $1.last }.filter { entry in
+            guard kind == .ai || entry.query?.nameTerm.isEmpty != true else { return false }
+            return seen.insert(entry.text.lowercased()).inserted
         }
-        if entries.count > 50 {
-            entries.sort { ($0.count, $0.last) > ($1.count, $1.last) }
-            entries = Array(entries.prefix(50))
+    }
+
+    private static func save(_ entries: [Entry], kind: Kind) {
+        if let data = try? JSONEncoder().encode(entries) {
+            UserDefaults.standard.set(data, forKey: kind.storageKey)
         }
-        if let data = try? JSONEncoder().encode(entries) { UserDefaults.standard.set(data, forKey: key) }
     }
 
-    static func remove(_ text: String) {
-        let entries = load().filter { $0.text.caseInsensitiveCompare(text) != .orderedSame }
-        if let data = try? JSONEncoder().encode(entries) { UserDefaults.standard.set(data, forKey: key) }
+    static func record(_ query: SavedSearch, kind: Kind, prompt: String? = nil) {
+        let text = (kind == .ai ? prompt ?? "" : query.nameTerm).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, !query.isEmpty else { return }
+        var entries = load(kind).filter { $0.text.caseInsensitiveCompare(text) != .orderedSame }
+        entries.insert(Entry(text: text, last: .now, query: query), at: 0)
+        save(Array(entries.prefix(historyLimit)), kind: kind)
     }
 
-    /// The most used searches, only those asked at least twice.
-    static func frequent(_ limit: Int) -> [String] {
-        load()
-            .filter { $0.count >= 2 }
-            .sorted { ($0.count, $0.last) > ($1.count, $1.last) }
-            .prefix(limit)
-            .map(\.text)
+    static func remove(_ suggestion: Suggestion) {
+        let entries = load(suggestion.kind).filter {
+            $0.text.caseInsensitiveCompare(suggestion.text) != .orderedSame
+        }
+        save(entries, kind: suggestion.kind)
     }
 }
 

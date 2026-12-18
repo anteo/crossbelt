@@ -202,6 +202,7 @@ extension NSEvent {
 struct FilePaneFocusHandler: NSViewRepresentable {
     let app: AppModel
     let isFocused: () -> Bool
+    let onTab: () -> Void
     let onEscape: () -> Void
 
     func makeNSView(context: Context) -> MonitorView { MonitorView() }
@@ -214,8 +215,14 @@ struct FilePaneFocusHandler: NSViewRepresentable {
                 return true
             }
             let command = CommandCatalog["focusActivePane"]
-            guard event.isUnmodifiedTab || command.activeShortcuts.contains(where: { $0.matches(event) }) else { return false }
-            return command.perform(in: CommandContext(app: app))
+            let context = CommandContext(app: app)
+            if event.isUnmodifiedTab {
+                guard command.canRun(in: context) else { return false }
+                onTab()
+            } else if !command.activeShortcuts.contains(where: { $0.matches(event) }) {
+                return false
+            }
+            return command.perform(in: context)
         }
     }
 
@@ -262,7 +269,7 @@ struct SearchSummaryBar: View {
                         SuggestionFlow(spacing: 6) {
                             Text("Search Results").fontWeight(.semibold).fixedSize()
                             ForEach(query.chips, id: \.self) { SearchChip(text: $0, scale: scale) }
-                            if let scope = query.scopeDescription(relativeTo: pane.fileDirectory ?? pane.currentURL) {
+                            if let scope = query.scopeDescription(relativeTo: pane.browsingDirectory) {
                                 Text(scope).foregroundStyle(.secondary)
                             }
                         }

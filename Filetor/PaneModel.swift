@@ -78,6 +78,13 @@ final class PaneModel: Identifiable {
         if let pendingSearchText { filter = pendingSearchText }
     }
 
+    func confirmSearchText() {
+        submitSearchText()
+        guard supportsRecursiveSearch, tagFilter == nil,
+              !usesInterpretedSearch, !aiAsking, aiMessage == nil else { return }
+        SearchHistory.record(currentSearch, kind: .files)
+    }
+
     private func cancelSearchEdit() {
         searchEditTask?.cancel()
         searchEditTask = nil
@@ -168,8 +175,8 @@ final class PaneModel: Identifiable {
             guard self.navigationGeneration == generation else { return }
             switch result {
             case .success(let conditions):
-                SearchHistory.record(prompt)
                 self.applyInterpretedSearch(conditions, in: directory)
+                SearchHistory.record(self.currentSearch, kind: .ai, prompt: prompt)
             case .failure(let failure):
                 self.aiMessage = failure.message
             }
@@ -184,14 +191,15 @@ final class PaneModel: Identifiable {
         restartSearch()
     }
 
-    func applySearch(_ query: SavedSearch) {
+    func applySearch(_ query: SavedSearch, aiPrompt: String? = nil) {
         guard supportsRecursiveSearch else { return }
         let root = searchDirectory ?? browsingDirectory
         if tagFilter != nil { clearTag() }
         clearSearchInput()
         updatingSearch = true
-        filter = query.nameContains
+        filter = aiPrompt ?? query.nameContains
         searchCriteria = query
+        usesInterpretedSearch = aiPrompt != nil
         searchWholeMac = query.folder.isEmpty
         searchSubfolders = query.includesSubfolders
         searchDirectory = query.folder.isEmpty ? root : URL(fileURLWithPath: query.folder, isDirectory: true)
@@ -224,7 +232,7 @@ final class PaneModel: Identifiable {
     var viewMode = 0 {
         didSet { if viewMode != oldValue { resetFileViewState() } }
     }
-    private var browsingDirectory: URL { viewMode == 2 ? columns.directory(at: currentURL) : currentURL }
+    var browsingDirectory: URL { viewMode == 2 ? columns.directory(at: currentURL) : currentURL }
 
     var fileDirectory: URL? {
         guard isFolderLocation else { return nil }
