@@ -6,12 +6,9 @@ struct FileListView: View {
     let app: AppModel
 
     @AppStorage("textSize") private var textSize = 1
-    @AppStorage("foldersFirst") private var foldersFirst = true
     @AppStorage("striped") private var striped = true
     @AppStorage("statusBar") private var statusBar = true
     @AppStorage("listIconSize") private var listIconSize = 17.0
-    @AppStorage("showExtensions") private var showExtensions = true
-    @AppStorage("iconPreviews") private var iconPreviews = false
     @AppStorage("themedFolders") private var themedFolders = false
     @AppStorage("folderColor") private var folderColor = "multi"
     @State private var freeSpace: (url: URL, text: String)?
@@ -23,6 +20,7 @@ struct FileListView: View {
 
     private var scale: CGFloat { UIScale.value(textSize) }
     private var nameLeadingInset: CGFloat { isBesideSidebar ? 4 : 0 }
+    private var viewPreferences: FileViewPreferences { .shared }
 
     var body: some View {
         if let location = pane.location as? NetworkPane {
@@ -34,7 +32,6 @@ struct FileListView: View {
     }
 
     private var filePane: some View {
-        let _ = foldersFirst   // re-sort the lists as soon as the setting changes
         @Bindable var model = app
         let modalRename = pane.viewMode == 0 ? nil : app.renameRequest(in: pane)
         let freeSpaceURL = statusBar && pane.tagFilter == nil && !pane.searchActive && pane.fileDirectory?.isFileURL == true
@@ -97,7 +94,7 @@ struct FileListView: View {
         if pane.viewMode == 1 {
             IconGridView(
                 pane: pane, app: app, scale: scale, gridIconSize: gridIconSide,
-                showExtensions: showExtensions, iconPreviews: iconPreviews
+                showExtensions: viewPreferences.showExtensions, iconPreviews: viewPreferences.iconPreviews
             )
         } else if pane.viewMode == 2 {
             ColumnsView(pane: pane, app: app, scale: scale)
@@ -121,8 +118,8 @@ struct FileListView: View {
             striped: striped,
             compact: false,
             iconSize: CGFloat(min(listIconSize, 40)),
-            showExtensions: showExtensions,
-            previews: iconPreviews,
+            showExtensions: viewPreferences.showExtensions,
+            previews: viewPreferences.iconPreviews,
             themed: themedFolders,
             tint: FolderTint(folderColor),
             loading: pane.loading,

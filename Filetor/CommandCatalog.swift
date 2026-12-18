@@ -9,6 +9,10 @@ enum CommandMenuLocation: Equatable {
     case file, close, history, edit, view, go, tools, settings
 }
 
+enum CommandMenuPresentation: Equatable {
+    case button, toggle, stateTitle
+}
+
 struct CommandShortcut {
     enum Scope: String, Codable { case menu, window, pane, dropStack, network, system }
 
@@ -141,6 +145,7 @@ struct AppCommand: Identifiable {
     var inShortcuts = true
     var toolbar: CommandToolbar? = nil
     var isMenuSubcommand = false
+    var menuPresentation: CommandMenuPresentation = .button
     var requirement: PaneCommandRequirement = .none
     var isEnabled: (CommandContext) -> Bool = { _ in true }
     var state: ((CommandContext) -> Bool)? = nil
@@ -339,8 +344,12 @@ struct AppCommand: Identifiable {
                 c.pane.sortOrder = [FileTableView.Coordinator.comparator(for: column, ascending: ascending)]
             }
         }),
-        .init(id: "customizeToolbar", title: "Customize Toolbar…", section: .view, menu: .view, group: 4, run: { $0.app.showCustomize = true }),
-        .init(id: "restoreToolbar", title: "Restore Toolbar Defaults", section: .view, menu: .view, group: 4, run: { $0.app.toolbarModel.restoreDefaults() }),
+        fileViewOption("foldersFirst", "Keep Folders on Top", \.foldersFirst),
+        fileViewOption("calculateAllFolderSizes", "Calculate All Folder Sizes", \.calculateAllFolderSizes),
+        fileViewOption("showExtensions", "Show File Extensions", \.showExtensions, hideTitle: "Hide File Extensions"),
+        fileViewOption("iconPreviews", "Show Icon Previews", \.iconPreviews, hideTitle: "Hide Icon Previews"),
+        .init(id: "customizeToolbar", title: "Customize Toolbar…", section: .view, menu: .view, group: 5, run: { $0.app.showCustomize = true }),
+        .init(id: "restoreToolbar", title: "Restore Toolbar Defaults", section: .view, menu: .view, group: 5, run: { $0.app.toolbarModel.restoreDefaults() }),
         .init(id: "toolbarLabels", title: "Toolbar Labels", section: .view, inPalette: false, inShortcuts: false,
               displayTitle: { $0.app.toolbarModel.showLabels ? "Icon Only" : "Icon and Text" }, run: {
             $0.app.toolbarModel.showLabels.toggle()
@@ -348,11 +357,11 @@ struct AppCommand: Identifiable {
         }),
         interfaceSize("increaseInterface", "Increase Interface Size", "+", step: 1),
         interfaceSize("decreaseInterface", "Decrease Interface Size", "-", step: -1),
-        .init(id: "actions", title: "Actions…", section: .view, shortcuts: [.init("k")], menu: .view, group: 5, inPalette: false, run: {
+        .init(id: "actions", title: "Actions…", section: .view, shortcuts: [.init("k")], menu: .view, group: 6, inPalette: false, run: {
             $0.app.toggleCommandPalette(dropStackSelection: $0.dropStack)
         }),
         .init(id: "shortcuts", title: "Keyboard Shortcuts", section: .view, shortcuts: [.init("k", [.command, .option])],
-              menu: .view, group: 5, displayTitle: { $0.app.showShortcuts ? "Hide Keyboard Shortcuts" : "Keyboard Shortcuts" }, run: { $0.app.showShortcuts.toggle() }),
+              menu: .view, group: 6, displayTitle: { $0.app.showShortcuts ? "Hide Keyboard Shortcuts" : "Keyboard Shortcuts" }, run: { $0.app.showShortcuts.toggle() }),
     ]
 
     private static let navigationCommands: [AppCommand] = [
@@ -600,8 +609,20 @@ struct AppCommand: Identifiable {
         })
     }
 
+    private static func fileViewOption(
+        _ id: String, _ title: String, _ setting: ReferenceWritableKeyPath<FileViewPreferences, Bool>, hideTitle: String? = nil
+    ) -> AppCommand {
+        .init(id: id, title: title, section: .view, menu: .view, group: 4,
+              menuPresentation: hideTitle == nil ? .toggle : .stateTitle,
+              state: { _ in FileViewPreferences.shared[keyPath: setting] },
+              displayTitle: { _ in
+                  FileViewPreferences.shared[keyPath: setting] ? hideTitle ?? title : title
+              },
+              run: { _ in FileViewPreferences.shared[keyPath: setting].toggle() })
+    }
+
     private static func interfaceSize(_ id: String, _ title: String, _ key: KeyEquivalent, step: Int) -> AppCommand {
-        .init(id: id, title: title, section: .view, shortcuts: [.init(key)], menu: .view, group: 5,
+        .init(id: id, title: title, section: .view, shortcuts: [.init(key)], menu: .view, group: 6,
               isEnabled: { _ in
                   let current = UIScale.clampedIndex(UserDefaults.standard.object(forKey: "textSize") as? Int ?? 1)
                   return UIScale.factors.indices.contains(current + step)

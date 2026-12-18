@@ -167,13 +167,25 @@ struct FiletorCommands: Commands {
     }
 
     private func commandButton(_ command: AppCommand, context: CommandContext) -> some View {
-        Button {
-            performMenuCommand(command, in: CommandContext.focused(context.app))
-        } label: {
-            if command.state?(context) == true {
-                Label(command.title(in: context), systemImage: "checkmark")
+        Group {
+            if command.menuPresentation == .toggle, let state = command.state {
+                Toggle(command.title(in: context), isOn: Binding(
+                    get: { state(context) },
+                    set: { enabled in
+                        let current = CommandContext.focused(context.app)
+                        if state(current) != enabled { performMenuCommand(command, in: current) }
+                    }
+                ))
             } else {
-                Text(command.title(in: context))
+                Button {
+                    performMenuCommand(command, in: CommandContext.focused(context.app))
+                } label: {
+                    if command.menuPresentation == .button && command.state?(context) == true {
+                        Label(command.title(in: context), systemImage: "checkmark")
+                    } else {
+                        Text(command.title(in: context))
+                    }
+                }
             }
         }
         .keyboardShortcut(command.menuShortcut)

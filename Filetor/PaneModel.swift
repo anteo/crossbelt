@@ -203,8 +203,7 @@ final class PaneModel: Identifiable {
 
     private func ordered(_ list: [FileItem]) -> [FileItem] {
         let sorted = list.sorted(using: sortOrder)
-        let foldersFirst = UserDefaults.standard.object(forKey: "foldersFirst") as? Bool ?? true
-        guard foldersFirst else { return sorted }
+        guard FileViewPreferences.shared.foldersFirst else { return sorted }
         return sorted.filter { $0.isDirectory } + sorted.filter { !$0.isDirectory }
     }
 
@@ -926,7 +925,7 @@ final class PaneModel: Identifiable {
 
     /// Calculates the total size of every folder in the background when "Calculate all folder sizes" is on.
     private func startFolderSizes() {
-        guard currentURL.isFileURL, UserDefaults.standard.bool(forKey: "calculateFolderSizes") else { return }
+        guard currentURL.isFileURL, FileViewPreferences.shared.calculateAllFolderSizes else { return }
         enqueueFolderSizes(items.filter(\.isDirectory).map(\.url), manually: false)
     }
 

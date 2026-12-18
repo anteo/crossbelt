@@ -27,13 +27,9 @@ struct SettingsSheet: View {
     @AppStorage("appearance") private var appearance = 0
     @AppStorage("textSize") private var textSize = 1
     @AppStorage("listIconSize") private var listIconSize = 17.0
-    @AppStorage("showExtensions") private var showExtensions = true
-    @AppStorage("iconPreviews") private var iconPreviews = false
     @AppStorage("themedFolders") private var themedFolders = false
     @AppStorage("folderColor") private var folderColor = "multi"
     @AppStorage("striped") private var striped = true
-    @AppStorage("foldersFirst") private var foldersFirst = true
-    @AppStorage("calculateFolderSizes") private var calcFolderSizes = false
     @AppStorage("statusBar") private var statusBar = true
     @AppStorage("startDual") private var startDual = true
     @AppStorage("showSidebar") private var showSidebar = true
@@ -103,6 +99,17 @@ struct SettingsSheet: View {
         row(title, subtitle, last: last) {
             Toggle("", isOn: isOn).labelsHidden().toggleStyle(PillSwitchStyle(scale: s))
         }
+    }
+
+    private func viewOptionRow(_ id: String, last: Bool = false) -> some View {
+        let command = CommandCatalog[id]
+        let context = CommandContext(app: app)
+        return switchRow(command.title, isOn: Binding(
+            get: { command.state?(context) ?? false },
+            set: { enabled in
+                if command.state?(context) != enabled { command.perform(in: context) }
+            }
+        ), last: last)
     }
 
     // MARK: Sorting page
@@ -417,10 +424,10 @@ struct SettingsSheet: View {
             group {
                 row("Row size") { iconSlider(value: $listIconSize, range: 14...40, width: 220 * s) }
                 switchRow("Alternating row colours", isOn: $striped)
-                switchRow("Keep folders on top", isOn: $foldersFirst)
-                switchRow("Calculate all folder sizes", isOn: $calcFolderSizes)
-                switchRow("Show file extensions", isOn: $showExtensions)
-                switchRow("Show icon previews", isOn: $iconPreviews, last: true)
+                viewOptionRow("foldersFirst")
+                viewOptionRow("calculateAllFolderSizes")
+                viewOptionRow("showExtensions")
+                viewOptionRow("iconPreviews", last: true)
             }
         case .window:
             group {
@@ -586,7 +593,6 @@ struct SettingsSheet: View {
             }
         }
         .onChange(of: showHidden) { _, v in app.setHidden(v) }
-        .onChange(of: calcFolderSizes) { _, _ in app.reloadPanes() }
         .onChange(of: app.toolbarModel.showLabels) { _, _ in app.toolbarModel.save() }
     }
 }

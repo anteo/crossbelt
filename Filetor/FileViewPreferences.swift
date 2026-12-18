@@ -1,0 +1,25 @@
+import Foundation
+import Observation
+
+@Observable
+final class FileViewPreferences {
+    static let shared = FileViewPreferences()
+
+    var foldersFirst = UserDefaults.standard.object(forKey: "foldersFirst") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(foldersFirst, forKey: "foldersFirst") }
+    }
+
+    var calculateAllFolderSizes = UserDefaults.standard.bool(forKey: "calculateFolderSizes") {
+        didSet { UserDefaults.standard.set(calculateAllFolderSizes, forKey: "calculateFolderSizes") }
+    }
+
+    var showExtensions = UserDefaults.standard.object(forKey: "showExtensions") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(showExtensions, forKey: "showExtensions") }
+    }
+
+    var iconPreviews = UserDefaults.standard.bool(forKey: "iconPreviews") {
+        didSet { UserDefaults.standard.set(iconPreviews, forKey: "iconPreviews") }
+    }
+
+    private init() {}
+}
