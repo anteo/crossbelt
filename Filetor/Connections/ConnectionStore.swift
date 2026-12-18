@@ -227,6 +227,10 @@ nonisolated protocol RemoteConnectionProvider: FileSystemProvider {
     func disconnect() async
 }
 
+nonisolated protocol RemoteFileEditor: RemoteConnectionProvider {
+    func replaceFile(_ snapshot: FileMutationItem, with local: URL, version: CopiedFileVersion) async throws -> FileMutationItem
+}
+
 extension FileReference {
     nonisolated static func relativePath(of url: URL, under root: URL) -> [String]? {
         if url.isFileURL != root.isFileURL { return nil }

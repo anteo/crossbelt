@@ -54,10 +54,14 @@ struct WindowRoot: View {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard !terminating else { return .terminateLater }
         terminating = true
-        DispatchQueue.global(qos: .utility).async {
-            LocalFileWorkspace.shared.finishSession()
-            RunLoop.main.perform(inModes: [.default, .modalPanel]) {
-                MainActor.assumeIsolated { NSApp.reply(toApplicationShouldTerminate: true) }
+        Task {
+            AppModel.releaseRemoteConnectionsForTermination()
+            await RemoteFileCopies.shared.finishAll()
+            DispatchQueue.global(qos: .utility).async {
+                LocalFileWorkspace.shared.finishSession()
+                RunLoop.main.perform(inModes: [.default, .modalPanel]) {
+                    MainActor.assumeIsolated { NSApp.reply(toApplicationShouldTerminate: true) }
+                }
             }
         }
         return .terminateLater

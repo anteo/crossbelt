@@ -110,7 +110,7 @@ nonisolated struct FileObjectIdentity: Equatable, Codable, Sendable {
 
 /// Snapshot for a regular file copied onto a volume where Trash may be unavailable.
 nonisolated struct CopiedFileVersion: Equatable, Sendable {
-    private struct Metadata: Equatable, Sendable {
+    struct Metadata: Equatable, Sendable {
         let device: dev_t
         let mode: mode_t
         let size: off_t
@@ -143,9 +143,9 @@ nonisolated struct CopiedFileVersion: Equatable, Sendable {
         }
     }
 
-    private let metadata: Metadata
+    let metadata: Metadata
     // Network servers can report a different inode on a later lookup.
-    private let checksum: Data
+    let checksum: Data
 
     init(at url: URL, cancelled: () -> Bool = { false }) throws {
         guard !cancelled() else { throw CancellationError() }
@@ -172,7 +172,7 @@ nonisolated struct CopiedFileVersion: Equatable, Sendable {
         checksum = Data(hasher.finalize())
     }
 
-    private static func metadata(at url: URL) throws -> Metadata {
+    static func metadata(at url: URL) throws -> Metadata {
         var info = stat()
         let result = url.withUnsafeFileSystemRepresentation { path in
             path.map { lstat($0, &info) } ?? -1

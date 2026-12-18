@@ -22,7 +22,7 @@ nonisolated struct SSHHostVerification: LocalizedError {
     }
 }
 
-nonisolated final class SFTPFileSystem: RemoteConnectionProvider, @unchecked Sendable {
+nonisolated final class SFTPFileSystem: RemoteFileEditor, @unchecked Sendable {
     private enum LoginMethod: String {
         case none = "no credentials"
         case password
@@ -327,6 +327,90 @@ nonisolated final class SFTPFileSystem: RemoteConnectionProvider, @unchecked Sen
         } catch {
             throw Self.readable(error)
         }
+    }
+
+    @concurrent
+    func replaceFile(_ snapshot: FileMutationItem, with local: URL, version localVersion: CopiedFileVersion) async throws -> FileMutationItem {
+        guard snapshot.version?.contains("|") == true else { throw ConnectionError("The original SFTP file could not be verified.") }
+        return try await replaceStagedFile(snapshot, with: local, localVersion: localVersion)
+    }
+
+    private func replaceStagedFile(_ snapshot: FileMutationItem, with local: URL, localVersion: CopiedFileVersion?) async throws -> FileMutationItem {
+        let reference = FileReference(snapshot.url)
+        guard !reference.url.hasDirectoryPath, !reference.sameLocation(as: root),
+              let version = snapshot.version else {
+            throw ConnectionError("The original SFTP file could not be verified.")
+        }
+        let location = try await checkedPath(reference)
+        let parent = try await checkedPath(FileReference(reference.parentDirectory))
+        let original = try await sftp.getAttributes(at: location)
+        let metadata = try Self.version(of: original)
+        let changed = ConnectionError("The destination file changed before it could be replaced.")
+        guard version == metadata || version.hasPrefix(metadata + "|") else { throw changed }
+
+        let folder = (parent as NSString).appendingPathComponent(".filetor-edit-\(UUID().uuidString)")
+        let updated = folder + "/updated"
+        let backup = folder + "/original"
+        var privateDirectory = SFTPFileAttributes()
+        privateDirectory.permissions = 0o700
+        try await sftp.createDirectory(atPath: folder, attributes: privateDirectory)
+        let uploadedVersion: String
+        do {
+            if let localVersion, try CopiedFileVersion.metadata(at: local) != localVersion.metadata {
+                throw ConnectionError("The local copy changed before upload.")
+            }
+            try await upload(local, to: updated)
+            var attributes = SFTPFileAttributes()
+            attributes.permissions = original.permissions.map { $0 & 0o777 }
+            if try await sftp.getAttributes(at: updated).uidgid != original.uidgid { attributes.uidgid = original.uidgid }
+            try await sftp.setAttributes(at: updated, to: attributes)
+            if let localVersion {
+                guard try CopiedFileVersion(at: local) == localVersion else {
+                    throw ConnectionError("The local copy changed during upload. Save it in the editor and try again.")
+                }
+                let current = try await sftp.withFile(filePath: location, flags: .read) { file in
+                    let before = try await file.readAttributes()
+                    let digest = try await Self.digest(file)
+                    let after = try await file.readAttributes()
+                    guard try Self.version(of: before) == Self.version(of: after) else { throw changed }
+                    return try Self.version(of: after) + "|" + digest
+                }
+                guard current == version else { throw changed }
+                let published = try Self.version(of: try await sftp.getAttributes(at: updated))
+                uploadedVersion = published + "|" + localVersion.checksum.base64EncodedString()
+            } else {
+                let current = try await sftp.getAttributes(at: location)
+                guard try Self.version(of: current) == metadata else { throw changed }
+                uploadedVersion = ""
+            }
+            _ = try await checkedPath(reference)
+            try Task.checkCancellation()
+            // SFTP v3 cannot overwrite an existing destination with standard rename.
+            do {
+                try await sftp.rename(at: location, to: backup)
+            } catch {
+                throw ConnectionError("Couldn’t stage the original SFTP file for replacement. If it moved, it is at \(backup).")
+            }
+            do {
+                let stagedOriginal = try await sftp.getAttributes(at: backup)
+                guard try Self.version(of: stagedOriginal) == metadata else {
+                    throw changed
+                }
+                try Task.checkCancellation()
+                try await sftp.rename(at: updated, to: location)
+            } catch {
+                do { try await sftp.rename(at: backup, to: location) }
+                catch { throw ConnectionError("Couldn’t restore the original SFTP file. Its backup is at \(backup).") }
+                throw error
+            }
+        } catch {
+            try? await sftp.remove(at: updated)
+            try? await sftp.rmdir(at: folder)
+            throw Self.readable(error)
+        }
+        try? await sftp.remove(at: backup)
+        try? await sftp.rmdir(at: folder)
+        return FileMutationItem(url: snapshot.url, version: uploadedVersion)
     }
 
     private func upload(_ staged: URL, to destination: String) async throws {

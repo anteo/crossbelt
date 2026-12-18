@@ -2,6 +2,7 @@ import AudioToolbox
 import Darwin
 import SwiftUI
 import Observation
+import UniformTypeIdentifiers
 
 struct SyncBatchState {
     var remaining: Int
@@ -121,6 +122,10 @@ final class AppModel {
         weak var model: AppModel?
     }
     private static var windows: [WindowReference] = []
+
+    static func releaseRemoteConnectionsForTermination() {
+        for window in windows.compactMap(\.model) { window.releaseRemoteConnections() }
+    }
 
     let fileSystems: FileSystems
     let groups: [PaneGroup]
@@ -527,6 +532,7 @@ final class AppModel {
     func closeFileSystem(at root: URL) -> Bool {
         let backingItem = fileSystems.backingItem(for: root)
         guard fileSystems.unregister(root) else { return false }
+        RemoteFileCopies.shared.finish(at: root)
         Self.windows.removeAll { $0.model == nil }
         for window in Self.windows.compactMap(\.model) where window.fileSystems === fileSystems {
             window.fileSystemDidClose(at: root, backedBy: backingItem)
@@ -583,7 +589,37 @@ final class AppModel {
 
     // MARK: More actions
 
-    func openSelection() { active.open(activeFileSelection) }
+    func openSelection() { openFiles(activeFileSelection, in: active) }
+
+    func openFiles(_ urls: Set<URL>, in pane: PaneModel) {
+        pane.open(urls) { item in
+            Task { [weak self] in
+                guard let self else { return }
+                do {
+                    let copy = try await remoteCopy(for: item)
+                    if !NSWorkspace.shared.open(copy.url) {
+                        let chooser = NSOpenPanel()
+                        chooser.allowedContentTypes = [.application]
+                        chooser.directoryURL = URL(fileURLWithPath: "/Applications", isDirectory: true)
+                        chooser.prompt = "Open"
+                        if chooser.runModal() == .OK, let application = chooser.url {
+                            open([copy.url], with: application)
+                        }
+                    }
+                } catch {
+                    if !(error is CancellationError) { alert = error.localizedDescription }
+                }
+            }
+        }
+    }
+
+    func remoteCopy(for item: FileItem) async throws -> LocalFileWorkspace.ExportedCopy {
+        try await RemoteFileCopies.shared.copy(for: item, using: fileSystems, saved: { [weak self] url in
+            self?.refreshParents(of: [url])
+        }, report: { [weak self] message in
+            self?.alert = message
+        })
+    }
 
     func openProjectFolder() {
         guard let directory = active.fileWriteDirectory, directory.isFileURL, fileSystems.allows(.createDirectory, at: directory) else { return }

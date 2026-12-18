@@ -14,7 +14,7 @@ enum FileContextMenu {
             return
         }
 
-        addGroup(actions(["open"], in: context) + [openWith(in: context)].compactMap { $0 }, to: menu)
+        addGroup(actions(["open", "quickLook"], in: context) + [openWith(in: context)].compactMap { $0 }, to: menu)
         addGroup(actions(["rename", "copyToPane", "moveToPane", "addToDropStack"], in: context), to: menu)
         if PaneCommandRequirement.localSelection.allows(app, in: pane, items: items),
            PaneCommandRequirement.selection(.write).allows(app, in: pane, items: items) {

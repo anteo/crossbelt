@@ -113,6 +113,10 @@ nonisolated final class LocalFileWorkspace: @unchecked Sendable {
             try temporary(near: owner.root.appending(path: "Export"))
         }
 
+        func exportFile(named name: String) throws -> URL {
+            try exportFile().deletingLastPathComponent().appending(path: name, directoryHint: .notDirectory)
+        }
+
         func move(_ from: URL, to: URL, expected: FileObjectIdentity? = nil, completesOperation: Bool = false,
                   completesWhenRemoved: Bool = false, rollbackVersion: LocalFileTreeVersion? = nil) throws {
             let identity = expected ?? FileObjectIdentity(at: from)
@@ -179,6 +183,30 @@ nonisolated final class LocalFileWorkspace: @unchecked Sendable {
         }
 
         deinit { end() }
+    }
+
+    nonisolated final class ExportedCopy: Sendable {
+        let url: URL
+        private let owner: LocalFileWorkspace
+
+        init(url: URL, owner: LocalFileWorkspace) {
+            self.url = url
+            self.owner = owner
+        }
+
+        func recover() throws -> URL {
+            let recovery = owner.root.deletingLastPathComponent().appending(path: "Unsynced Remote Files", directoryHint: .isDirectory)
+            let folder = recovery.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+            try owner.fm.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            guard LocalFileWorkspace.isPrivateDirectory(recovery), LocalFileWorkspace.isPrivateDirectory(folder) else {
+                throw CocoaError(.fileWriteNoPermission)
+            }
+            let destination = folder.appending(path: url.lastPathComponent, directoryHint: .notDirectory)
+            try owner.fm.moveItem(at: url, to: destination)
+            return destination
+        }
+
+        deinit { owner.discard(url.deletingLastPathComponent()) }
     }
 
     private let root: URL

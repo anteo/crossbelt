@@ -142,7 +142,32 @@ nonisolated final class FileSystems: @unchecked Sendable {
     }
 
     func canOpen(_ item: FileItem) -> Bool {
-        item.isDirectory ? allows(.list, at: item.url) : item.url.isFileURL && allows(.read, at: item.url)
+        if item.isDirectory { return allows(.list, at: item.url) }
+        return item.url.isFileURL ? allows(.read, at: item.url) : remoteEditor(for: item) != nil
+    }
+
+    func canPreview(_ item: FileItem) -> Bool {
+        item.url.isFileURL || (!item.isDirectory && Self.canStage(item) && allows(.read, at: item.url))
+    }
+
+    func remoteEditor(for item: FileItem) -> (any RemoteFileEditor)? {
+        guard !item.isDirectory, Self.canStage(item), let provider = provider(for: item.url) as? any RemoteFileEditor,
+              provider.isConnected else { return nil }
+        return provider
+    }
+
+    func stageRemoteFile(_ item: FileItem, in workspace: LocalFileWorkspace) async throws -> (LocalFileWorkspace.ExportedCopy, FileMutationItem) {
+        guard !item.url.isFileURL, canPreview(item), Self.validName(item.name) else {
+            throw CocoaError(.featureUnsupported)
+        }
+        let provider = try require(.read, at: item.url)
+        let operation = try workspace.beginExport()
+        defer { operation.end() }
+        let copy = LocalFileWorkspace.ExportedCopy(url: try operation.exportFile(named: item.name), owner: workspace)
+        let snapshot = try await provider.export(item.reference, to: copy.url)
+        try Task.checkCancellation()
+        guard snapshot.url == item.url, handles(item.url) else { throw CocoaError(.fileReadNoSuchFile) }
+        return (copy, snapshot)
     }
 
     func allowsTransfer(_ urls: [URL], to directory: URL?, move: Bool, knownItems: [FileItem] = []) -> Bool {

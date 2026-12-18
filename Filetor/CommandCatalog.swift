@@ -224,14 +224,15 @@ struct AppCommand: Identifiable {
               menu: .file, group: 1, toolbar: .init("open", "folder"),
               isEnabled: { c in c.targetURL.map { c.pane.fileSystems.allows(.list, at: $0) } ?? PaneCommandRequirement.open.allows(c.app, in: c.pane, items: c.items) }, run: {
             if let url = $0.targetURL { $0.pane.navigate(to: url) }
-            else { $0.pane.open($0.urls) }
+            else { $0.app.openFiles($0.urls, in: $0.pane) }
         }),
         .init(id: "openWith", title: "Open With", section: .files, menu: .file, group: 1, inPalette: false,
               requirement: .localSelection, run: { c in
             if let url = c.targetURL { c.app.open(c.urls, with: url) }
         }),
         .init(id: "quickLook", title: "Quick Look", section: .files, shortcuts: [.init(.space, [], scope: .pane, keyCodes: [49])],
-              menu: .file, group: 1, toolbar: .init("quickLook", "eye"), requirement: .localSelection, run: { c in
+              menu: .file, group: 1, toolbar: .init("quickLook", "eye"),
+              isEnabled: { c in c.items.contains { c.pane.fileSystems.canPreview($0) } }, run: { c in
             if let responder = c.responder { responder.togglePreview(c.app, focusResponder: false) }
             else { c.app.toggleQuickLook() }
         }),

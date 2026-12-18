@@ -241,7 +241,11 @@ extension AppModel {
         guard let session = connectionSessions.active.removeValue(forKey: connection.id) else { return }
         if let provider = session.provider {
             _ = closeFileSystem(at: provider.root)
-            Task { await provider.disconnect() }
+            let pending = RemoteFileCopies.shared.finish(at: provider.root)
+            Task {
+                await pending?.value
+                await provider.disconnect()
+            }
         } else {
             eject(session.root)
         }
@@ -334,7 +338,11 @@ extension AppModel {
         let replaced = connectionSessions.active.updateValue(session, forKey: effective.id)
         if isNew, let old = replaced?.provider {
             _ = closeFileSystem(at: old.root)
-            Task { await old.disconnect() }
+            let pending = RemoteFileCopies.shared.finish(at: old.root)
+            Task {
+                await pending?.value
+                await old.disconnect()
+            }
         }
         pane.navigate(to: target)
         return effective

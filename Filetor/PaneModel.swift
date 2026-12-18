@@ -507,7 +507,7 @@ final class PaneModel: Identifiable {
         return fileSystems.allowsTransfer(urls, to: nil, move: false, knownItems: files) ? urls : []
     }
 
-    func open(_ urls: Set<URL>) {
+    func open(_ urls: Set<URL>, openRemote: (FileItem) -> Void) {
         let files = visibleFiles(ordered: false)
         for url in urls {
             let item = files.first(where: { $0.url == url }) ?? items.first(where: { $0.url == url }) ??
@@ -516,8 +516,10 @@ final class PaneModel: Identifiable {
             if item.isDirectory {
                 navigate(to: url)
                 return
-            } else {
+            } else if url.isFileURL {
                 NSWorkspace.shared.open(url)
+            } else {
+                openRemote(item)
             }
         }
     }

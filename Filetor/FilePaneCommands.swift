@@ -59,6 +59,19 @@ final class FilePaneCommands: NSObject, QLPreviewPanelDataSource, QLPreviewPanel
         target?()?.pane.selectedFiles() ?? []
     }
 
+    private var previewFiles: [FileItem] {
+        guard let systems = target?()?.pane.fileSystems else { return [] }
+        return selectedFiles.filter { systems.canPreview($0) }
+    }
+
+    private var previewURLs: [URL] {
+        previewFiles.compactMap { $0.url.isFileURL ? $0.url : previewCopies[$0.url]?.url }
+    }
+
+    private var previewCopies: [URL: LocalFileWorkspace.ExportedCopy] = [:]
+    private var previewDownload: Task<Void, Never>?
+    private var previewDownloadURLs: [URL] = []
+
     func registerPreview(for pane: PaneModel) {
         guard target?()?.pane === pane else { return }
         pane.previewCommands = self
@@ -113,12 +126,20 @@ final class FilePaneCommands: NSObject, QLPreviewPanelDataSource, QLPreviewPanel
     func endPreview(in panel: QLPreviewPanel) {
         if panel.dataSource === self { panel.dataSource = nil }
         if panel.delegate === self { panel.delegate = nil }
+        clearPreviewCopies()
     }
 
     func reloadPreview() {
+        let files = previewFiles
+        if previewDownload != nil, files.map(\.url) != previewDownloadURLs { cancelPreviewDownload() }
         guard QLPreviewPanel.sharedPreviewPanelExists(), let panel = QLPreviewPanel.shared(),
               panel.isVisible, panel.dataSource === self else { return }
+        let retained = Set(files.map(\.url))
+        let oldCopies = previewCopies
+        previewCopies = previewCopies.filter { retained.contains($0.key) }
         panel.reloadData()
+        withExtendedLifetime(oldCopies) {}
+        loadPreviewCopies(files) { [weak panel] in panel?.reloadData() }
     }
 
     func togglePreview(_ app: AppModel, focusResponder: Bool) {
@@ -128,25 +149,78 @@ final class FilePaneCommands: NSObject, QLPreviewPanelDataSource, QLPreviewPanel
         }
         if QLPreviewPanel.sharedPreviewPanelExists(), let panel = QLPreviewPanel.shared(), panel.isVisible {
             panel.orderOut(nil)
+            clearPreviewCopies()
             return
         }
-        let files = selectedFiles.filter { $0.url.isFileURL }
-        if files.count == 1, let file = files.first, file.expandable || ArchiveKind.isArchive(file.url) {
+        if previewDownload != nil {
+            cancelPreviewDownload()
+            return
+        }
+        let files = previewFiles
+        if files.count == 1, let file = files.first, file.url.isFileURL, file.expandable || ArchiveKind.isArchive(file.url) {
             app.spacePreview = file.url
         } else if !files.isEmpty {
-            if focusResponder {
-                // Quick Look finds its data source through the file view's responder chain.
-                guard let responder, responder.window?.makeFirstResponder(responder) == true else { return }
+            loadPreviewCopies(files) { [weak self] in
+                if focusResponder {
+                    // Quick Look finds its data source through the file view's responder chain.
+                    guard let responder = self?.responder, responder.window?.makeFirstResponder(responder) == true else { return }
+                }
+                QLPreviewPanel.shared().makeKeyAndOrderFront(nil)
             }
-            QLPreviewPanel.shared().makeKeyAndOrderFront(nil)
         }
     }
 
-    func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int { selectedFiles.filter { $0.url.isFileURL }.count }
+    private func loadPreviewCopies(_ files: [FileItem], ready: @escaping () -> Void) {
+        let requested = files.map(\.url)
+        guard !files.isEmpty else { return }
+        guard previewDownload == nil || previewDownloadURLs != requested else { return }
+        let missing = files.filter { !$0.url.isFileURL && previewCopies[$0.url] == nil }
+        guard !missing.isEmpty else { ready(); return }
+        guard let target = target?() else { return }
+        let pane = target.pane
+        let app = target.app
+        cancelPreviewDownload()
+        let generation = pane.navigationGeneration
+        previewDownloadURLs = requested
+        previewDownload = Task { [weak self, weak pane] in
+            var copies: [URL: LocalFileWorkspace.ExportedCopy] = [:]
+            var lastError: Error?
+            for file in missing {
+                do {
+                    try Task.checkCancellation()
+                    let copy = try await app.remoteCopy(for: file)
+                    copies[file.url] = copy
+                } catch {
+                    if Task.isCancelled { return }
+                    lastError = error
+                }
+            }
+            guard !Task.isCancelled, let self else { return }
+            self.previewDownload = nil
+            self.previewDownloadURLs = []
+            guard pane?.navigationGeneration == generation, self.previewFiles.map(\.url) == requested else { return }
+            self.previewCopies.merge(copies) { _, latest in latest }
+            if !self.previewURLs.isEmpty { ready() }
+            else if let lastError { self.target?()?.app.alert = lastError.localizedDescription }
+        }
+    }
+
+    private func cancelPreviewDownload() {
+        previewDownload?.cancel()
+        previewDownload = nil
+        previewDownloadURLs = []
+    }
+
+    private func clearPreviewCopies() {
+        cancelPreviewDownload()
+        previewCopies.removeAll()
+    }
+
+    func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int { previewURLs.count }
 
     func previewPanel(_ panel: QLPreviewPanel!, previewItemAt index: Int) -> QLPreviewItem! {
-        let files = selectedFiles.filter { $0.url.isFileURL }
-        return files.indices.contains(index) ? files[index].url as NSURL : nil
+        let urls = previewURLs
+        return urls.indices.contains(index) ? urls[index] as NSURL : nil
     }
 
     func previewPanel(_ panel: QLPreviewPanel!, handle event: NSEvent!) -> Bool {
