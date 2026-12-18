@@ -45,18 +45,61 @@ struct ShortcutEditor: View {
 
     @Observable fileprivate final class SearchQuery {
         var text = ""
+        var matches: Set<String>?
+    }
+
+    private nonisolated struct SearchDocument: Equatable, Sendable {
+        let id: String
+        let fields: [String]
+    }
+
+    private nonisolated struct SearchRequest: Equatable, Sendable {
+        let text: String
+        let documents: [SearchDocument]
+
+        func matchingIDs() -> Set<String> {
+            var matches = Set<String>()
+            for document in documents {
+                if Task.isCancelled { break }
+                if document.fields.contains(where: { $0.localizedCaseInsensitiveContains(text) }) {
+                    matches.insert(document.id)
+                }
+            }
+            return matches
+        }
     }
 
     private struct SearchField: View {
         @Bindable var query: SearchQuery
+        let documents: [SearchDocument]
 
         var body: some View {
-            HStack(spacing: 6) {
+            let request = SearchRequest(text: query.text.trimmingCharacters(in: .whitespacesAndNewlines),
+                                        documents: documents)
+            return HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                 TextField("Search actions", text: $query.text).textFieldStyle(.plain)
             }
             .padding(8)
             .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 7))
+            .task(id: request) { await apply(request) }
+        }
+
+        private func apply(_ request: SearchRequest) async {
+            if request.text.isEmpty && query.matches == nil { return }
+            try? await Task.sleep(for: .milliseconds(120))
+            guard !Task.isCancelled else { return }
+
+            let matches: Set<String>?
+            if request.text.isEmpty {
+                matches = nil
+            } else {
+                let worker = Task.detached(priority: .userInitiated) { request.matchingIDs() }
+                matches = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
+            }
+            guard !Task.isCancelled,
+                  query.text.trimmingCharacters(in: .whitespacesAndNewlines) == request.text else { return }
+            if query.matches != matches { query.matches = matches }
         }
     }
 
@@ -66,15 +109,9 @@ struct ShortcutEditor: View {
         let row: (Entry) -> Row
 
         private var results: [SearchGroup] {
-            let query = search.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !query.isEmpty else { return groups }
+            guard let matches = search.matches else { return groups }
             return groups.compactMap { group in
-                if group.title.localizedCaseInsensitiveContains(query) { return group }
-                let entries = group.entries.filter {
-                    $0.command.title.localizedCaseInsensitiveContains(query)
-                        || $0.keys.localizedCaseInsensitiveContains(query)
-                        || $0.command.shortcutDetail?.localizedCaseInsensitiveContains(query) == true
-                }
+                let entries = group.entries.filter { matches.contains($0.id) }
                 return entries.isEmpty ? nil : SearchGroup(title: group.title, entries: entries)
             }
         }
@@ -120,9 +157,14 @@ struct ShortcutEditor: View {
 
     var body: some View {
         let groups = self.groups
+        let documents = groups.flatMap { group in
+            group.entries.map { entry in
+                SearchDocument(id: entry.id, fields: [group.title, entry.command.title, entry.keys, entry.command.shortcutDetail ?? ""])
+            }
+        }
         return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
-                SearchField(query: search)
+                SearchField(query: search, documents: documents)
                 Button("Restore Defaults") {
                     stopRecording()
                     confirmsReset = true
