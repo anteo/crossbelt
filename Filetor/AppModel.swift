@@ -199,7 +199,7 @@ final class AppModel {
     }
     /// Text the Go to / Connect popup starts with (nil = the current folder).
     var goToPrefill: String?
-    /// Connect to Server: the same popup as Go to Folder, starting with "smb://".
+    /// Opens Go to with an SMB address prefix.
     func openConnect() {
         showPalette = false
         showSearchOptions = false

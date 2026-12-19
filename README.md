@@ -84,7 +84,7 @@ Use **Locations → Connections → +** to create a connection. Save it with a n
 - Copy files between local folders and SFTP or S3 connections with progress, cancellation and conflict prompts. Preview remote files or open them in a local editor. Changes can be uploaded back when the connection permits writing.
 - SFTP supports renaming and deleting files and folders. S3 supports renaming individual objects and recursively deleting folders, subject to the account’s permissions.
 - SFTP and S3 credentials can be saved in the macOS Keychain. Open **Locations → Network** to discover local file servers, then double-click a server to connect.
-- **Go to Folder…** (**⇧⌘G**) accepts paths and server addresses such as `smb://`, `afp://`, `nfs://`, `https://`, `sftp://` and `s3://`. It lists recent folders and recent or saved servers, with clickable examples to start typing.
+- **Go to…** (**⇧⌘G**) accepts paths and server addresses such as `smb://`, `afp://`, `nfs://`, `https://`, `sftp://` and `s3://`. It lists recent folders and recent or saved servers, with clickable examples to start typing. **Connect to…** opens the same field with `smb://` already entered.
 
 ## Keyboard shortcuts and Actions
 

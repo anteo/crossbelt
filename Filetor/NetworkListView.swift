@@ -18,6 +18,7 @@ struct NetworkListView: View {
     private var selectedServer: NetworkServer? { servers.first { $0.id == selectedID } }
     private var canConnect: Bool { browser.connecting == nil }
     private var searching: Bool { !browser.searched }
+    private var connectTitle: String { CommandCatalog["connectToServer"].title }
 
     var body: some View {
         let ordered = location.viewState.sort.order(servers)
@@ -65,8 +66,8 @@ struct NetworkListView: View {
             }
             .buttonStyle(.plain)
             .focusEffectDisabled()
-            .help("Enter Server Address…")
-            .accessibilityLabel("Enter Server Address…")
+            .help(connectTitle)
+            .accessibilityLabel(connectTitle)
             .disabled(!canConnect)
         }
     }
@@ -93,7 +94,7 @@ struct NetworkListView: View {
     private var emptyState: some View {
         VStack(spacing: 8) {
             Text("No servers found.")
-            Button(CommandCatalog["connectToServer"].title, action: openAddress)
+            Button(connectTitle, action: openAddress)
                 .disabled(!canConnect)
         }
         .multilineTextAlignment(.center)

@@ -50,7 +50,7 @@ nonisolated enum GoToInput {
     }
 }
 
-/// One popup for ⇧⌘G and Connect to Server: a path opens a folder (or a file's folder with the file selected),
+/// One popup for Go to and Connect to: a path opens a folder (or a file's folder with the file selected),
 /// an address such as smb://server/share connects to the server.
 struct GoToFolderPopup: View {
     let app: AppModel

@@ -388,16 +388,16 @@ struct AppCommand: Identifiable {
         .init(id: "enclosing", title: "Enclosing Folder", section: .navigation, shortcuts: [.init(.upArrow)], menu: .go,
               toolbar: .init("enclosing", "chevron.up"), allowsBareBackspaceInPane: true,
               isEnabled: { $0.pane.canGoUp }, run: { $0.pane.goUp() }),
-        .init(id: "goToFolder", title: "Go to Folder…", section: .navigation, shortcuts: [.init("g", [.command, .shift])],
+        .init(id: "goToFolder", title: "Go to…", section: .navigation, shortcuts: [.init("g", [.command, .shift])],
               menu: .go, group: 1, toolbar: .init("connect", "arrow.right.circle", title: "Go to"), run: { $0.app.openGoTo() }),
-        .init(id: "connectToServer", title: "Connect to Server…", section: .navigation,
+        .init(id: "connectToServer", title: "Connect to…", section: .navigation,
               shortcuts: [.init(.return, [], scope: .network, keyCodes: [36, 76])], menu: .go, group: 1,
               isEnabled: { c in
                   guard let server = c.server else { return true }
                   guard let location = c.pane.location as? NetworkPane else { return false }
                   return location.browser.connecting == nil && location.browser.servers.contains { $0.id == server.id }
               },
-              displayTitle: { $0.server == nil ? "Connect to Server…" : "Connect" }, run: { c in
+              displayTitle: { $0.server == nil ? "Connect to…" : "Connect" }, run: { c in
             if let server = c.server, let location = c.pane.location as? NetworkPane {
                 location.viewState.selectedID = server.id
                 c.app.connect(.server(server), in: c.pane)
