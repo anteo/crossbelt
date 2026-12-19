@@ -284,6 +284,7 @@ struct ConflictSheet: View {
             Divider()
             HStack {
                 Button("Stop") { manager.answer(request, choice: .stop, applyToAll: false) }
+                    .keyboardShortcut(.cancelAction)
                 Toggle("Apply to all", isOn: $applyToAll)
                     .fixedSize(horizontal: true, vertical: false)
                 Spacer(minLength: 12)
