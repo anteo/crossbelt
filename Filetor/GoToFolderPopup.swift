@@ -494,20 +494,11 @@ struct GoToFolderPopup: View {
                         }
                         HStack(spacing: 8) {
                             chip("smb://", insert: "smb://")
-                            Text("connects to a server, for example smb://nas.local/media")
-                        }
-                        HStack(spacing: 8) {
                             chip("sftp://", insert: "sftp://")
                             chip("s3://", insert: "s3://")
                             chip("nfs://", insert: "nfs://")
                             chip("https://", insert: "https://")
-                            Spacer()
-                            Button("New Connection…") {
-                                let pane = app.active
-                                close()
-                                app.showConnectionForm(in: pane)
-                            }
-                            .buttonStyle(.link)
+                            Text("connect to a server")
                         }
                     }
                     .font(.system(size: 12 * s))
