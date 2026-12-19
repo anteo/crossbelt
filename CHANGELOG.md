@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+### Browsing and search
+
+- Type a file or folder name directly in a pane to select a match. The quick search indicator shows the query and match count. Use Up and Down to browse matches and Return to open one.
+- Press Down in the toolbar search field to focus the first result as soon as it appears. Clearing the search also resets Search Subfolders. The field prompts are now **Search** and **Search or ask AI**.
+- **Go to…** shows a scrollable list of files and folders as you type, including for relative paths. Command-Up and Command-Down move by a page, and Command-Left and Command-Right jump to either end. Tab completes the highlighted suggestion or a single match. Choosing a file reveals it in its folder.
+- **Connect to…** opens the same field with `smb://` already entered. **Browse Network** opens the Network pane, where local servers are discovered while the pane is open.
+- Assign Backspace to **Enclosing Folder** in Settings. Shortcut labels now use the same text size as action names.
+
+### Transfers and file operations
+
+- Move Transfers to the sidebar to see overall progress and the current file for each active transfer, with a cancel button on each row. Filetor+ remembers your preferred placement.
+- Brief operations finish without flashing the progress UI. Scroll through the full list in the Transfers window and use **Dismiss All** to clear finished entries. A toolbar warning keeps failed transfers accessible.
+- Transfer errors show a file icon, path and error message for each failed item. Conflict prompts show both paths and put **Apply to all** alongside the action buttons. Batch Rename and previews also show file paths.
+- Completed copies, moves and duplicates select their results in the destination pane when it is still showing the same folder and selection. Trashing or deleting selected files moves selection to an adjacent item.
+- In **Settings → General**, turn on **Move files by default on drag and drop** to move files between Filetor+ panes and windows. Hold Command during a drag to switch between Copy and Move.
+
 ## 1.0.0
 
 The first Filetor+ release brings together the changes made since the original Filetor 1.3.0.
