@@ -590,7 +590,7 @@ struct AppCommand: Identifiable {
         }),
         .init(id: "clearDropStack", title: "Clear Drop Stack", section: .files, inShortcuts: false,
               isEnabled: { !$0.app.dropStack.isEmpty }, run: { $0.app.dropStack.removeAll() }),
-        .init(id: "browseNetwork", title: "Network", section: .navigation, menu: .go, group: 1, run: {
+        .init(id: "browseNetwork", title: "Browse Network", section: .navigation, menu: .go, group: 1, run: {
             if !($0.pane.location is NetworkPane) { $0.pane.openLocation(NetworkPane(browser: $0.app.network)) }
         }),
         .init(id: "savedSearch", title: "New Saved Search…", section: .navigation, requirement: .localDirectory, run: { $0.app.openNewSavedSearch() }),
