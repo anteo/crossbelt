@@ -23,3 +23,12 @@ import Testing
         Issue.record("An unregistered server address must go through connection routing.")
     }
 }
+
+@Test func typedLocalPathsAreRelativeToThePane() throws {
+    let folder = URL(filePath: "/tmp/Фото", directoryHint: .isDirectory)
+    let file = try #require(GoToInput("image.jpeg", from: folder, using: .shared).location)
+    #expect(file == folder.appending(path: "image.jpeg").standardizedFileURL)
+    let child = try #require(GoToInput("Untitled Folder/", from: folder, using: .shared).location)
+    #expect(child.hasDirectoryPath)
+    #expect(FileReference(child).sameLocation(as: folder.appending(path: "Untitled Folder")))
+}

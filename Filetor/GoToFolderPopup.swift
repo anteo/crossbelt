@@ -33,8 +33,13 @@ nonisolated enum GoToInput {
                                      directoryHint: path.hasSuffix("/") ? .isDirectory : .notDirectory)
             self = .location(components.isEmpty ? root : url)
         } else {
-            self = .location(URL(filePath: (path as NSString).expandingTildeInPath,
-                                 directoryHint: path.hasSuffix("/") ? .isDirectory : .notDirectory))
+            let expanded = (path as NSString).expandingTildeInPath
+            let hint: URL.DirectoryHint = path.hasSuffix("/") ? .isDirectory : .notDirectory
+            if let folder, folder.isFileURL, !expanded.hasPrefix("/") {
+                self = .location(folder.appending(path: expanded, directoryHint: hint).standardizedFileURL)
+            } else {
+                self = .location(URL(filePath: expanded, directoryHint: hint))
+            }
         }
     }
 
