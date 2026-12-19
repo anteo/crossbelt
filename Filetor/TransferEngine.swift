@@ -31,7 +31,7 @@ nonisolated struct ConflictAnswer: Sendable {
 nonisolated struct TransferFile: Identifiable, Equatable, Sendable {
     enum State: Sendable { case waiting, active, done, failed, cancelled }
     let id: Int
-    let name: String
+    let source: URL
     var size: Int64
     var sizeIsEstimated = false
     var done: Int64 = 0
@@ -39,6 +39,8 @@ nonisolated struct TransferFile: Identifiable, Equatable, Sendable {
     var destination: URL?
     var message: String?
     var failureCanRetry = true
+
+    var name: String { source.lastPathComponent }
 }
 
 nonisolated struct TransferSnapshot: Sendable {
@@ -219,7 +221,7 @@ nonisolated final class TransferEngine: @unchecked Sendable {
         let sizes = items.map { $0.src.isFileURL && $0.dstDir.isFileURL ? size(of: $0.src) : 0 }
         control.setFiles(items.enumerated().map {
             let (source, destination) = $0.element
-            return TransferFile(id: $0.offset, name: source.lastPathComponent, size: sizes[$0.offset],
+            return TransferFile(id: $0.offset, source: source, size: sizes[$0.offset],
                                 sizeIsEstimated: source.hasDirectoryPath && (!source.isFileURL || !destination.isFileURL))
         })
         control.setTotal(sizes.reduce(0, +))

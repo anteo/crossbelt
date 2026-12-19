@@ -393,7 +393,6 @@ final class AppModel {
             self.showTransfers = true
         }
         transfers.onFinished = { [weak self] folders in self?.refresh(in: folders) }
-        transfers.onError = { [weak self] message in self?.alert = message }
         transfers.onCompleted = { [weak self] move, records, batch in self?.recordTransferUndo(move: move, records: records, batch: batch) }
         Self.windows.removeAll { $0.model == nil }
         Self.windows.append(WindowReference(model: self))

@@ -172,10 +172,8 @@ private struct LargeFileRow: View {
         HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 1) {
                 Text(file.name).lineLimit(1).truncationMode(.middle)
-                Text((file.url.deletingLastPathComponent().path as NSString).abbreviatingWithTildeInPath)
+                FilePathText(url: file.url, lines: 1)
                     .font(.system(size: 11.5 * scale))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1).truncationMode(.head)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             Text(file.date.formatted(date: .abbreviated, time: .omitted))

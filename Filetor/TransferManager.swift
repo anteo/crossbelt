@@ -58,16 +58,17 @@ final class ConflictRequest: Identifiable {
 final class TransferManager {
     var jobs: [TransferJob] = []
     private var queue: [ConflictRequest] = []
+    private var unacknowledgedFailures = Set<UUID>()
     private let fileSystems: FileSystems
 
     init(fileSystems: FileSystems) { self.fileSystems = fileSystems }
 
     var onShowDetails: (() -> Void)?
     var onFinished: ((Set<FileReference>) -> Void)?
-    var onError: ((String) -> Void)?
     var onCompleted: ((_ move: Bool, _ records: [TransferRecord], _ batch: UUID?) -> Void)?
 
     var pending: ConflictRequest? { queue.first }
+    var pendingFailureJobs: [TransferJob] { jobs.filter { unacknowledgedFailures.contains($0.id) && !$0.failedFiles.isEmpty } }
     var visibleJobs: [TransferJob] { jobs.filter(\.showsProgress) }
     var detailJobs: [TransferJob] { jobs.filter { $0.showsProgress || ($0.isFinished && !$0.failedFiles.isEmpty) } }
     var hasVisibleActive: Bool { jobs.contains { $0.showsProgress && !$0.isFinished } }
@@ -165,7 +166,7 @@ final class TransferManager {
                     try? await Task.sleep(for: .milliseconds(100))
                 }
             }
-            let failures = await worker.value
+            _ = await worker.value
             job.worker = nil
             poller.cancel()
             let last = job.control.snapshot
@@ -183,8 +184,8 @@ final class TransferManager {
             job.selectResults?(last.files.compactMap(\.destination))
             self?.onFinished?(affected)
             if !engine.records.isEmpty || batch != nil { self?.onCompleted?(move, engine.records, batch) }
-            if !failures.isEmpty {
-                self?.onError?(failures.joined(separator: "\n"))
+            if !job.failedFiles.isEmpty {
+                self?.unacknowledgedFailures.insert(job.id)
             }
             // A transfer with failed items stays in the list so it can be retried.
             // A cancelled one stays a few seconds, so the list says what was already copied.
@@ -208,10 +209,16 @@ final class TransferManager {
 
     func dismiss(_ job: TransferJob) {
         jobs.removeAll { $0.id == job.id }
+        unacknowledgedFailures.remove(job.id)
     }
 
     func dismissFinished() {
         jobs.removeAll { $0.isFinished }
+        acknowledgeFailures()
+    }
+
+    func acknowledgeFailures() {
+        unacknowledgedFailures.removeAll()
     }
 
     /// Retry starts a fresh attempt, so keep partial outcomes in the original job.
@@ -252,19 +259,18 @@ struct ConflictSheet: View {
         return d.isEmpty ? s : "\(s), \(d)"
     }
 
-    private func itemRow(_ label: String, url: URL, isDirectory: Bool, size: Int64, date: Date?) -> some View {
-        HStack(spacing: 8) {
-            FileDialogIcon(file: url, isDirectory: isDirectory, iconURL: url)
-            Text(label + ": " + describe(isDir: isDirectory, size: size, date: date))
+    private func itemRow(_ role: String, url: URL, isDirectory: Bool, size: Int64, date: Date?) -> some View {
+        FileDialogItemRow(file: url, isDirectory: isDirectory, iconURL: url, role: role) {
+            Text(describe(isDir: isDirectory, size: size, date: date))
         }
     }
 
     var body: some View {
         let i = request.info
         VStack(alignment: .leading, spacing: 12) {
-            Text("\"\(i.name)\" already exists in this location.")
+            Text("An item with this name already exists.")
                 .font(.headline)
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 12) {
                 itemRow("Existing", url: i.dst, isDirectory: i.dstIsDir, size: i.dstSize, date: i.dstDate)
                 itemRow("New", url: i.src, isDirectory: i.srcIsDir, size: i.srcSize, date: i.srcDate)
             }
@@ -275,11 +281,12 @@ struct ConflictSheet: View {
                     .foregroundStyle(.secondary)
             }
 
-            Toggle("Apply to all", isOn: $applyToAll)
-
+            Divider()
             HStack {
                 Button("Stop") { manager.answer(request, choice: .stop, applyToAll: false) }
-                Spacer()
+                Toggle("Apply to all", isOn: $applyToAll)
+                    .fixedSize(horizontal: true, vertical: false)
+                Spacer(minLength: 12)
                 Button("Skip") { manager.answer(request, choice: .skip, applyToAll: applyToAll) }
                 Button("Keep Both") { manager.answer(request, choice: .keepBoth, applyToAll: applyToAll) }
                 if i.srcIsDir && i.dstIsDir {
@@ -292,8 +299,57 @@ struct ConflictSheet: View {
             }
         }
         .padding(20)
+        .frame(width: 520)
+        .interactiveDismissDisabled()
+    }
+}
+
+struct TransferFailureSheet: View {
+    let manager: TransferManager
+
+    var body: some View {
+        let jobs = manager.pendingFailureJobs
+        let failedCount = jobs.reduce(0) { $0 + $1.failedFiles.count }
+
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Transfer Errors").font(.headline)
+                Text(failedCount == 1 ? "1 item failed" : "\(failedCount) items failed")
+                    .foregroundStyle(.secondary)
+            }
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(jobs) { job in
+                        if jobs.count > 1 {
+                            Text(job.title)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                                .padding(.vertical, 8)
+                        }
+                        ForEach(job.failedFiles) { file in
+                            Divider()
+                            FileDialogItemRow(file: file.source, isDirectory: file.source.hasDirectoryPath, iconURL: nil) {
+                                Text(file.message ?? "The transfer failed.")
+                                    .foregroundStyle(.red)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .textSelection(.enabled)
+                            }
+                            .padding(.vertical, 8)
+                        }
+                    }
+                }
+                .padding(.trailing, 10)
+            }
+            .frame(height: min(320, CGFloat(max(1, failedCount)) * 84))
+
+            Button("OK") { manager.acknowledgeFailures() }
+                .keyboardShortcut(.defaultAction)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+        }
+        .padding(20)
         .frame(width: 460)
         .interactiveDismissDisabled()
+        .onExitCommand { manager.acknowledgeFailures() }
     }
 }
 
@@ -714,6 +770,8 @@ private struct TransferFileRow: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .foregroundStyle(file.state == .waiting || file.state == .cancelled ? Color.secondary : Color.primary)
+                FilePathText(url: file.source, lines: 1)
+                    .font(.system(size: 11 * s))
                 if file.state == .active {
                     ThinBar(value: Double(file.done) / Double(max(file.size, 1)), height: 3)
                 }

@@ -237,8 +237,7 @@ struct SpacePreviewPanel: View {
             let zipped = ByteCountFormatter.string(fromByteCount: size, countStyle: .file)
             return "\(files) files, \(unp) unpacked, \(zipped) packed" + (truncated ? ". Showing the first \(ArchiveListing.rowLimit) entries" : "")
         }
-        let parent = (folder.deletingLastPathComponent().path as NSString).abbreviatingWithTildeInPath
-        return "\(parent), \(entries.count) \(entries.count == 1 ? "item" : "items")"
+        return "\(entries.count) \(entries.count == 1 ? "item" : "items")"
     }
 
     private func load() async {
@@ -300,7 +299,10 @@ struct SpacePreviewPanel: View {
                         .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.primary.opacity(0.18)))
                 }
             }
-            Text(summary).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+            VStack(alignment: .leading, spacing: 4) {
+                FilePathText(url: isArchive ? url : folder, lines: 1)
+                Text(summary).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+            }
             if !entries.isEmpty {
                 VStack(spacing: 0) {
                     HStack(spacing: 10) {
@@ -374,6 +376,7 @@ struct SpacePreviewPanel: View {
         .padding(.horizontal, 6)
         .background(RoundedRectangle(cornerRadius: 6).fill(on ? Color.filetor : Color.clear))
         .contentShape(Rectangle())
+        .help(e.path)
         .onTapGesture(count: 2) { activate(e) }
         .onTapGesture { selected = e.path }
     }

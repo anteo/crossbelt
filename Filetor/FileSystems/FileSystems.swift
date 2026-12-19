@@ -24,6 +24,8 @@ nonisolated struct FileReference: Hashable, Sendable {
         return path.count > 1 && path.hasSuffix("/") ? String(path.dropLast()) : path
     }
 
+    var displayPath: String { url.isFileURL ? url.path : url.absoluteString }
+
     var directoryURL: URL {
         guard !url.isFileURL, !url.hasDirectoryPath, var parts = URLComponents(url: url, resolvingAgainstBaseURL: true) else { return url }
         parts.percentEncodedPath += "/"

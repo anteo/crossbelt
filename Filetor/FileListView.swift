@@ -52,6 +52,8 @@ struct FileListView: View {
             TextField("Name", text: $model.renameText)
             Button("Cancel", role: .cancel) { app.cancelRename(request) }
             Button("Rename") { app.commitRename(request, name: app.renameText) }
+        } message: { request in
+            Text(FileReference(request.url).displayPath)
         }
         .background {
             ForEach(pane.directoryWatches, id: \.self) { watch in

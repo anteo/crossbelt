@@ -87,7 +87,7 @@ struct InfoPanel: View {
             Divider()
             row("Kind", item.kind)
             row("Size", sizeText)
-            row("Where", url.deletingLastPathComponent().path)
+            row("Path", FileReference(url).displayPath)
             Divider()
             row("Created", date(item.created))
             row("Modified", date(item.modified))

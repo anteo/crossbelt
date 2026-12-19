@@ -102,8 +102,6 @@ struct ArchiveSheet: View {
         return nil
     }
 
-    private func abbreviated(_ url: URL) -> String { (url.path as NSString).abbreviatingWithTildeInPath }
-
     private func chooseDestination() {
         let panel = NSOpenPanel()
         panel.canChooseFiles = false
@@ -127,8 +125,7 @@ struct ArchiveSheet: View {
             Text("Archive Project").font(.system(size: 22 * s))
 
             row("Folder") {
-                Text(abbreviated(folder))
-                    .lineLimit(1).truncationMode(.middle)
+                FilePathText(url: folder, lines: 1)
                     .padding(.horizontal, 10 * s).padding(.vertical, 6 * s)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(RoundedRectangle(cornerRadius: 7).fill(Color.primary.opacity(0.03)))
@@ -139,8 +136,7 @@ struct ArchiveSheet: View {
             }
             row("Save to") {
                 HStack(spacing: 8) {
-                    Text(abbreviated(dest))
-                        .lineLimit(1).truncationMode(.middle)
+                    FilePathText(url: dest, lines: 1)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     Button("Choose…") { chooseDestination() }
                         .buttonStyle(.plain).foregroundStyle(.secondary)

@@ -75,10 +75,14 @@ struct BatchRenameSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 4) {
                     ForEach(Array(zip(urls, newNames).enumerated()), id: \.offset) { _, pair in
-                        HStack(spacing: 8) {
-                            Text(pair.0.lastPathComponent).foregroundStyle(.secondary).lineLimit(1)
-                            Image(systemName: "arrow.right").font(.system(size: 10 * s)).foregroundStyle(.secondary)
-                            Text(pair.1).lineLimit(1)
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 8) {
+                                Text(pair.0.lastPathComponent).foregroundStyle(.secondary).lineLimit(1)
+                                Image(systemName: "arrow.right").font(.system(size: 10 * s)).foregroundStyle(.secondary)
+                                Text(pair.1).lineLimit(1)
+                            }
+                            FilePathText(url: pair.0, lines: 1)
+                                .font(.system(size: 11 * s))
                         }
                     }
                 }

@@ -2,6 +2,21 @@ import SwiftUI
 import Observation
 import Combine
 
+struct FilePathText: View {
+    let url: URL
+    var lines = 2
+
+    var body: some View {
+        let path = FileReference(url).displayPath
+        Text(path)
+            .foregroundStyle(.secondary)
+            .lineLimit(lines)
+            .truncationMode(.middle)
+            .textSelection(.enabled)
+            .help(path)
+    }
+}
+
 /// Flat controls in the Paths style: rounded rectangles instead of capsules.
 struct PathsButtonStyle: ButtonStyle {
     var scale: CGFloat = 1

@@ -122,12 +122,14 @@ struct ContentView: View {
             get: {
                 if let failure = app.undoFailure { return .history(failure.attemptID) }
                 if let request = app.transfers.pending { return .transfer(request) }
+                if let job = app.transfers.pendingFailureJobs.first { return .transferFailures(job.id) }
                 return nil
             },
             set: { _ in }
         )) { prompt in
             switch prompt {
             case .transfer(let request): ConflictSheet(request: request, manager: app.transfers)
+            case .transferFailures: TransferFailureSheet(manager: app.transfers)
             case .history: UndoFailureSheet(app: app)
             }
         }
@@ -464,17 +466,51 @@ struct NativeToolbarRemover: NSViewRepresentable {
 
 private enum FileOperationPrompt: Identifiable {
     case transfer(ConflictRequest)
+    case transferFailures(UUID)
     case history(UUID)
 
     var id: UUID {
         switch self {
         case .transfer(let request): request.id
-        case .history(let id): id
+        case .transferFailures(let id), .history(let id): id
         }
     }
 }
 
-struct FileDialogIcon: View {
+struct FileDialogItemRow<Details: View>: View {
+    let file: URL
+    let isDirectory: Bool
+    let iconURL: URL?
+    var role: String? = nil
+    @ViewBuilder let details: () -> Details
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if let role {
+                Text("\(role):")
+                    .foregroundStyle(.secondary)
+            }
+            HStack(alignment: .top, spacing: 10) {
+                FileDialogIcon(file: file, isDirectory: isDirectory, iconURL: iconURL)
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(file.lastPathComponent)
+                            .fontWeight(.medium)
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .help(file.lastPathComponent)
+                        FilePathText(url: file, lines: 1)
+                    }
+                    details()
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+}
+
+private struct FileDialogIcon: View {
     let file: URL
     let isDirectory: Bool
     let iconURL: URL?
@@ -506,22 +542,14 @@ private struct UndoFailureSheet: View {
                 Text(failure.undoing ? "Couldn't Undo" : "Couldn't Redo")
                     .font(.headline)
                 if let item = failure.item {
-                    HStack(alignment: .top, spacing: 10) {
-                        FileDialogIcon(file: item.url, isDirectory: item.isDirectory, iconURL: item.iconURL)
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(item.url.lastPathComponent).fontWeight(.medium).foregroundStyle(.primary)
-                            Text(item.url.isFileURL ? item.url.path : item.url.absoluteString)
-                                .lineLimit(2)
-                                .truncationMode(.middle)
-                                .textSelection(.enabled)
-                            if item.size != nil || item.modified != nil {
-                                HStack(spacing: 12) {
-                                    if let size = item.size {
-                                        Text(ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file))
-                                    }
-                                    if let modified = item.modified {
-                                        Text(modified.formatted(date: .abbreviated, time: .shortened))
-                                    }
+                    FileDialogItemRow(file: item.url, isDirectory: item.isDirectory, iconURL: item.iconURL) {
+                        if item.size != nil || item.modified != nil {
+                            HStack(spacing: 12) {
+                                if let size = item.size {
+                                    Text(ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file))
+                                }
+                                if let modified = item.modified {
+                                    Text(modified.formatted(date: .abbreviated, time: .shortened))
                                 }
                             }
                         }
@@ -573,13 +601,13 @@ private struct AppAlerts: ViewModifier {
             Button("Cancel", role: .cancel) { app.pendingDelete = nil }
         } message: { request in
             let items = request.items
-            let selection = items.count == 1 ? "\"\(items[0].url.lastPathComponent)\"" : "\(items.count) items"
+            let file = items.count == 1 ? items.first?.url : nil
+            let selection = file.map { "\"\($0.lastPathComponent)\"" } ?? "\(items.count) items"
             let folderObjects = items.compactMap(\.contentsCount).reduce(0, +)
-            if folderObjects > 0 {
-                Text("\(selection) will be deleted right away, including \(folderObjects) objects in S3 folders. You can't undo this.")
-            } else {
-                Text("\(selection) will be deleted right away. You can't undo this.")
-            }
+            let message = folderObjects > 0
+                ? "\(selection) will be deleted right away, including \(folderObjects) objects in S3 folders. You can't undo this."
+                : "\(selection) will be deleted right away. You can't undo this."
+            Text(file.map { "\(message)\n\n\(FileReference($0).displayPath)" } ?? message)
         }
         .alert("Filetor+ \(app.updater.promptVersion ?? "") is available", isPresented: Binding(
             get: { app.updater.promptVersion != nil },
