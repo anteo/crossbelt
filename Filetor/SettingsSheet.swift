@@ -36,7 +36,6 @@ struct SettingsSheet: View {
     @AppStorage("hiddenSidebarSections") private var hiddenSections = ""
     @AppStorage("showHidden") private var showHidden = false
     @AppStorage("autoUpdate") private var autoUpdate = true
-    @AppStorage("networkSearch") private var networkSearch = true
     @AppStorage("sortDownloads") private var sortDownloads = false
     @State private var sortFolders = DownloadsSorter.folders.map(\.path)
     @State private var sortRules = DownloadsSorter.rules
@@ -376,17 +375,6 @@ struct SettingsSheet: View {
                     }
                     .fixedSize(horizontal: true, vertical: false)
                 }
-            }
-            group("Network") {
-                switchRow("Search the local network for servers",
-                          subtitle: "Lists file servers in your network under Shared and in Network. Nothing is sent out of your network.",
-                          isOn: Binding(
-                            get: { networkSearch },
-                            set: { on in
-                                networkSearch = on
-                                app.network.setEnabled(on)
-                            }),
-                          last: true)
             }
         case .appearance:
             group {

@@ -83,7 +83,7 @@ Use **Locations → Connections → +** to create a connection. Save it with a n
 
 - Copy files between local folders and SFTP or S3 connections with progress, cancellation and conflict prompts. Preview remote files or open them in a local editor. Changes can be uploaded back when the connection permits writing.
 - SFTP supports renaming and deleting files and folders. S3 supports renaming individual objects and recursively deleting folders, subject to the account’s permissions.
-- SFTP and S3 credentials can be saved in the macOS Keychain. Under **Locations → Network**, double-click a discovered server to connect.
+- SFTP and S3 credentials can be saved in the macOS Keychain. Open **Locations → Network** to discover local file servers, then double-click a server to connect.
 - **Go to Folder…** (**⇧⌘G**) accepts paths and server addresses such as `smb://`, `afp://`, `nfs://`, `https://`, `sftp://` and `s3://`. It lists recent folders and recent or saved servers, with clickable examples to start typing.
 
 ## Keyboard shortcuts and Actions
@@ -104,7 +104,7 @@ Open **View → Customize Toolbar…** or use **Settings → Window**. Click but
 
 ## Settings
 
-- **General** controls launch at login, startup pane layout, hidden files, local network discovery and automatic update checks.
+- **General** controls launch at login, startup pane layout, hidden files and automatic update checks.
 - **Appearance** offers Light, Dark or Auto, seven accent colours plus the system accent, and text sizes from S to Turbo. It also controls folder styles and colours.
 - **Rows** controls icon and row size with one slider, alternating row colours, folders first, folder-size calculation, file extensions and previews.
 - **Window** controls the status line with item count and free space, which sidebar sections are shown, the info panel and toolbar customization.
@@ -131,7 +131,7 @@ Run `make install` to build and install a Debug copy to `/Applications/Filetor+.
 
 ## Privacy
 
-Filetor+ does not collect usage analytics. You can turn off the GitHub release check and local network discovery in **Settings → General**. When you open a remote connection, browsing and transfer requests go to that server.
+Filetor+ does not collect usage analytics. You can turn off the GitHub release check in **Settings → General**. Local server discovery runs while **Network** is open in a pane. When you open a remote connection, browsing and transfer requests go to that server.
 
 During AI Search, the chosen model receives the query and the current date as part of the instructions. The file search itself runs separately without sending file listings or contents to the model. The API key is stored in the macOS Keychain.
 

@@ -13,7 +13,7 @@ struct NetworkServer: Identifiable, Hashable {
     var protocolName: String { type == "_afp._tcp." ? "AFP" : "SMB" }
 }
 
-/// Finds file servers on the local network (Bonjour) so they can be listed under Shared and mounted with a click.
+/// Finds local file servers for the Network pane.
 @Observable
 final class NetworkBrowser: NSObject, NetServiceBrowserDelegate, NetServiceDelegate {
     enum Destination {
@@ -41,26 +41,21 @@ final class NetworkBrowser: NSObject, NetServiceBrowserDelegate, NetServiceDeleg
     @ObservationIgnored private var resolving: NetService?
     @ObservationIgnored private var connectionFinished: ((ConnectionResult) -> Void)?
 
-    var isEnabled: Bool { UserDefaults.standard.object(forKey: "networkSearch") as? Bool ?? true }
-
-    /// Turns the search on or off (Settings > General > Network).
-    func setEnabled(_ on: Bool) {
-        if on {
-            start()
-        } else {
-            scanTask?.cancel()
-            scanTask = nil
-            browsers.forEach { $0.stop() }
-            browsers.removeAll()
-            announced.removeAll()
-            scanned.removeAll()
-            servers.removeAll()
-            searched = false
-        }
+    func stop() {
+        guard !browsers.isEmpty else { return }
+        scanTask?.cancel()
+        scanTask = nil
+        let stopping = browsers
+        browsers.removeAll()
+        stopping.forEach { $0.stop() }
+        announced.removeAll()
+        scanned.removeAll()
+        servers.removeAll()
+        searched = false
     }
 
     func start() {
-        guard isEnabled, browsers.isEmpty else { return }
+        guard browsers.isEmpty else { return }
         for type in ["_smb._tcp.", "_afp._tcp."] {
             let b = NetServiceBrowser()
             b.delegate = self
@@ -161,8 +156,7 @@ final class NetworkBrowser: NSObject, NetServiceBrowserDelegate, NetServiceDeleg
     // MARK: Address scan (servers that do not announce themselves)
 
     func refresh() {
-        guard isEnabled else { return }
-        if browsers.isEmpty { start(); return }
+        guard !browsers.isEmpty else { return }
         scanTask?.cancel()
         searched = false
         startScanning()

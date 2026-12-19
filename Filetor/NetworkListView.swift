@@ -12,14 +12,12 @@ struct NetworkListView: View {
     let isActive: Bool
     let nameLeadingInset: CGFloat
 
-    @AppStorage("networkSearch") private var networkSearch = true
-
     private var browser: NetworkBrowser { location.browser }
     private var servers: [NetworkServer] { browser.servers }
     private var selectedID: NetworkServer.ID? { location.viewState.selectedID }
     private var selectedServer: NetworkServer? { servers.first { $0.id == selectedID } }
     private var canConnect: Bool { browser.connecting == nil }
-    private var searching: Bool { networkSearch && !browser.searched }
+    private var searching: Bool { !browser.searched }
 
     var body: some View {
         let ordered = location.viewState.sort.order(servers)
@@ -94,11 +92,7 @@ struct NetworkListView: View {
 
     private var emptyState: some View {
         VStack(spacing: 8) {
-            if !networkSearch {
-                Text("Network search is off.")
-            } else {
-                Text("No servers found.")
-            }
+            Text("No servers found.")
             Button(CommandCatalog["connectToServer"].title, action: openAddress)
                 .disabled(!canConnect)
         }

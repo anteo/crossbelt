@@ -140,7 +140,6 @@ struct ContentView: View {
         .onDisappear { app.releaseRemoteConnections() }
         .task { await app.restoreSession() }
         .task {
-            app.network.start()
             app.downloadSorter.onMoved = { text, undo in
                 app.sortUndo = undo
                 withAnimation { app.sortNotice = text }
@@ -369,6 +368,10 @@ struct DualPaneView: View {
     private let minPaneWidth: CGFloat = 280
     private let centerSnapDistance: CGFloat = 50
 
+    private var showsNetwork: Bool {
+        app.groups.prefix(app.dual ? 2 : 1).contains { $0.current.location is NetworkPane }
+    }
+
     var body: some View {
         GeometryReader { geo in
             if app.dual {
@@ -415,6 +418,10 @@ struct DualPaneView: View {
                 _ = app.focusActivePane()
             }
         }
+        .onChange(of: showsNetwork, initial: true) { _, visible in
+            if visible { app.network.start() } else { app.network.stop() }
+        }
+        .onDisappear { app.network.stop() }
     }
 }
 
