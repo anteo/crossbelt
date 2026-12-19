@@ -80,7 +80,7 @@ struct ConnectSheet: View {
         let text = server.trimmingCharacters(in: .whitespacesAndNewlines)
         guard Self.hasScheme(text), let inputScheme = URLComponents(string: text)?.scheme?.lowercased(),
               !acceptsScheme(inputScheme) else { return nil }
-        return "Choose the protocol that matches the pasted address."
+        return L10n.text("Choose the protocol that matches the pasted address.")
     }
 
     private func addressComponents(_ input: String) -> URLComponents? {
@@ -120,13 +120,13 @@ struct ConnectSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16 * scale) {
-            Label(request.purpose == .edit ? "Edit Connection" : (savingOnly ? "Save Connection" : "Connect to Server"),
+            Label(request.purpose == .edit ? L10n.text("Edit Connection") : (savingOnly ? L10n.text("Save Connection") : L10n.text("Connect to Server")),
                   systemImage: draft.kind.icon)
                 .font(.system(size: 21 * scale, weight: .semibold))
 
             Form {
                 if editable {
-                    Picker("Protocol", selection: $draft.kind) {
+                    Picker(L10n.text("Protocol"), selection: $draft.kind) {
                         ForEach(ConnectionKind.allCases) { kind in Text(kind.title).tag(kind) }
                     }
                     .onChange(of: draft.kind) { _, kind in
@@ -142,32 +142,32 @@ struct ConnectSheet: View {
                         diagnostic = nil
                     }
                 }
-                TextField("Name", text: $draft.name, prompt: Text(configured.title))
+                TextField(L10n.text("Name"), text: $draft.name, prompt: Text(configured.title))
                     .disabled(!savesConnection || (isSaved && request.purpose == .connect))
                 if editable {
-                    TextField(draft.kind == .s3 ? "Endpoint" : "Address",
+                    TextField(draft.kind == .s3 ? L10n.text("Endpoint") : L10n.text("Address"),
                               text: Binding(get: { server }, set: setServer), prompt: Text(addressExample))
                     if usesHTTPTransport {
-                        Picker("Transport", selection: $transport) {
-                            Text("HTTPS").tag("https")
-                            Text("HTTP").tag("http")
+                        Picker(L10n.text("Transport"), selection: $transport) {
+                            Text(L10n.text("HTTPS")).tag("https")
+                            Text(L10n.text("HTTP")).tag("http")
                         }
                         .pickerStyle(.segmented)
                     }
-                    if draft.kind == .sftp { TextField("Username", text: $username) }
+                    if draft.kind == .sftp { TextField(L10n.text("Username"), text: $username) }
                     if draft.kind == .s3 {
-                        TextField("Bucket", text: $draft.bucket)
-                        TextField("Region", text: $draft.region)
-                        TextField("Prefix", text: $draft.prefix)
+                        TextField(L10n.text("Bucket"), text: $draft.bucket)
+                        TextField(L10n.text("Region"), text: $draft.region)
+                        TextField(L10n.text("Prefix"), text: $draft.prefix)
                     }
                 } else {
-                    LabeledContent("Server", value: server)
-                    if usesHTTPTransport { LabeledContent("Transport", value: transport.uppercased()) }
-                    if draft.kind == .sftp { LabeledContent("Username", value: username) }
+                    LabeledContent(L10n.text("Server"), value: server)
+                    if usesHTTPTransport { LabeledContent(L10n.text("Transport"), value: transport.uppercased()) }
+                    if draft.kind == .sftp { LabeledContent(L10n.text("Username"), value: username) }
                 }
 
                 if request.purpose == .edit {
-                    TextField("Starting Folder", text: Binding(
+                    TextField(L10n.text("Starting Folder"), text: Binding(
                         get: { draft.startPath.joined(separator: "/") },
                         set: { draft.startPath = $0.split(separator: "/").map(String.init) }
                     ), prompt: Text("/"))
@@ -175,33 +175,33 @@ struct ConnectSheet: View {
                 if request.purpose != .save {
                     if draft.kind == .sftp {
                         if editable {
-                            LabeledContent("SSH Key") {
+                            LabeledContent(L10n.text("SSH Key")) {
                                 HStack {
                                     if let name = draft.keyFile?.lastPathComponent {
                                         Text(name).lineLimit(1)
-                                        Button("Remove") { draft.keyFile = nil }
+                                        Button(L10n.text("Remove")) { draft.keyFile = nil }
                                     }
-                                    Button(draft.keyFile == nil ? "Choose Key…" : "Change…") { pickKey = true }
+                                    Button(draft.keyFile == nil ? L10n.text("Choose Key…") : L10n.text("Change…")) { pickKey = true }
                                 }
                             }
                         }
-                        SecureField(draft.keyFile == nil ? "Password" : "Key Passphrase", text: $secrets.password)
+                        SecureField(draft.keyFile == nil ? L10n.text("Password") : L10n.text("Key Passphrase"), text: $secrets.password)
                     } else if draft.kind == .s3 {
-                        TextField("Access Key ID", text: $secrets.accessKey)
-                        SecureField("Secret Access Key", text: $secrets.password)
-                        SecureField("Session Token", text: $secrets.sessionToken)
-                        if editable { Toggle("Use path-style addressing", isOn: $draft.pathStyle) }
+                        TextField(L10n.text("Access Key ID"), text: $secrets.accessKey)
+                        SecureField(L10n.text("Secret Access Key"), text: $secrets.password)
+                        SecureField(L10n.text("Session Token"), text: $secrets.sessionToken)
+                        if editable { Toggle(L10n.text("Use path-style addressing"), isOn: $draft.pathStyle) }
                     }
                 }
                 if usesSecrets {
-                    Toggle("Remember credentials in Keychain", isOn: Binding(
+                    Toggle(L10n.text("Remember credentials in Keychain"), isOn: Binding(
                         get: { savesConnection && remember && canRemember },
                         set: { remember = $0 }
                     ))
                     .disabled(!savesConnection || !canRemember)
                 }
                 if !savingOnly && !isSaved {
-                    Toggle("Save to Connections", isOn: $save)
+                    Toggle(L10n.text("Save to Connections"), isOn: $save)
                 }
             }
             .formStyle(.columns)
@@ -228,12 +228,12 @@ struct ConnectSheet: View {
                 HStack(spacing: 10 * scale) {
                     if connecting { ProgressView().controlSize(.small) }
                     Spacer()
-                    Button("Cancel") {
+                    Button(L10n.text("Cancel")) {
                         attempt?.cancel()
                         dismiss()
                     }
                     .keyboardShortcut(.cancelAction)
-                    Button(savingOnly ? "Save" : (verification?.changed == false ? "Trust and Connect" : "Connect"), action: submit)
+                    Button(savingOnly ? L10n.text("Save") : (verification?.changed == false ? L10n.text("Trust and Connect") : L10n.text("Connect")), action: submit)
                         .keyboardShortcut(.defaultAction)
                         .disabled(!canSubmit || connecting || verification?.changed == true)
                 }
@@ -252,7 +252,7 @@ struct ConnectSheet: View {
         ScrollView {
             HStack(alignment: .top, spacing: 8 * scale) {
                 if let verification {
-                    let summary = verification.changed ? "The SSH host key has changed." : "Verify the SSH host key."
+                    let summary = verification.changed ? L10n.text("The SSH host key has changed.") : L10n.text("Verify the SSH host key.")
                     Text(verbatim: "\(summary) \(verification.fingerprint)")
                         .foregroundStyle(verification.changed ? Color.red : Color.secondary)
                         .textSelection(.enabled)
@@ -266,13 +266,13 @@ struct ConnectSheet: View {
                             NSPasteboard.general.clearContents()
                             NSPasteboard.general.setString(diagnostic.report, forType: .string)
                         } label: {
-                            Label("Copy Details", systemImage: "doc.on.doc")
+                            Label(L10n.text("Copy Details"), systemImage: "doc.on.doc")
                                 .labelStyle(.iconOnly)
                                 .frame(width: 22 * scale, height: 22 * scale)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.borderless)
-                        .help("Copy Details")
+                        .help(L10n.text("Copy Details"))
                     }
                 }
             }

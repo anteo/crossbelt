@@ -4,7 +4,7 @@ import OSLog
 /// Use only app-defined text, numeric status codes, and error type names. Raw
 /// errors can contain credentials, request URLs, or text supplied by a server.
 nonisolated struct ConnectionDiagnostic: LocalizedError {
-    private static let logger = Logger(subsystem: "com.anteo.Filetor", category: "Connections")
+    private static let logger = Logger(subsystem: "com.anteo.Filetor", category: L10n.text("Connections"))
 
     let kind: ConnectionKind
     let stage: String
@@ -15,9 +15,9 @@ nonisolated struct ConnectionDiagnostic: LocalizedError {
     var errorDescription: String? { summary }
 
     var report: String {
-        var lines = ["Filetor+ connection diagnostics", "Protocol: \(kind.title)", "Stage: \(stage)"]
-        if let port { lines.append("Port: \(port)") }
-        lines += ["Cause: \(reason)", summary]
+        var lines = [L10n.text("Filetor+ connection diagnostics"), L10n.format("Protocol: %@", "\(kind.title)"), L10n.format("Stage: %@", "\(stage)")]
+        if let port { lines.append(L10n.format("Port: %@", "\(port)")) }
+        lines += [L10n.format("Cause: %@", "\(reason)"), summary]
         return lines.joined(separator: "\n")
     }
 

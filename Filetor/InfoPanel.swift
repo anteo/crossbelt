@@ -81,33 +81,33 @@ struct InfoPanel: View {
                     .font(.system(size: 15 * s, weight: .semibold))
                     .textSelection(.enabled)
                 if isFolderView {
-                    Text("Current folder").foregroundStyle(.secondary)
+                    Text(L10n.text("Current folder")).foregroundStyle(.secondary)
                 }
             }
             Divider()
-            row("Kind", item.kind)
-            row("Size", sizeText)
-            row("Path", FileReference(url).displayPath)
+            row(L10n.text("Kind"), item.kind)
+            row(L10n.text("Size"), sizeText)
+            row(L10n.text("Path"), FileReference(url).displayPath)
             Divider()
-            row("Created", date(item.created))
-            row("Modified", date(item.modified))
-            row("Last opened", date(item.lastOpened))
+            row(L10n.text("Created"), date(item.created))
+            row(L10n.text("Modified"), date(item.modified))
+            row(L10n.text("Last opened"), date(item.lastOpened))
         }
         .font(.system(size: 12.5 * s))
     }
 
     private func multiple(_ urls: [URL]) -> some View {
         VStack(alignment: .leading, spacing: 14 * s) {
-            Text("\(urls.count) items selected")
+            Text(L10n.format("%@ items selected", "\(urls.count)"))
                 .font(.system(size: 15 * s, weight: .semibold))
             Divider()
-            row("Total size", sizeText)
+            row(L10n.text("Total size"), sizeText)
         }
         .font(.system(size: 12.5 * s))
     }
 
     private var sizeText: String {
-        guard let totalSize else { return "Calculating…" }
+        guard let totalSize else { return L10n.text("Calculating…") }
         return ByteCountFormatter.string(fromByteCount: totalSize, countStyle: .file)
     }
 

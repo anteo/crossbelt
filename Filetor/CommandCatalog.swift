@@ -3,6 +3,7 @@ import SwiftUI
 
 enum CommandSection: String, CaseIterable {
     case navigation = "Navigation", files = "Files", tools = "Tools", view = "View", window = "Window"
+    var title: String { L10n.text(rawValue) }
 }
 
 enum CommandMenuLocation: Equatable {
@@ -54,8 +55,8 @@ struct CommandShortcut {
         if modifiers.contains(.command) { parts.append("⌘") }
         let names: [(KeyEquivalent, String)] = [
             (.leftArrow, "←"), (.rightArrow, "→"), (.upArrow, "↑"), (.downArrow, "↓"),
-            (.delete, "⌫"), (.deleteForward, "⌦"), (.return, "Return"), (.space, "Space"), (.tab, "Tab"),
-            (.escape, "Esc"), (.f2, "F2"), (.f5, "F5"), (.f6, "F6"), (.f9, "F9")
+            (.delete, "⌫"), (.deleteForward, "⌦"), (.return, L10n.text("Return")), (.space, L10n.text("Space")), (.tab, L10n.text("Tab")),
+            (.escape, L10n.text("Esc")), (.f2, "F2"), (.f5, "F5"), (.f6, "F6"), (.f9, "F9")
         ]
         let value = keyString.unicodeScalars.first?.value ?? 0
         let function = (0xF704...0xF726).contains(value) ? "F\(value - 0xF703)" : nil
@@ -154,6 +155,7 @@ struct AppCommand: Identifiable {
     var state: ((CommandContext) -> Bool)? = nil
     var displayTitle: ((CommandContext) -> String)? = nil
     var shortcutDetail: String? = nil
+    var contextMenuTitle: String? = nil
     var run: ((CommandContext) -> Void)? = nil
 
     var canEditShortcuts: Bool {
@@ -198,53 +200,53 @@ struct AppCommand: Identifiable {
     static let all = fileCommands + editCommands + viewCommands + navigationCommands + toolCommands + contextualCommands
 
     private static let fileCommands: [AppCommand] = [
-        .init(id: "newWindow", title: "New Window", section: .window,
+        .init(id: "newWindow", title: L10n.text("New Window"), section: .window,
               shortcuts: [.init("n", scope: .system)], inPalette: false),
-        .init(id: "newFolder", title: "New Folder", section: .files, shortcuts: [.init("n", [.command, .shift])],
+        .init(id: "newFolder", title: L10n.text("New Folder"), section: .files, shortcuts: [.init("n", [.command, .shift])],
               menu: .file, toolbar: .init("newFolder", "folder.badge.plus"), requirement: .destination(.createDirectory), run: { $0.app.newFolder() }),
-        .init(id: "newFile", title: "New File", section: .files, shortcuts: [.init("n", [.command, .shift, .option])],
+        .init(id: "newFile", title: L10n.text("New File"), section: .files, shortcuts: [.init("n", [.command, .shift, .option])],
               menu: .file, toolbar: .init("newFile", "doc.badge.plus"), requirement: .destination(.createFile), run: { $0.app.newFile() }),
-        .init(id: "projectFolder", title: "New Project Folder…", section: .files, menu: .file,
-              toolbar: .init("projectFolder", "folder.badge.gearshape", title: "New Project Folder"),
+        .init(id: "projectFolder", title: L10n.text("New Project Folder…"), section: .files, menu: .file,
+              toolbar: .init("projectFolder", "folder.badge.gearshape", title: L10n.text("New Project Folder")),
               requirement: .destination(.createDirectory, local: true), run: { $0.app.openProjectFolder() }),
-        .init(id: "newTab", title: "New Tab", section: .window, shortcuts: [.init("t")], menu: .file,
+        .init(id: "newTab", title: L10n.text("New Tab"), section: .window, shortcuts: [.init("t")], menu: .file,
               toolbar: .init("newTab", "plus"), run: { $0.app.newTab(in: $0.pane) }),
-        .init(id: "closeTab", title: "Close Tab", section: .window, shortcuts: [.init("w")], menu: .close, run: { c in
+        .init(id: "closeTab", title: L10n.text("Close Tab"), section: .window, shortcuts: [.init("w")], menu: .close, run: { c in
             if let tab = c.tab {
                 if let group = c.app.groups.first(where: { $0.tabs.contains { $0 === tab } }),
                    let index = group.tabs.firstIndex(where: { $0 === tab }) { group.close(at: index) }
             } else { c.app.closeTab() }
         }),
-        .init(id: "selectTab", title: "Select Tab", section: .window, inPalette: false, inShortcuts: false,
+        .init(id: "selectTab", title: L10n.text("Select Tab"), section: .window, inPalette: false, inShortcuts: false,
               isEnabled: { $0.tab != nil }, run: { c in
             if let tab = c.tab, let group = c.app.groups.first(where: { $0.tabs.contains { $0 === tab } }),
                let index = group.tabs.firstIndex(where: { $0 === tab }) { group.selected = index }
         }),
 
-        .init(id: "open", title: "Open", section: .files,
+        .init(id: "open", title: L10n.text("Open"), section: .files,
               shortcuts: [.init(.downArrow, scope: .pane, keyCodes: [125], showsInMenu: true)],
               menu: .file, group: 1, toolbar: .init("open", "folder"),
               isEnabled: { c in c.targetURL.map { c.pane.fileSystems.allows(.list, at: $0) } ?? PaneCommandRequirement.open.allows(c.app, in: c.pane, items: c.items) }, run: {
             if let url = $0.targetURL { $0.pane.navigate(to: url) }
             else { $0.app.openFiles($0.urls, in: $0.pane) }
         }),
-        .init(id: "openWith", title: "Open With", section: .files, menu: .file, group: 1, inPalette: false,
+        .init(id: "openWith", title: L10n.text("Open With"), section: .files, menu: .file, group: 1, inPalette: false,
               requirement: .localSelection, run: { c in
             if let url = c.targetURL { c.app.open(c.urls, with: url) }
         }),
-        .init(id: "quickLook", title: "Quick Look", section: .files, shortcuts: [.init(.space, [], scope: .pane, keyCodes: [49])],
+        .init(id: "quickLook", title: L10n.text("Quick Look"), section: .files, shortcuts: [.init(.space, [], scope: .pane, keyCodes: [49])],
               menu: .file, group: 1, toolbar: .init("quickLook", "eye"),
               isEnabled: { c in c.items.contains { c.pane.fileSystems.canPreview($0) } }, run: { c in
             if let responder = c.responder { responder.togglePreview(c.app, focusResponder: false) }
             else { c.app.toggleQuickLook() }
         }),
-        .init(id: "getInfo", title: "Get Info", section: .files, shortcuts: [.init("i")], menu: .file, group: 2,
+        .init(id: "getInfo", title: L10n.text("Get Info"), section: .files, shortcuts: [.init("i")], menu: .file, group: 2,
               requirement: .localSelection, run: { $0.app.getInfo($0.urls) }),
-        .init(id: "calculateFolderSizes", title: "Calculate Folder Sizes", section: .tools, shortcuts: [.init("s", [.command, .shift])],
+        .init(id: "calculateFolderSizes", title: L10n.text("Calculate Folder Sizes"), section: .tools, shortcuts: [.init("s", [.command, .shift])],
               menu: .file, group: 2, isEnabled: { c in c.items.contains { c.pane.canCalculateFolderSize($0) } }, run: { c in
             c.pane.calculateFolderSizes(for: c.items) { [weak app = c.app] message in app?.alert = message }
         }),
-        .init(id: "copyPath", title: "Copy Path", section: .files, menu: .file, group: 2,
+        .init(id: "copyPath", title: L10n.text("Copy Path"), section: .files, menu: .file, group: 2,
               toolbar: .init("copyPath", "link"), isEnabled: { $0.targetURL != nil || $0.pane.fileDirectory != nil }, run: { c in
             if let target = c.targetURL {
                 NSPasteboard.general.clearContents()
@@ -255,8 +257,8 @@ struct AppCommand: Identifiable {
                 NSPasteboard.general.setString(paths.sorted().joined(separator: "\n"), forType: .string)
             } else { c.app.copyPath() }
         }),
-        .init(id: "terminal", title: "Open in Terminal", section: .files, menu: .file, group: 2,
-              toolbar: .init("terminal", "apple.terminal", title: "Terminal"),
+        .init(id: "terminal", title: L10n.text("Open in Terminal"), section: .files, menu: .file, group: 2,
+              toolbar: .init("terminal", "apple.terminal", title: L10n.text("Terminal")),
               isEnabled: { c in
                   if let url = c.targetURL { return url.isFileURL }
                   return c.selection != nil ? c.items.first?.url.isFileURL == true : c.pane.fileDirectory?.isFileURL == true
@@ -266,83 +268,83 @@ struct AppCommand: Identifiable {
                 c.app.openTerminal(at: first.isDirectory ? first.url : first.url.deletingLastPathComponent())
             } else { c.app.openTerminal() }
         }),
-        .init(id: "revealInFinder", title: "Reveal in Finder", section: .files, menu: .file, group: 2,
+        .init(id: "revealInFinder", title: L10n.text("Reveal in Finder"), section: .files, menu: .file, group: 2,
               requirement: .localSelection, run: { NSWorkspace.shared.activateFileViewerSelecting(Array($0.urls)) }),
     ]
 
     private static let editCommands: [AppCommand] = [
-        .init(id: "undo", title: "Undo", section: .files, shortcuts: [.init("z")], menu: .history,
-              displayTitle: { $0.app.undoTitle ?? "Undo" }, run: { $0.app.undo() }),
-        .init(id: "redo", title: "Redo", section: .files, shortcuts: [.init("z", [.command, .shift])], menu: .history,
-              displayTitle: { $0.app.redoTitle ?? "Redo" }, run: { $0.app.redo() }),
-        .init(id: "selectAll", title: "Select All", section: .files,
+        .init(id: "undo", title: L10n.text("Undo"), section: .files, shortcuts: [.init("z")], menu: .history,
+              displayTitle: { $0.app.undoTitle ?? L10n.text("Undo") }, run: { $0.app.undo() }),
+        .init(id: "redo", title: L10n.text("Redo"), section: .files, shortcuts: [.init("z", [.command, .shift])], menu: .history,
+              displayTitle: { $0.app.redoTitle ?? L10n.text("Redo") }, run: { $0.app.redo() }),
+        .init(id: "selectAll", title: L10n.text("Select All"), section: .files,
               shortcuts: [.init("a", scope: .pane, nonLatinKeyCode: 0)],
               isEnabled: { $0.dropStack != nil || $0.pane.fileDirectory != nil }, run: { c in
             if c.dropStack != nil { c.app.selectAllInDropStack() }
             else if let responder = c.responder ?? c.pane.previewCommands { responder.selectFiles() }
             else { c.pane.selection = Set(c.pane.visibleFiles(ordered: false).map(\.url)) }
         }),
-        .init(id: "copyToClipboard", title: "Copy", section: .files,
+        .init(id: "copyToClipboard", title: L10n.text("Copy"), section: .files,
               shortcuts: [.init("c", scope: .pane, nonLatinKeyCode: 8)],
               isEnabled: { $0.pane.fileSystems.allowsTransfer(Array($0.urls), to: nil, move: false, knownItems: $0.items) }, run: {
             _ = $0.responder?.writeSelection(to: .general) ?? PaneFilePasteboard.write($0.items.map(\.url), to: .general)
         }),
-        .init(id: "paste", title: "Paste", section: .files, shortcuts: [.init("v", scope: .pane, nonLatinKeyCode: 9)],
+        .init(id: "paste", title: L10n.text("Paste"), section: .files, shortcuts: [.init("v", scope: .pane, nonLatinKeyCode: 9)],
               requirement: .destination(.write), run: { c in
             if let directory = c.pane.fileWriteDirectory {
                 c.app.dropTransfer(PaneFilePasteboard.read(from: .general), into: directory, move: false, destinationPane: c.pane)
             }
         }),
-        .init(id: "search", title: "Find Files…", section: .navigation, shortcuts: [.init("f")], menu: .edit,
+        .init(id: "search", title: L10n.text("Find Files…"), section: .navigation, shortcuts: [.init("f")], menu: .edit,
               requirement: .directory(.list), run: { $0.app.activateSearch() }),
-        .init(id: "stopSearch", title: "Stop Search", section: .navigation,
+        .init(id: "stopSearch", title: L10n.text("Stop Search"), section: .navigation,
               shortcuts: [.init(.escape, [], scope: .pane, keyCodes: [53])], menu: .edit,
               isEnabled: { $0.pane.canStopSearch && !$0.app.showShortcuts && !$0.app.showSearchOptions },
               run: { $0.pane.stopSearch() }),
-        .init(id: "clearSearch", title: "Clear Search", section: .navigation, menu: .edit,
+        .init(id: "clearSearch", title: L10n.text("Clear Search"), section: .navigation, menu: .edit,
               isEnabled: { $0.pane.canClearSearch }, run: { $0.pane.clearSearch() }),
-        .init(id: "rename", title: "Rename…", section: .files,
+        .init(id: "rename", title: L10n.text("Rename…"), section: .files,
               shortcuts: [.init(.f2, []), .init(.return, [], scope: .pane, keyCodes: [36, 76])], menu: .edit, group: 1,
-              toolbar: .init("rename", "pencil", title: "Rename"), requirement: .selection(.rename),
+              toolbar: .init("rename", "pencil", title: L10n.text("Rename")), requirement: .selection(.rename),
               isEnabled: { $0.urls.count == 1 || $0.urls.allSatisfy(\.isFileURL) }, run: {
             $0.app.beginRename($0.urls, in: $0.pane)
         }),
-        .init(id: "duplicate", title: "Duplicate", section: .files, shortcuts: [.init("d")], menu: .edit, group: 1,
+        .init(id: "duplicate", title: L10n.text("Duplicate"), section: .files, shortcuts: [.init("d")], menu: .edit, group: 1,
               toolbar: .init("duplicate", "plus.square.on.square"), requirement: .duplicate, run: { $0.app.duplicate($0.urls) }),
-        .init(id: "trash", title: "Move to Trash", section: .files, shortcuts: [.init(.delete)], menu: .edit, group: 2,
+        .init(id: "trash", title: L10n.text("Move to Trash"), section: .files, shortcuts: [.init(.delete)], menu: .edit, group: 2,
               toolbar: .init("trash", "trash"), isEnabled: { c in
             PaneCommandRequirement.selection(.trash).allows(c.app, in: c.pane, items: c.selection) ||
                 c.pane.fileSystems.canDeleteWithoutTrash(c.urls)
         }, displayTitle: { c in
-            c.pane.fileSystems.canDeleteWithoutTrash(c.urls) ? "Delete Immediately…" : "Move to Trash"
+            c.pane.fileSystems.canDeleteWithoutTrash(c.urls) ? L10n.text("Delete Immediately…") : L10n.text("Move to Trash")
         }, run: { $0.app.trash($0.urls, in: $0.pane) }),
-        .init(id: "deleteNow", title: "Delete Immediately…", section: .files, shortcuts: [.init(.delete, [.command, .option])],
+        .init(id: "deleteNow", title: L10n.text("Delete Immediately…"), section: .files, shortcuts: [.init(.delete, [.command, .option])],
               menu: .edit, group: 2, requirement: .selection(.delete), run: { $0.app.deleteImmediately($0.urls, in: $0.pane) }),
     ]
 
     private static let viewCommands: [AppCommand] = [
-        viewMode("asIcons", "As Icons", 1, "square.grid.2x2"),
-        viewMode("asList", "As List", 0, "list.bullet"),
-        viewMode("asColumns", "As Columns", 2, "rectangle.split.3x1"),
-        .init(id: "dual", title: "Dual Browser", section: .view, menu: .view, group: 1,
+        viewMode("asIcons", L10n.text("As Icons"), 1, "square.grid.2x2"),
+        viewMode("asList", L10n.text("As List"), 0, "list.bullet"),
+        viewMode("asColumns", L10n.text("As Columns"), 2, "rectangle.split.3x1"),
+        .init(id: "dual", title: L10n.text("Dual Browser"), section: .view, menu: .view, group: 1,
               toolbar: .init("dual", "rectangle.split.2x1"), state: { $0.app.dual },
-              displayTitle: { $0.app.dual ? "Show One Pane" : "Show Two Panes" }, run: { $0.app.dual.toggle() }),
-        .init(id: "swap", title: "Swap Panes", section: .view, menu: .view, group: 1,
+              displayTitle: { $0.app.dual ? L10n.text("Show One Pane") : L10n.text("Show Two Panes") }, run: { $0.app.dual.toggle() }),
+        .init(id: "swap", title: L10n.text("Swap Panes"), section: .view, menu: .view, group: 1,
               toolbar: .init("swap", "arrow.left.arrow.right"), isEnabled: { $0.app.dual }, run: { $0.app.swapPanes() }),
-        .init(id: "sidebar", title: "Sidebar", section: .view, menu: .view, group: 1,
+        .init(id: "sidebar", title: L10n.text("Sidebar"), section: .view, menu: .view, group: 1,
               state: { $0.app.sidebarVisibility != .detailOnly },
-              displayTitle: { $0.app.sidebarVisibility == .detailOnly ? "Show Sidebar" : "Hide Sidebar" }, run: {
+              displayTitle: { $0.app.sidebarVisibility == .detailOnly ? L10n.text("Show Sidebar") : L10n.text("Hide Sidebar") }, run: {
             $0.app.sidebarVisibility = $0.app.sidebarVisibility == .detailOnly ? .all : .detailOnly
         }),
-        .init(id: "toggleInfoPanel", title: "Info Panel", section: .view,
+        .init(id: "toggleInfoPanel", title: L10n.text("Info Panel"), section: .view,
               shortcuts: [.init("i", [.command, .option])], menu: .view, group: 1,
               toolbar: .init("info", "info.circle"), state: { $0.app.showInfo },
-              displayTitle: { $0.app.showInfo ? "Hide Info Panel" : "Show Info Panel" }, run: { $0.app.showInfo.toggle() }),
-        .init(id: "transfers", title: "Transfers", section: .view, menu: .view, group: 1,
+              displayTitle: { $0.app.showInfo ? L10n.text("Hide Info Panel") : L10n.text("Show Info Panel") }, run: { $0.app.showInfo.toggle() }),
+        .init(id: "transfers", title: L10n.text("Transfers"), section: .view, menu: .view, group: 1,
               isEnabled: { $0.app.transfers.canShowDetails }, state: { $0.app.showTransfers }, run: { $0.app.showTransfers.toggle() }),
-        .init(id: "reload", title: "Reload", section: .view, shortcuts: [.init("r", [.command, .option])], menu: .view, group: 2,
+        .init(id: "reload", title: L10n.text("Reload"), section: .view, shortcuts: [.init("r", [.command, .option])], menu: .view, group: 2,
               toolbar: .init("reload", "arrow.clockwise"), run: { $0.app.reloadActivePane() }),
-        .init(id: "sortBy", title: "Sort by", section: .view, menu: .view, group: 2, inPalette: false,
+        .init(id: "sortBy", title: L10n.text("Sort by"), section: .view, menu: .view, group: 2, inPalette: false,
               inShortcuts: false, isEnabled: { c in
                   c.pane.location is NetworkPane || c.pane.viewMode != 2 || c.pane.fileContent != .folder
               }, run: { c in
@@ -357,68 +359,68 @@ struct AppCommand: Identifiable {
                 c.pane.sortOrder = [FileTableView.Coordinator.comparator(for: column, ascending: ascending)]
             }
         }),
-        fileViewOption("foldersFirst", "Keep Folders on Top", \.foldersFirst, group: 2),
-        .init(id: "hidden", title: "Hidden Files", section: .view, shortcuts: [.init(".", [.command, .shift])], menu: .view, group: 3,
+        fileViewOption("foldersFirst", L10n.text("Keep Folders on Top"), \.foldersFirst, group: 2),
+        .init(id: "hidden", title: L10n.text("Hidden Files"), section: .view, shortcuts: [.init(".", [.command, .shift])], menu: .view, group: 3,
               toolbar: .init("hidden", "eye.slash"), requirement: .directory(.list), state: { $0.pane.showHidden },
-              displayTitle: { $0.pane.showHidden ? "Hide Hidden Files" : "Show Hidden Files" }, run: { $0.pane.toggleHidden() }),
-        fileViewOption("showExtensions", "Show File Extensions", \.showExtensions, hideTitle: "Hide File Extensions"),
-        fileViewOption("iconPreviews", "Show Icon Previews", \.iconPreviews, hideTitle: "Hide Icon Previews"),
-        fileViewOption("calculateAllFolderSizes", "Calculate All Folder Sizes", \.calculateAllFolderSizes),
-        .init(id: "customizeToolbar", title: "Customize Toolbar…", section: .view, menu: .view, group: 4, run: { $0.app.showCustomize = true }),
-        .init(id: "restoreToolbar", title: "Restore Toolbar Defaults", section: .view, menu: .view, group: 4, run: { $0.app.toolbarModel.restoreDefaults() }),
-        .init(id: "toolbarLabels", title: "Toolbar Labels", section: .view, inPalette: false, inShortcuts: false,
-              displayTitle: { $0.app.toolbarModel.showLabels ? "Icon Only" : "Icon and Text" }, run: {
+              displayTitle: { $0.pane.showHidden ? L10n.text("Hide Hidden Files") : L10n.text("Show Hidden Files") }, run: { $0.pane.toggleHidden() }),
+        fileViewOption("showExtensions", L10n.text("Show File Extensions"), \.showExtensions, hideTitle: L10n.text("Hide File Extensions")),
+        fileViewOption("iconPreviews", L10n.text("Show Icon Previews"), \.iconPreviews, hideTitle: L10n.text("Hide Icon Previews")),
+        fileViewOption("calculateAllFolderSizes", L10n.text("Calculate All Folder Sizes"), \.calculateAllFolderSizes),
+        .init(id: "customizeToolbar", title: L10n.text("Customize Toolbar…"), section: .view, menu: .view, group: 4, run: { $0.app.showCustomize = true }),
+        .init(id: "restoreToolbar", title: L10n.text("Restore Toolbar Defaults"), section: .view, menu: .view, group: 4, run: { $0.app.toolbarModel.restoreDefaults() }),
+        .init(id: "toolbarLabels", title: L10n.text("Toolbar Labels"), section: .view, inPalette: false, inShortcuts: false,
+              displayTitle: { $0.app.toolbarModel.showLabels ? L10n.text("Icon Only") : L10n.text("Icon and Text") }, run: {
             $0.app.toolbarModel.showLabels.toggle()
             $0.app.toolbarModel.save()
         }),
-        interfaceSize("increaseInterface", "Increase Interface Size", "+", step: 1),
-        interfaceSize("decreaseInterface", "Decrease Interface Size", "-", step: -1),
-        .init(id: "actions", title: "Actions…", section: .view, shortcuts: [.init("k")], menu: .view, group: 5, inPalette: false, run: {
+        interfaceSize("increaseInterface", L10n.text("Increase Interface Size"), "+", step: 1),
+        interfaceSize("decreaseInterface", L10n.text("Decrease Interface Size"), "-", step: -1),
+        .init(id: "actions", title: L10n.text("Actions…"), section: .view, shortcuts: [.init("k")], menu: .view, group: 5, inPalette: false, run: {
             $0.app.toggleCommandPalette(dropStackSelection: $0.dropStack)
         }),
-        .init(id: "shortcuts", title: "Keyboard Shortcuts", section: .view, shortcuts: [.init("k", [.command, .option])],
-              menu: .view, group: 5, displayTitle: { $0.app.showShortcuts ? "Hide Keyboard Shortcuts" : "Keyboard Shortcuts" }, run: { $0.app.showShortcuts.toggle() }),
+        .init(id: "shortcuts", title: L10n.text("Keyboard Shortcuts"), section: .view, shortcuts: [.init("k", [.command, .option])],
+              menu: .view, group: 5, displayTitle: { $0.app.showShortcuts ? L10n.text("Hide Keyboard Shortcuts") : L10n.text("Keyboard Shortcuts") }, run: { $0.app.showShortcuts.toggle() }),
     ]
 
     private static let navigationCommands: [AppCommand] = [
-        .init(id: "back", title: "Back", section: .navigation, shortcuts: [.init(.leftArrow), .init("[", scope: .window)],
+        .init(id: "back", title: L10n.text("Back"), section: .navigation, shortcuts: [.init(.leftArrow), .init("[", scope: .window)],
               menu: .go, isEnabled: { $0.pane.canGoBack }, run: { $0.pane.goBack() }),
-        .init(id: "forward", title: "Forward", section: .navigation, shortcuts: [.init(.rightArrow), .init("]", scope: .window)],
+        .init(id: "forward", title: L10n.text("Forward"), section: .navigation, shortcuts: [.init(.rightArrow), .init("]", scope: .window)],
               menu: .go, isEnabled: { $0.pane.canGoForward }, run: { $0.pane.goForward() }),
-        .init(id: "enclosing", title: "Enclosing Folder", section: .navigation, shortcuts: [.init(.upArrow)], menu: .go,
+        .init(id: "enclosing", title: L10n.text("Enclosing Folder"), section: .navigation, shortcuts: [.init(.upArrow)], menu: .go,
               toolbar: .init("enclosing", "chevron.up"), allowsBareBackspaceInPane: true,
               isEnabled: { $0.pane.canGoUp }, run: { $0.pane.goUp() }),
-        .init(id: "goToFolder", title: "Go to…", section: .navigation, shortcuts: [.init("g", [.command, .shift])],
-              menu: .go, group: 1, toolbar: .init("connect", "arrow.right.circle", title: "Go to"), run: { $0.app.openGoTo() }),
-        .init(id: "connectToServer", title: "Connect to…", section: .navigation,
+        .init(id: "goToFolder", title: L10n.text("Go to…"), section: .navigation, shortcuts: [.init("g", [.command, .shift])],
+              menu: .go, group: 1, toolbar: .init("connect", "arrow.right.circle", title: L10n.text("Go to")), run: { $0.app.openGoTo() }),
+        .init(id: "connectToServer", title: L10n.text("Connect to…"), section: .navigation,
               shortcuts: [.init(.return, [], scope: .network, keyCodes: [36, 76])], menu: .go, group: 1,
               isEnabled: { c in
                   guard let server = c.server else { return true }
                   guard let location = c.pane.location as? NetworkPane else { return false }
                   return location.browser.connecting == nil && location.browser.servers.contains { $0.id == server.id }
               },
-              displayTitle: { $0.server == nil ? "Connect to…" : "Connect" }, run: { c in
+              displayTitle: { $0.server == nil ? L10n.text("Connect to…") : L10n.text("Connect") }, run: { c in
             if let server = c.server, let location = c.pane.location as? NetworkPane {
                 location.viewState.selectedID = server.id
                 c.app.connect(.server(server), in: c.pane)
             } else { c.app.openConnect() }
         }),
-        .init(id: "switchPane", title: "Switch Pane", section: .navigation, shortcuts: [.init(.tab, [], scope: .pane, keyCodes: [48])],
+        .init(id: "switchPane", title: L10n.text("Switch Pane"), section: .navigation, shortcuts: [.init(.tab, [], scope: .pane, keyCodes: [48])],
               isEnabled: { $0.app.dual }, run: { _ = $0.app.focusOtherPane(from: $0.pane) }),
-        .init(id: "focusLeftPane", title: "Focus Left Pane", section: .navigation, menu: .go, group: 2, run: { context in
+        .init(id: "focusLeftPane", title: L10n.text("Focus Left Pane"), section: .navigation, menu: .go, group: 2, run: { context in
             context.app.focusContent(of: context.app.groups[0].current)
         }),
-        .init(id: "focusRightPane", title: "Focus Right Pane", section: .navigation, menu: .go, group: 2,
+        .init(id: "focusRightPane", title: L10n.text("Focus Right Pane"), section: .navigation, menu: .go, group: 2,
               isEnabled: { $0.app.dual }, run: { context in
             context.app.focusContent(of: context.app.groups[1].current)
         }),
-        .init(id: "focusDropStack", title: "Focus Drop Stack", section: .navigation,
+        .init(id: "focusDropStack", title: L10n.text("Focus Drop Stack"), section: .navigation,
               shortcuts: [.init(.tab, [.shift], scope: .pane, keyCodes: [48])],
               isEnabled: { $0.app.isDropStackVisible() }, run: { _ = $0.app.focusDropStack(from: $0.pane) }),
-        .init(id: "focusActivePane", title: "Focus File Pane", section: .navigation,
+        .init(id: "focusActivePane", title: L10n.text("Focus File Pane"), section: .navigation,
               shortcuts: [.init(.tab, [], scope: .dropStack, keyCodes: [48])],
               inPalette: false, isEnabled: { $0.app.canFocusContent(of: $0.app.active) }, run: { _ = $0.app.focusActivePane() }),
-        .init(id: "closeOverlay", title: "Close Overlay", section: .window, shortcuts: [.init(.escape, [], scope: .window)],
+        .init(id: "closeOverlay", title: L10n.text("Close Overlay"), section: .window, shortcuts: [.init(.escape, [], scope: .window)],
               inPalette: false, inShortcuts: false, isEnabled: {
                   let app = $0.app
                   return app.showTransfers || app.showPalette || app.showGoTo || app.showShortcuts || app.showSearchOptions
@@ -432,96 +434,96 @@ struct AppCommand: Identifiable {
     ]
 
     private static let toolCommands: [AppCommand] = [
-        .init(id: "copyTo", title: "Copy to…", section: .files, menu: .tools,
+        .init(id: "copyTo", title: L10n.text("Copy to…"), section: .files, menu: .tools,
               requirement: .chooseTransfer(move: false), run: { $0.app.chooseFolderAndTransfer($0.urls, move: false) }),
-        .init(id: "moveTo", title: "Move to…", section: .files, menu: .tools,
+        .init(id: "moveTo", title: L10n.text("Move to…"), section: .files, menu: .tools,
               requirement: .chooseTransfer(move: true), run: { $0.app.chooseFolderAndTransfer($0.urls, move: true) }),
-        .init(id: "copyToPane", title: "Copy to Pane", section: .files, shortcuts: [.init(.f5, [])], menu: .tools,
-              toolbar: .init("copy", "doc.on.doc", title: "Copy"), isEnabled: { $0.canTransfer(move: false) },
-              displayTitle: { $0.dropStack == nil ? "Copy to Other Pane" : "Copy into Active Pane" }, run: { $0.transfer(move: false) }),
-        .init(id: "moveToPane", title: "Move to Pane", section: .files, shortcuts: [.init(.f6, [])], menu: .tools,
-              toolbar: .init("move", "arrow.right.doc.on.clipboard", title: "Move"), isEnabled: { $0.canTransfer(move: true) },
-              displayTitle: { $0.dropStack == nil ? "Move to Other Pane" : "Move into Active Pane" }, run: { $0.transfer(move: true) }),
-        .init(id: "addToDropStack", title: "Add to Drop Stack", section: .files, shortcuts: [.init(.f9, [])],
+        .init(id: "copyToPane", title: L10n.text("Copy to Pane"), section: .files, shortcuts: [.init(.f5, [])], menu: .tools,
+              toolbar: .init("copy", "doc.on.doc", title: L10n.text("Copy")), isEnabled: { $0.canTransfer(move: false) },
+              displayTitle: { $0.dropStack == nil ? L10n.text("Copy to Other Pane") : L10n.text("Copy into Active Pane") }, run: { $0.transfer(move: false) }),
+        .init(id: "moveToPane", title: L10n.text("Move to Pane"), section: .files, shortcuts: [.init(.f6, [])], menu: .tools,
+              toolbar: .init("move", "arrow.right.doc.on.clipboard", title: L10n.text("Move")), isEnabled: { $0.canTransfer(move: true) },
+              displayTitle: { $0.dropStack == nil ? L10n.text("Move to Other Pane") : L10n.text("Move into Active Pane") }, run: { $0.transfer(move: true) }),
+        .init(id: "addToDropStack", title: L10n.text("Add to Drop Stack"), section: .files, shortcuts: [.init(.f9, [])],
               menu: .tools, requirement: .localSelection, isEnabled: { $0.app.isDropStackVisible() }, run: {
             $0.app.addToDropStack($0.urls.sorted { $0.path < $1.path })
         }),
-        .init(id: "removeFromDropStack", title: "Remove from Drop Stack", section: .files,
+        .init(id: "removeFromDropStack", title: L10n.text("Remove from Drop Stack"), section: .files,
               shortcuts: [.init(.delete, [], scope: .dropStack, keyCodes: [51]), .init(.deleteForward, [], scope: .dropStack, keyCodes: [117])],
               inPalette: false, isEnabled: { $0.dropStack?.isEmpty == false }, run: { c in
             let removed = Set(c.dropStack ?? [])
             c.app.dropStack.removeAll { removed.contains($0) }
         }),
-        .init(id: "compress", title: "Compress", section: .tools, menu: .tools, group: 1,
+        .init(id: "compress", title: L10n.text("Compress"), section: .tools, menu: .tools, group: 1,
               toolbar: .init("compress", "arrow.down.right.and.arrow.up.left"), requirement: .archiveOutput(.createFile), run: { $0.app.compress($0.urls) }),
-        .init(id: "decompress", title: "Decompress", section: .tools, menu: .tools, group: 1,
+        .init(id: "decompress", title: L10n.text("Decompress"), section: .tools, menu: .tools, group: 1,
               toolbar: .init("decompress", "arrow.up.left.and.arrow.down.right"), requirement: .archiveOutput(.createDirectory),
               isEnabled: { $0.urls.contains(where: FileTools.isArchive) }, run: { $0.app.decompress($0.urls) }),
-        .init(id: "archiveProject", title: "Archive Project…", section: .tools, menu: .tools, group: 1,
+        .init(id: "archiveProject", title: L10n.text("Archive Project…"), section: .tools, menu: .tools, group: 1,
               requirement: .localSelection, isEnabled: { $0.items.count == 1 && $0.items.first?.isDirectory == true }, run: {
             $0.app.archiveFolder = $0.items.first?.url
         }),
-        .init(id: "rotateLeft", title: "Rotate Left", section: .tools, menu: .tools, group: 2,
+        .init(id: "rotateLeft", title: L10n.text("Rotate Left"), section: .tools, menu: .tools, group: 2,
               requirement: .localSelection, isEnabled: image, run: { $0.app.rotateImages($0.urls, degrees: 270) }),
-        .init(id: "rotateRight", title: "Rotate Right", section: .tools, menu: .tools, group: 2,
+        .init(id: "rotateRight", title: L10n.text("Rotate Right"), section: .tools, menu: .tools, group: 2,
               requirement: .localSelection, isEnabled: image, run: { $0.app.rotateImages($0.urls, degrees: 90) }),
-        .init(id: "convert", title: "Convert Image…", section: .tools, menu: .tools, group: 2,
-              toolbar: .init("convert", "arrow.triangle.2.circlepath", title: "Convert"),
+        .init(id: "convert", title: L10n.text("Convert Image…"), section: .tools, menu: .tools, group: 2,
+              toolbar: .init("convert", "arrow.triangle.2.circlepath", title: L10n.text("Convert")),
               requirement: .localSelection, isEnabled: image, run: { $0.app.convertURLs = $0.urls.filter { FileTools.isImage($0) } }),
         conversion("toPNG", "PNG", "png"),
         conversion("toJPEG", "JPEG", "jpg"),
         conversion("toHEIC", "HEIC", "heic"),
         conversion("toTIFF", "TIFF", "tiff"),
         conversion("toWebP", "WebP", "webp"),
-        .init(id: "optimize", title: "Optimize Images…", section: .tools, menu: .tools, group: 2,
-              toolbar: .init("optimize", "photo", title: "Optimize"), requirement: .localSelection,
+        .init(id: "optimize", title: L10n.text("Optimize Images…"), section: .tools, menu: .tools, group: 2,
+              toolbar: .init("optimize", "photo", title: L10n.text("Optimize")), requirement: .localSelection,
               isEnabled: image, run: { $0.app.optimizeImages($0.urls) }),
-        .init(id: "stripMeta", title: "Strip Metadata", section: .tools, menu: .tools, group: 2,
+        .init(id: "stripMeta", title: L10n.text("Strip Metadata"), section: .tools, menu: .tools, group: 2,
               toolbar: .init("stripMeta", "eraser"), requirement: .localSelection, isEnabled: image, run: { $0.app.stripMetadata($0.urls) }),
-        .init(id: "dupes", title: "Find Duplicates…", section: .tools, menu: .tools, group: 3,
+        .init(id: "dupes", title: L10n.text("Find Duplicates…"), section: .tools, menu: .tools, group: 3,
               requirement: .localDirectory, run: { $0.app.findDuplicates() }),
-        .init(id: "largeFiles", title: "Large Files…", section: .tools, menu: .tools, group: 3,
+        .init(id: "largeFiles", title: L10n.text("Large Files…"), section: .tools, menu: .tools, group: 3,
               requirement: .localDirectory, run: { $0.app.findLargeFiles() }),
-        .init(id: "compare", title: "Compare Folders…", section: .tools, menu: .tools, group: 3,
+        .init(id: "compare", title: L10n.text("Compare Folders…"), section: .tools, menu: .tools, group: 3,
               requirement: .localDirectories, run: { $0.app.compareFolders() }),
-        .init(id: "sync", title: "Synchronize…", section: .tools, menu: .tools, group: 3,
+        .init(id: "sync", title: L10n.text("Synchronize…"), section: .tools, menu: .tools, group: 3,
               requirement: .localSyncDirectories, run: { $0.app.synchronize() }),
-        .init(id: "touch", title: "Touch", section: .files, toolbar: .init("touch", "clock"),
+        .init(id: "touch", title: L10n.text("Touch"), section: .files, toolbar: .init("touch", "clock"),
               requirement: .localSelection, run: { $0.app.touch($0.urls) }),
-        .init(id: "airdrop", title: "AirDrop", section: .files, toolbar: .init("airdrop", "airplayaudio"),
+        .init(id: "airdrop", title: L10n.text("AirDrop"), section: .files, toolbar: .init("airdrop", "airplayaudio"),
               requirement: .localSelection, run: { $0.app.airDrop($0.urls) }),
-        .init(id: "favorites", title: "Add to Favorites", section: .files,
+        .init(id: "favorites", title: L10n.text("Add to Favorites"), section: .files,
               isEnabled: { c in c.items.contains(where: c.app.canFavorite) }, run: { c in
             c.app.addFavorites(c.items.filter(c.app.canFavorite).map(\.url), in: c.pane)
         }),
-        .init(id: "newConnection", title: "New Connection…", section: .navigation, menu: .go, group: 1,
+        .init(id: "newConnection", title: L10n.text("New Connection…"), section: .navigation, menu: .go, group: 1,
               run: { $0.app.showConnectionForm(in: $0.pane) }),
-        .init(id: "saveConnection", title: "Save Connection…", section: .navigation, menu: .go, group: 1,
+        .init(id: "saveConnection", title: L10n.text("Save Connection…"), section: .navigation, menu: .go, group: 1,
               isEnabled: { $0.app.canSaveConnection(in: $0.pane) }, run: { $0.app.saveCurrentConnection(in: $0.pane) }),
-        .init(id: "showInFolder", title: "Show in Folder", section: .navigation, inPalette: false, inShortcuts: false,
+        .init(id: "showInFolder", title: L10n.text("Show in Folder"), section: .navigation, inPalette: false, inShortcuts: false,
               isEnabled: { $0.items.count == 1 && ($0.pane.searchActive || $0.pane.tagFilter != nil) }, run: { c in
             if let url = c.items.first?.url {
                 c.pane.filter = ""
                 c.pane.navigate(to: url.deletingLastPathComponent(), selecting: url)
             }
         }),
-        .init(id: "openInNewTab", title: "Open in New Tab", section: .navigation, inPalette: false, inShortcuts: false,
+        .init(id: "openInNewTab", title: L10n.text("Open in New Tab"), section: .navigation, inPalette: false, inShortcuts: false,
               isEnabled: { c in c.targetURL.map { c.pane.fileSystems.allows(.list, at: $0) } == true }, run: { c in
             if let url = c.targetURL, let group = c.app.groups.first(where: { $0.current === c.pane }) {
                 group.newTab(at: url)
             }
         }),
-        .init(id: "openInOtherPane", title: "Open in Other Pane", section: .navigation, inPalette: false, inShortcuts: false,
+        .init(id: "openInOtherPane", title: L10n.text("Open in Other Pane"), section: .navigation, inPalette: false, inShortcuts: false,
               isEnabled: { c in c.app.dual && c.targetURL.map { c.pane.fileSystems.allows(.list, at: $0) } == true }, run: { c in
             if let url = c.targetURL {
                 c.app.groups.first { $0.current !== c.pane }?.current.navigate(to: url)
             }
         }),
-        .init(id: "eject", title: "Eject", section: .files, inPalette: false, inShortcuts: false,
+        .init(id: "eject", title: L10n.text("Eject"), section: .files, inPalette: false, inShortcuts: false,
               isEnabled: { $0.targetURL?.isFileURL == true }, run: { c in
             if let url = c.targetURL { c.app.eject(url) }
         }),
-        .init(id: "share", title: "Share", section: .files, inPalette: false,
+        .init(id: "share", title: L10n.text("Share"), section: .files, inPalette: false,
               requirement: .localSelection, run: { c in
             if let name = sharingServices.first(where: { $0.rawValue == c.text }),
                let service = NSSharingService(named: name) {
@@ -529,25 +531,25 @@ struct AppCommand: Identifiable {
                 if service.canPerform(withItems: urls) { service.perform(withItems: urls) }
             }
         }),
-        .init(id: "newTag", title: "New Tag…", section: .files, inPalette: false, inShortcuts: false,
+        .init(id: "newTag", title: L10n.text("New Tag…"), section: .files, inPalette: false, inShortcuts: false,
               requirement: .selection(.write), run: { $0.app.newTag(for: $0.urls) }),
-        .init(id: "removeTags", title: "Remove All Tags", section: .files, inPalette: false, inShortcuts: false,
+        .init(id: "removeTags", title: L10n.text("Remove All Tags"), section: .files, inPalette: false, inShortcuts: false,
               requirement: .selection(.write), run: { $0.app.removeAllTags($0.urls) }),
-        .init(id: "showSavedSearch", title: "Open Saved Search", section: .navigation, inPalette: false, inShortcuts: false,
+        .init(id: "showSavedSearch", title: L10n.text("Open Saved Search"), section: .navigation, inPalette: false, inShortcuts: false,
               isEnabled: { $0.savedSearch != nil }, run: { c in
             if let search = c.savedSearch {
                 if c.pane.savedSearchID == search.id { c.pane.clearTag(); c.pane.load() }
                 else { c.pane.showSaved(search) }
             }
         }),
-        .init(id: "browseTag", title: "Browse Tag", section: .navigation, inPalette: false, inShortcuts: false,
+        .init(id: "browseTag", title: L10n.text("Browse Tag"), section: .navigation, inPalette: false, inShortcuts: false,
               isEnabled: { $0.text != nil }, run: { c in
             if let tag = c.text {
                 if c.pane.tagFilter == tag && c.pane.savedSearchID == nil { c.pane.clearTag(); c.pane.load() }
                 else { c.pane.showTag(tag) }
             }
         }),
-        .init(id: "sidebarSection", title: "Sidebar Section", section: .view, inPalette: false, inShortcuts: false,
+        .init(id: "sidebarSection", title: L10n.text("Sidebar Section"), section: .view, inPalette: false, inShortcuts: false,
               isEnabled: { $0.text != nil }, run: { c in
             guard let section = c.text, let hidden = c.flag else { return }
             let raw = UserDefaults.standard.string(forKey: "hiddenSidebarSections") ?? ""
@@ -555,7 +557,7 @@ struct AppCommand: Identifiable {
             if hidden { sections.insert(section) } else { sections.remove(section) }
             UserDefaults.standard.set(sections.sorted().joined(separator: ","), forKey: "hiddenSidebarSections")
         }),
-        .init(id: "fileColumn", title: "File List Column", section: .view, inPalette: false, inShortcuts: false,
+        .init(id: "fileColumn", title: L10n.text("File List Column"), section: .view, inPalette: false, inShortcuts: false,
               isEnabled: { $0.text != nil }, run: { c in
             guard let id = c.text else { return }
             var visible = FileTableView.Coordinator.visibleColumns()
@@ -565,41 +567,41 @@ struct AppCommand: Identifiable {
     ]
 
     private static let contextualCommands: [AppCommand] = [
-        .init(id: "removeFavorite", title: "Remove from Favorites", section: .navigation, inPalette: false, inShortcuts: false,
+        .init(id: "removeFavorite", title: L10n.text("Remove from Favorites"), section: .navigation, inPalette: false, inShortcuts: false,
               isEnabled: { $0.targetURL != nil }, run: { c in
             if let url = c.targetURL { c.app.favorites.remove(url) }
         }),
-        .init(id: "editSavedSearch", title: "Edit…", section: .navigation, inPalette: false, inShortcuts: false,
+        .init(id: "editSavedSearch", title: L10n.text("Edit…"), section: .navigation, inPalette: false, inShortcuts: false,
               isEnabled: { $0.savedSearch != nil }, run: { $0.app.savedSearchDialog = $0.savedSearch }),
-        .init(id: "removeSavedSearch", title: "Remove from Sidebar", section: .navigation, inPalette: false, inShortcuts: false,
+        .init(id: "removeSavedSearch", title: L10n.text("Remove from Sidebar"), section: .navigation, inPalette: false, inShortcuts: false,
               isEnabled: { $0.savedSearch != nil }, run: { c in
             if let search = c.savedSearch {
                 if c.pane.savedSearchID == search.id { c.pane.clearTag(); c.pane.load() }
                 SavedSearchStore.shared.remove(search.id)
             }
         }),
-        .init(id: "removeSidebarTag", title: "Remove from Sidebar", section: .navigation, inPalette: false, inShortcuts: false,
+        .init(id: "removeSidebarTag", title: L10n.text("Remove from Sidebar"), section: .navigation, inPalette: false, inShortcuts: false,
               isEnabled: { $0.text != nil }, run: { c in if let tag = c.text { TagStore.shared.remove(tag) } }),
-        .init(id: "removeSearchSuggestion", title: "Remove from Search History", section: .navigation, inPalette: false, inShortcuts: false,
+        .init(id: "removeSearchSuggestion", title: L10n.text("Remove from Search History"), section: .navigation, inPalette: false, inShortcuts: false,
               isEnabled: { $0.searchSuggestion?.isRecent == true }, run: { c in
             if let suggestion = c.searchSuggestion { SearchHistory.remove(suggestion) }
         }),
-        .init(id: "sidebarSettings", title: "Sidebar Settings…", section: .view, inPalette: false, inShortcuts: false, run: {
+        .init(id: "sidebarSettings", title: L10n.text("Sidebar Settings…"), section: .view, inPalette: false, inShortcuts: false, run: {
             $0.app.settingsPage = SettingsPage.window
             $0.app.showSettings = true
         }),
-        .init(id: "clearDropStack", title: "Clear Drop Stack", section: .files, inShortcuts: false,
+        .init(id: "clearDropStack", title: L10n.text("Clear Drop Stack"), section: .files, inShortcuts: false,
               isEnabled: { !$0.app.dropStack.isEmpty }, run: { $0.app.dropStack.removeAll() }),
-        .init(id: "browseNetwork", title: "Browse Network", section: .navigation, menu: .go, group: 1, run: {
+        .init(id: "browseNetwork", title: L10n.text("Browse Network"), section: .navigation, menu: .go, group: 1, run: {
             if !($0.pane.location is NetworkPane) { $0.pane.openLocation(NetworkPane(browser: $0.app.network)) }
         }),
-        .init(id: "savedSearch", title: "New Saved Search…", section: .navigation, requirement: .localDirectory, run: { $0.app.openNewSavedSearch() }),
-        .init(id: "askAI", title: "Search with AI", section: .navigation, inPalette: false, inShortcuts: false,
+        .init(id: "savedSearch", title: L10n.text("New Saved Search…"), section: .navigation, requirement: .localDirectory, run: { $0.app.openNewSavedSearch() }),
+        .init(id: "askAI", title: L10n.text("Search with AI"), section: .navigation, inPalette: false, inShortcuts: false,
               requirement: .localDirectory, run: { c in
             if let text = c.text { c.pane.askAI(text) }
         }),
-        .init(id: "settings", title: "Settings…", section: .window, shortcuts: [.init(",")], menu: .settings,
-              toolbar: .init("customize", "gearshape", title: "Settings"), run: { $0.app.showSettings = true })
+        .init(id: "settings", title: L10n.text("Settings…"), section: .window, shortcuts: [.init(",")], menu: .settings,
+              toolbar: .init("customize", "gearshape", title: L10n.text("Settings")), run: { $0.app.showSettings = true })
     ]
 
     static let sharingServices: [NSSharingService.Name] = [.sendViaAirDrop, .composeEmail, .composeMessage]
@@ -609,7 +611,7 @@ struct AppCommand: Identifiable {
     static let conversions = ["toPNG", "toJPEG", "toHEIC", "toTIFF", "toWebP"].map { CommandCatalog[$0] }
 
     static subscript(id: String) -> AppCommand {
-        guard let command = byID[id] else { preconditionFailure("Unknown Filetor command: \(id)") }
+        guard let command = byID[id] else { preconditionFailure(L10n.format("Unknown Filetor command: %@", "\(id)")) }
         return command
     }
 
@@ -623,8 +625,8 @@ struct AppCommand: Identifiable {
     }
 
     private static func conversion(_ id: String, _ format: String, _ ext: String) -> AppCommand {
-        .init(id: id, title: "Convert Image to \(format)", section: .tools, isMenuSubcommand: true, requirement: .localSelection,
-              isEnabled: { image($0) && (format != "WebP" || FileTools.canWriteWebP) }, run: {
+        .init(id: id, title: L10n.format("Convert Image to %@", format), section: .tools, isMenuSubcommand: true, requirement: .localSelection,
+              isEnabled: { image($0) && (ext != "webp" || FileTools.canWriteWebP) }, contextMenuTitle: format, run: {
             $0.app.convertImages($0.urls, format: format.lowercased(), ext: ext)
         })
     }

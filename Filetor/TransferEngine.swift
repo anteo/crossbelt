@@ -265,11 +265,11 @@ nonisolated final class TransferEngine: @unchecked Sendable {
         if ns.domain == NSPOSIXErrorDomain {
             switch Int32(ns.code) {
             case ENOTCONN, EHOSTDOWN, EHOSTUNREACH, ENETDOWN, ENETUNREACH, ETIMEDOUT, ECONNRESET, ECONNABORTED, ESTALE:
-                return "The connection to the disk was lost"
+                return L10n.text("The connection to the disk was lost")
             case ENOSPC:
-                return "Not enough free space on the destination"
+                return L10n.text("Not enough free space on the destination")
             case EACCES, EPERM:
-                return "No permission to write to the destination"
+                return L10n.text("No permission to write to the destination")
             default:
                 break
             }
@@ -284,7 +284,7 @@ nonisolated final class TransferEngine: @unchecked Sendable {
         guard !workspace.isInsideServiceDirectory(src), !workspace.isInsideServiceDirectory(dstDir),
               !move || !workspace.containsPrimaryServiceDirectory(src) else {
             throw NSError(domain: "Filetor.Transfer", code: 2,
-                          userInfo: [NSLocalizedDescriptionKey: "Filetor+'s service files cannot be transferred."])
+                          userInfo: [NSLocalizedDescriptionKey: L10n.text("Filetor+'s service files cannot be transferred.")])
         }
         let name = src.lastPathComponent
         control.setName(name)
@@ -292,7 +292,7 @@ nonisolated final class TransferEngine: @unchecked Sendable {
 
         if dstDir.standardizedFileURL.path.hasPrefix(src.standardizedFileURL.path + "/") {
             throw NSError(domain: "Filetor", code: 1,
-                          userInfo: [NSLocalizedDescriptionKey: "A folder cannot be copied into itself."])
+                          userInfo: [NSLocalizedDescriptionKey: L10n.text("A folder cannot be copied into itself.")])
         }
 
         var replacing: FileObjectIdentity?
@@ -393,7 +393,7 @@ nonisolated final class TransferEngine: @unchecked Sendable {
         try fm.removeItem(at: dst)
         do { try doTransfer(src, to: dst) }
         catch {
-            throw PartialTransferError(message: "The previous item at \(dst.path) was removed, but replacement did not finish. \(error.localizedDescription)")
+            throw PartialTransferError(message: L10n.format("The previous item at %@ was removed, but replacement did not finish. %@", "\(dst.path)", "\(error.localizedDescription)"))
         }
     }
 
@@ -414,7 +414,7 @@ nonisolated final class TransferEngine: @unchecked Sendable {
               !move || !workspace.containsPrimaryServiceDirectory(src) else { throw CocoaError(.featureUnsupported) }
         if let source = FileObjectIdentity(at: src), source == FileObjectIdentity(at: dst) {
             throw NSError(domain: "Filetor.Transfer", code: 1, userInfo: [
-                NSLocalizedDescriptionKey: "The source and destination refer to the same item."
+                NSLocalizedDescriptionKey: L10n.text("The source and destination refer to the same item.")
             ])
         }
         let dstFolder = dst.deletingLastPathComponent()
@@ -497,7 +497,7 @@ nonisolated final class TransferEngine: @unchecked Sendable {
             }
         } catch {
             let failure = operation.rollback(error)
-            throw PartialTransferError(message: "Copied to \(dst.path). Could not remove the source. \(failure.localizedDescription)")
+            throw PartialTransferError(message: L10n.format("Copied to %@. Could not remove the source. %@", "\(dst.path)", "\(failure.localizedDescription)"))
         }
     }
 
@@ -527,8 +527,8 @@ nonisolated final class TransferEngine: @unchecked Sendable {
         do {
             try FileManager.default.removeItem(at: retiredSource)
         } catch {
-            var message = "Moved to \(dst.path). Could not remove the temporary source at \(retiredSource.path). \(error.localizedDescription)"
-            if let backup { message += " The replaced item is backed up at \(backup.path)." }
+            var message = L10n.format("Moved to %@. Could not remove the temporary source at %@. %@", "\(dst.path)", "\(retiredSource.path)", "\(error.localizedDescription)")
+            if let backup { message += L10n.format(" The replaced item is backed up at %@.", "\(backup.path)") }
             throw PartialTransferError(message: message)
         }
     }

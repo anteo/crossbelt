@@ -43,12 +43,12 @@ extension CommandCatalog {
             return folder(url)
         }
         return [
-            DynamicGroup(title: "Favorites", menu: .go, commands: favorites),
-            DynamicGroup(title: "Connections", menu: .go, commands: app.connections.items.map(connection)),
-            DynamicGroup(title: "Recent Folders", menu: .go, commands: recent),
-            DynamicGroup(title: "Folder Shortcuts", menu: .go, commands: retained),
-            DynamicGroup(title: "Saved Searches", menu: .go, commands: SavedSearchStore.shared.items.map(savedSearch)),
-            DynamicGroup(title: "Toggle Tag", menu: .edit, commands: TagStore.shared.all.map(tag))
+            DynamicGroup(title: L10n.text("Favorites"), menu: .go, commands: favorites),
+            DynamicGroup(title: L10n.text("Connections"), menu: .go, commands: app.connections.items.map(connection)),
+            DynamicGroup(title: L10n.text("Recent Folders"), menu: .go, commands: recent),
+            DynamicGroup(title: L10n.text("Folder Shortcuts"), menu: .go, commands: retained),
+            DynamicGroup(title: L10n.text("Saved Searches"), menu: .go, commands: SavedSearchStore.shared.items.map(savedSearch)),
+            DynamicGroup(title: L10n.text("Toggle Tag"), menu: .edit, commands: TagStore.shared.all.map(tag))
         ].filter { !$0.commands.isEmpty }
     }
 
@@ -88,7 +88,7 @@ extension CommandCatalog {
     static func savedSearch(_ search: SavedSearch) -> AppCommand {
         let id = search.id
         let store = SavedSearchStore.shared
-        let scope = search.folder.isEmpty ? "This Mac" : (search.folder as NSString).abbreviatingWithTildeInPath
+        let scope = search.folder.isEmpty ? L10n.text("This Mac") : (search.folder as NSString).abbreviatingWithTildeInPath
         return AppCommand(id: "savedSearch:" + id.uuidString, title: search.name, section: .navigation, menu: .go,
                           isEnabled: { _ in store.item(id) != nil }, shortcutDetail: scope, run: { context in
             guard let current = store.item(id) else { return }

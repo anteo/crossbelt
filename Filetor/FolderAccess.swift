@@ -65,7 +65,7 @@ struct FolderAccessBox: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             if status != .on {
-                Button("Open Privacy Settings") { FolderAccess.openPrivacySettings() }
+                Button(L10n.text("Open Privacy Settings")) { FolderAccess.openPrivacySettings() }
                     .buttonStyle(PathsButtonStyle(scale: s))
                     .padding(.top, 4 * s)
             }
@@ -77,25 +77,25 @@ struct FolderAccessBox: View {
 
     private var title: String {
         switch status {
-        case .on: return "Full Disk Access is on"
-        case .lost: return "Full Disk Access needs to be set again"
-        case .off: return "macOS asks for each folder separately"
+        case .on: return L10n.text("Full Disk Access is on")
+        case .lost: return L10n.text("Full Disk Access needs to be set again")
+        case .off: return L10n.text("macOS asks for each folder separately")
         }
     }
 
     private var detail: String {
         switch status {
-        case .on: return "Filetor+ can open all folders without asking."
-        case .lost: return "Filetor+ had Full Disk Access, but macOS drops it after an update."
-        case .off: return "Full Disk Access stops the prompts for Desktop, Documents, Downloads, external and network disks."
+        case .on: return L10n.text("Filetor+ can open all folders without asking.")
+        case .lost: return L10n.text("Filetor+ had Full Disk Access, but macOS drops it after an update.")
+        case .off: return L10n.text("Full Disk Access stops the prompts for Desktop, Documents, Downloads, external and network disks.")
         }
     }
 
     private var action: String? {
         switch status {
         case .on: return nil
-        case .lost: return "Open Privacy Settings, remove Filetor+ from the list, drag Filetor+.app in again and restart Filetor+."
-        case .off: return "Open Privacy Settings, drag Filetor+.app into the list and restart Filetor+."
+        case .lost: return L10n.text("Open Privacy Settings, remove Filetor+ from the list, drag Filetor+.app in again and restart Filetor+.")
+        case .off: return L10n.text("Open Privacy Settings, drag Filetor+.app into the list and restart Filetor+.")
         }
     }
 }
@@ -108,17 +108,17 @@ struct FolderAccessPrompt: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12 * s) {
-            Text("Allow access to your folders").font(.system(size: 22 * s))
-            Text("macOS asks for permission every time Filetor+ opens Desktop, Documents, Downloads, an external disk or a network disk.")
-            Text("To stop the prompts, add Filetor+ to **Full Disk Access**: click Open Privacy Settings, drag Filetor+.app into the list and restart Filetor+.")
-            Text("Filetor+ does not send anything anywhere. You can change this later in Settings, under Folder access.")
+            Text(L10n.text("Allow access to your folders")).font(.system(size: 22 * s))
+            Text(L10n.text("macOS asks for permission every time Filetor+ opens Desktop, Documents, Downloads, an external disk or a network disk."))
+            Text(LocalizedStringKey(L10n.text("To stop the prompts, add Filetor+ to **Full Disk Access**: click Open Privacy Settings, drag Filetor+.app into the list and restart Filetor+.")))
+            Text(L10n.text("Filetor+ does not send anything anywhere. You can change this later in Settings, under Folder access."))
                 .foregroundStyle(.secondary)
             HStack(spacing: 12) {
                 Spacer()
-                Button("Not now") { dismiss() }
+                Button(L10n.text("Not now")) { dismiss() }
                     .buttonStyle(PathsButtonStyle(scale: s))
                     .keyboardShortcut(.cancelAction)
-                Button("Open Privacy Settings") {
+                Button(L10n.text("Open Privacy Settings")) {
                     FolderAccess.openPrivacySettings()
                     dismiss()
                 }

@@ -229,13 +229,13 @@ struct SpacePreviewPanel: View {
     private var title: String { isArchive ? url.lastPathComponent : folder.lastPathComponent }
 
     private var summary: String {
-        if loading { return "Reading…" }
-        if failed { return isArchive ? "This archive could not be read." : "This folder could not be read." }
+        if loading { return L10n.text("Reading…") }
+        if failed { return isArchive ? L10n.text("This archive could not be read.") : L10n.text("This folder could not be read.") }
         if isArchive {
             let unp = ByteCountFormatter.string(fromByteCount: unpacked, countStyle: .file)
             let size = Int64((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
             let zipped = ByteCountFormatter.string(fromByteCount: size, countStyle: .file)
-            return "\(files) files, \(unp) unpacked, \(zipped) packed" + (truncated ? ". Showing the first \(ArchiveListing.rowLimit) entries" : "")
+            return L10n.format("%@ files, %@ unpacked, %@ packed", "\(files)", "\(unp)", "\(zipped)") + (truncated ? L10n.format(". Showing the first %@ entries", "\(ArchiveListing.rowLimit)") : "")
         }
         return "\(entries.count) \(entries.count == 1 ? "item" : "items")"
     }
@@ -286,13 +286,13 @@ struct SpacePreviewPanel: View {
                     }
                     .buttonStyle(.plain)
                     .foregroundStyle(Color.filetor)
-                    .help("Back")
+                    .help(L10n.text("Back"))
                 }
                 Image(nsImage: isArchive ? NSWorkspace.shared.icon(forFile: url.path) : ThemedFolderIcon.icon(forFile: folder, side: 28 * s))
                     .resizable().frame(width: 28 * s, height: 28 * s)
                 Text(title).font(.system(size: 20 * s, weight: .medium)).lineLimit(1).truncationMode(.middle)
                 if isArchive {
-                    Text("Read only")
+                    Text(L10n.text("Read only"))
                         .font(.system(size: 11.5 * s))
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 7).padding(.vertical, 1)
@@ -306,9 +306,9 @@ struct SpacePreviewPanel: View {
             if !entries.isEmpty {
                 VStack(spacing: 0) {
                     HStack(spacing: 10) {
-                        Text("Name").frame(maxWidth: .infinity, alignment: .leading)
-                        Text("Date Modified").frame(width: 120 * s, alignment: .leading)
-                        Text("Size").frame(width: 80 * s, alignment: .trailing)
+                        Text(L10n.text("Name")).frame(maxWidth: .infinity, alignment: .leading)
+                        Text(L10n.text("Date Modified")).frame(width: 120 * s, alignment: .leading)
+                        Text(L10n.text("Size")).frame(width: 80 * s, alignment: .trailing)
                     }
                     .font(.system(size: 12 * s, weight: .semibold))
                     .foregroundStyle(.secondary)
@@ -326,14 +326,14 @@ struct SpacePreviewPanel: View {
                 }
             }
             HStack {
-                Text(isArchive ? "Space or Esc closes." : "Double-click opens an item. Space or Esc closes.")
+                Text(isArchive ? L10n.text("Space or Esc closes.") : L10n.text("Double-click opens an item. Space or Esc closes."))
                     .font(.system(size: 12 * s)).foregroundStyle(.tertiary)
                 Spacer()
                 if !isArchive {
-                    Button("Open Folder") { app.active.navigate(to: folder); close() }
+                    Button(L10n.text("Open Folder")) { app.active.navigate(to: folder); close() }
                         .buttonStyle(PathsButtonStyle(scale: s))
                 }
-                Button("Done") { close() }
+                Button(L10n.text("Done")) { close() }
                     .buttonStyle(PathsButtonStyle(scale: s, prominent: true))
                     .keyboardShortcut(.defaultAction)
                     .background { Button("") { close() }.keyboardShortcut(.cancelAction).opacity(0).frame(width: 0, height: 0) }

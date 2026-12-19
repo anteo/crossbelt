@@ -31,7 +31,7 @@ nonisolated final class LocalFileWorkspace: @unchecked Sendable {
             guard try actual.recoveryFingerprint() == rollbackFingerprint,
                   !published || (publishedChange != nil && actual.rootChange == publishedChange) else {
                 throw NSError(domain: "Filetor.ChangedItem", code: 1, userInfo: [
-                    NSLocalizedDescriptionKey: "The published copy at \(url.path) could have changed."
+                    NSLocalizedDescriptionKey: L10n.format("The published copy at %@ could have changed.", "\(url.path)")
                 ])
             }
         }
@@ -165,7 +165,7 @@ nonisolated final class LocalFileWorkspace: @unchecked Sendable {
                     }
                     moves.removeLast()
                 } catch {
-                    let message = "\(original.localizedDescription)\nCould not restore \(step.move.from.path) from \(step.move.to.path): \(error.localizedDescription)"
+                    let message = L10n.format("%@\nCould not restore %@ from %@: %@", "\(original.localizedDescription)", "\(step.move.from.path)", "\(step.move.to.path)", "\(error.localizedDescription)")
                     return NSError(domain: "Filetor.FileOperations", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
                 }
             }
@@ -454,7 +454,7 @@ nonisolated final class LocalFileWorkspace: @unchecked Sendable {
 
     private func recoverAndClean(_ folder: URL) -> [String] {
         guard var current = try? Journal.read(from: folder) else {
-            return ["Filetor+ could not read the file operations journal at \(folder.path)."]
+            return [L10n.format("Filetor+ could not read the file operations journal at %@.", "\(folder.path)")]
         }
         var issues: [String] = []
         for (id, steps) in current.operations {
@@ -483,7 +483,7 @@ nonisolated final class LocalFileWorkspace: @unchecked Sendable {
                 }
             } catch {
                 let paths = steps.map(\.to.path).joined(separator: "\n")
-                issues.append("Filetor+ could not finish recovering an interrupted operation. Check these paths:\n\(paths)\n\(error.localizedDescription)")
+                issues.append(L10n.format("Filetor+ could not finish recovering an interrupted operation. Check these paths:\n%@\n%@", "\(paths)", "\(error.localizedDescription)"))
             }
         }
         // An interrupted Undo can still need a reserve from an already committed operation.
@@ -506,7 +506,7 @@ nonisolated final class LocalFileWorkspace: @unchecked Sendable {
                 if try fm.contentsOfDirectory(atPath: storage.folder.path).isEmpty { try fm.removeItem(at: storage.folder) }
             } catch {
                 removable = false
-                issues.append("Filetor+ could not clean up \(storage.folder.path): \(error.localizedDescription)")
+                issues.append(L10n.format("Filetor+ could not clean up %@: %@", "\(storage.folder.path)", "\(error.localizedDescription)"))
             }
         }
         if removable, let names = try? fm.contentsOfDirectory(atPath: folder.path),

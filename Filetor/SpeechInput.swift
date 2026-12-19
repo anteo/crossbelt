@@ -25,7 +25,7 @@ final class SpeechInput {
             let authorized = await Self.authorized()
             guard startRequest == request else { return }
             guard authorized else {
-                onFailure("Allow Microphone and Speech Recognition for Filetor+ in System Settings > Privacy & Security.")
+                onFailure(L10n.text("Allow Microphone and Speech Recognition for Filetor+ in System Settings > Privacy & Security."))
                 return
             }
             begin(onText: onText, onFailure: onFailure)
@@ -46,7 +46,7 @@ final class SpeechInput {
     private func begin(onText: @escaping (String) -> Void, onFailure: @escaping (String) -> Void) {
         guard !listening else { return }
         guard let recognizer = Self.recognizer(), recognizer.isAvailable else {
-            onFailure("Speech recognition is not available for your language.")
+            onFailure(L10n.text("Speech recognition is not available for your language."))
             return
         }
         let request = SFSpeechAudioBufferRecognitionRequest()
@@ -57,7 +57,7 @@ final class SpeechInput {
         input.removeTap(onBus: 0)
         let format = input.outputFormat(forBus: 0)
         guard format.sampleRate > 0 else {
-            onFailure("No microphone found.")
+            onFailure(L10n.text("No microphone found."))
             return
         }
         Self.installTap(on: input, format: format, request: request)
@@ -66,7 +66,7 @@ final class SpeechInput {
             try engine.start()
         } catch {
             input.removeTap(onBus: 0)
-            onFailure("Could not start the microphone.")
+            onFailure(L10n.text("Could not start the microphone."))
             return
         }
 

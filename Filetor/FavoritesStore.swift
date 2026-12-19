@@ -66,16 +66,16 @@ final class FavoritesStore {
 
     func place(for url: URL) -> Place {
         if let id = SavedConnection.favoriteID(url) {
-            let name = url.path == "/" ? ConnectionStore.shared.item(id)?.title ?? "Connection" : url.lastPathComponent
+            let name = url.path == "/" ? ConnectionStore.shared.item(id)?.title ?? L10n.text("Connection") : url.lastPathComponent
             return Place(name: name, icon: "folder", url: url)
         }
         let home = FileManager.default.homeDirectoryForCurrentUser
         switch url.path {
-        case home.path: return Place(name: "Home", icon: "house", url: url)
-        case home.appending(path: "Desktop").path: return Place(name: "Desktop", icon: "menubar.dock.rectangle", url: url)
-        case home.appending(path: "Documents").path: return Place(name: "Documents", icon: "doc", url: url)
-        case home.appending(path: "Downloads").path: return Place(name: "Downloads", icon: "arrow.down.circle", url: url)
-        case "/Applications": return Place(name: "Applications", icon: "square.grid.2x2", url: url)
+        case home.path: return Place(name: L10n.text("Home"), icon: "house", url: url)
+        case home.appending(path: "Desktop").path: return Place(name: L10n.text("Desktop"), icon: "menubar.dock.rectangle", url: url)
+        case home.appending(path: "Documents").path: return Place(name: L10n.text("Documents"), icon: "doc", url: url)
+        case home.appending(path: "Downloads").path: return Place(name: L10n.text("Downloads"), icon: "arrow.down.circle", url: url)
+        case "/Applications": return Place(name: L10n.text("Applications"), icon: "square.grid.2x2", url: url)
         default: return Place(name: url.lastPathComponent.isEmpty ? "/" : url.lastPathComponent, icon: "folder", url: url)
         }
     }

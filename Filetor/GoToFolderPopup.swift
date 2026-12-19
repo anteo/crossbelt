@@ -230,7 +230,7 @@ struct GoToFolderPopup: View {
 
     private func serverRow(_ address: String) -> Row {
         Row(icon: "desktopcomputer", tinted: true, title: serverTitle(address),
-            kind: "Server", action: .connect(address), completion: address)
+            kind: L10n.text("Server"), action: .connect(address), completion: address)
     }
 
     private func savedRow(_ connection: SavedConnection) -> Row {
@@ -244,8 +244,8 @@ struct GoToFolderPopup: View {
         if case .server = input {
             var out: [Row] = []
             if let address = serverAddress {
-                out.append(Row(icon: "link", tinted: true, title: "Connect to \(serverTitle(address))",
-                               kind: "Server", action: .connect(address), completion: nil))
+                out.append(Row(icon: "link", tinted: true, title: L10n.format("Connect to %@", "\(serverTitle(address))"),
+                               kind: L10n.text("Server"), action: .connect(address), completion: nil))
             }
             let q = trimmed.lowercased()
             for r in recentServers where r != serverAddress && r.lowercased().contains(q) {
@@ -258,7 +258,7 @@ struct GoToFolderPopup: View {
             var out: [Row] = []
             for p in recentFolders.prefix(3) {
                 let url = URL(filePath: p, directoryHint: .isDirectory)
-                out.append(Row(icon: "folder.fill", tinted: true, title: abbreviated(p), kind: "Folder",
+                out.append(Row(icon: "folder.fill", tinted: true, title: abbreviated(p), kind: L10n.text("Folder"),
                                action: .path(url), completion: displayPath(url, isFolder: true)))
             }
             for r in recentServers.prefix(3) { out.append(serverRow(r)) }
@@ -274,7 +274,7 @@ struct GoToFolderPopup: View {
         if position < shortcuts.count { return shortcuts[position] }
         let entry = entries[position - shortcuts.count]
         return Row(icon: entry.isFolder ? "folder.fill" : "doc", tinted: entry.isFolder,
-                   title: entry.url.lastPathComponent, kind: entry.isFolder ? "Folder" : "File",
+                   title: entry.url.lastPathComponent, kind: entry.isFolder ? L10n.text("Folder") : L10n.text("File"),
                    action: .path(entry.url), completion: displayPath(entry.url, isFolder: entry.isFolder))
     }
 
@@ -328,7 +328,7 @@ struct GoToFolderPopup: View {
         let pane = app.active
         guard pane.id == intent.paneID, pane.navigationGeneration == intent.generation else { return }
         guard let result else {
-            message = "Not found"
+            message = L10n.text("Not found")
             focused = true
             return
         }
@@ -348,7 +348,7 @@ struct GoToFolderPopup: View {
         guard !isBusy else { return }
         guard let url = URL(string: address), let connection = SavedConnection.from(url),
               let clean = SavedConnection.historyAddress(address) else {
-            message = "Use a supported address without a password or query."
+            message = L10n.text("Use a supported address without a password or query.")
             return
         }
         if let saved = app.connections.items.first(where: {
@@ -368,7 +368,7 @@ struct GoToFolderPopup: View {
             return
         }
         guard app.connect(.address(url), in: app.active, fromGoTo: true) else {
-            message = "Another connection is in progress."
+            message = L10n.text("Another connection is in progress.")
             return
         }
         recentServersRaw = remember(recentServersRaw, adding: clean)
@@ -393,9 +393,9 @@ struct GoToFolderPopup: View {
             run(row.action)
             return
         }
-        if showsHistory { message = "Type a path or server address"; return }
+        if showsHistory { message = L10n.text("Type a path or server address"); return }
         guard case .location(let exact) = input else {
-            if let address = serverAddress { connect(address) } else { message = "Add a server name" }
+            if let address = serverAddress { connect(address) } else { message = L10n.text("Add a server name") }
             return
         }
         let first = row(at: 0)
@@ -463,9 +463,9 @@ struct GoToFolderPopup: View {
     // MARK: View
 
     private var returnHint: String {
-        if case .server = input { return "Connect" }
-        if showsHistory { return "Go or connect" }
-        return "Go"
+        if case .server = input { return L10n.text("Connect") }
+        if showsHistory { return L10n.text("Go or connect") }
+        return L10n.text("Go")
     }
 
     /// Key cap, drawn like in the search popup.
@@ -505,7 +505,7 @@ struct GoToFolderPopup: View {
         }
         .buttonStyle(.plain)
         .onHover { inside in if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() } }
-        .help("Start with \(value)")
+        .help(L10n.format("Start with %@", "\(value)"))
     }
 
     private func suggestionList(shortcuts: [Row], entries: [Entry]) -> some View {
@@ -556,7 +556,7 @@ struct GoToFolderPopup: View {
             VStack(spacing: 0) {
                 HStack(spacing: 12) {
                     Image(systemName: isServerInput ? "server.rack" : "folder").foregroundStyle(.secondary)
-                    TextField("Path or server address", text: $text)
+                    TextField(L10n.text("Path or server address"), text: $text)
                         .textFieldStyle(.plain)
                         .font(.system(size: 16 * s))
                         .focused($focused)
@@ -566,7 +566,7 @@ struct GoToFolderPopup: View {
                         .onChange(of: text) { _, _ in selection = nil; message = nil }
                     if !isBusy {
                         if showsHistory {
-                            Text("esc")
+                            Text(L10n.text("esc"))
                                 .font(.system(size: 11 * s))
                                 .foregroundStyle(Color.primary.opacity(0.55))
                                 .padding(.horizontal, 7)
@@ -578,12 +578,12 @@ struct GoToFolderPopup: View {
                                 Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
                             }
                             .buttonStyle(.plain)
-                            .help("Clear the field and show recent folders and servers")
+                            .help(L10n.text("Clear the field and show recent folders and servers"))
                         }
                     }
                     if isBusy {
                         ProgressView().controlSize(.small)
-                        Text(waiting ? "Connecting…" : "Opening…").font(.system(size: 12 * s)).foregroundStyle(.secondary)
+                        Text(waiting ? L10n.text("Connecting…") : L10n.text("Opening…")).font(.system(size: 12 * s)).foregroundStyle(.secondary)
                     } else if let message {
                         Text(message).font(.system(size: 12 * s)).foregroundStyle(.secondary)
                     }
@@ -593,7 +593,7 @@ struct GoToFolderPopup: View {
                 if !isBusy, !shortcuts.isEmpty || !entries.isEmpty {
                     Divider()
                     if showsHistory {
-                        Text(app.connections.items.isEmpty ? "Recent" : "Recent and Saved")
+                        Text(app.connections.items.isEmpty ? L10n.text("Recent") : L10n.text("Recent and Saved"))
                             .font(.system(size: 12 * s))
                             .foregroundStyle(Color.primary.opacity(0.45))
                             .padding(.horizontal, 18)
@@ -608,7 +608,7 @@ struct GoToFolderPopup: View {
                         HStack(spacing: 8) {
                             chip("/Volumes/", insert: "/Volumes/")
                             chip("~/", insert: "~/")
-                            Text("open a folder")
+                            Text(L10n.text("open a folder"))
                         }
                         HStack(spacing: 8) {
                             chip("smb://", insert: "smb://")
@@ -616,7 +616,7 @@ struct GoToFolderPopup: View {
                             chip("s3://", insert: "s3://")
                             chip("nfs://", insert: "nfs://")
                             chip("https://", insert: "https://")
-                            Text("connect to a server")
+                            Text(L10n.text("connect to a server"))
                         }
                     }
                     .font(.system(size: 12 * s))
@@ -628,11 +628,11 @@ struct GoToFolderPopup: View {
                 Divider()
                 HStack(spacing: 18) {
                     if isBusy {
-                        HStack(spacing: 6) { key("esc"); Text("Close") }
+                        HStack(spacing: 6) { key("esc"); Text(L10n.text("Close")) }
                     } else {
                         HStack(spacing: 6) { key("↩"); Text(returnHint) }
-                        if !isServerInput { HStack(spacing: 6) { key("tab"); Text("Complete") } }
-                        HStack(spacing: 6) { key("esc"); Text("Close") }
+                        if !isServerInput { HStack(spacing: 6) { key("tab"); Text(L10n.text("Complete")) } }
+                        HStack(spacing: 6) { key("esc"); Text(L10n.text("Close")) }
                     }
                     Spacer(minLength: 0)
                 }

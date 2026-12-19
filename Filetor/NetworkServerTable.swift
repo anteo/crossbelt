@@ -52,10 +52,10 @@ struct NetworkServerTable: NSViewRepresentable {
         table.doubleAction = #selector(Coordinator.openClicked(_:))
         table.openSelection = { [weak c] in c?.openSelected() }
 
-        let name = table.addPaneColumn("name", title: "Name", width: 180 * scale, minWidth: 75 * scale)
+        let name = table.addPaneColumn("name", title: L10n.text("Name"), width: 180 * scale, minWidth: 75 * scale)
         name.resizingMask = [.autoresizingMask, .userResizingMask]
 
-        let proto = table.addPaneColumn("protocol", title: "Protocol", width: 95 * scale, minWidth: 70 * scale)
+        let proto = table.addPaneColumn("protocol", title: L10n.text("Protocol"), width: 95 * scale, minWidth: 70 * scale)
         proto.resizingMask = .userResizingMask
 
         let menu = NSMenu()

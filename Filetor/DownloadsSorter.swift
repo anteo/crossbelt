@@ -147,15 +147,15 @@ final class DownloadsSorter {
         } catch {
             if report || !unreadable.contains(downloads.path) {
                 let hint = (error as NSError).code == NSFileReadNoPermissionError
-                    ? " Allow Filetor+ access in System Settings > Privacy & Security (Files and Folders or Full Disk Access)."
+                    ? L10n.text(" Allow Filetor+ access in System Settings > Privacy & Security (Files and Folders or Full Disk Access).")
                     : ""
-                onNote?("Cannot read \(downloads.lastPathComponent).\(hint)")
+                onNote?(L10n.format("Cannot read %@.%@", "\(downloads.lastPathComponent)", "\(hint)"))
             }
             unreadable.insert(downloads.path)
             continue
         }
         var found = 0
-        defer { if report && found == 0 && !unreadable.contains(downloads.path) { onNote?("Nothing to sort in \(downloads.lastPathComponent)") } }
+        defer { if report && found == 0 && !unreadable.contains(downloads.path) { onNote?(L10n.format("Nothing to sort in %@", "\(downloads.lastPathComponent)")) } }
         for url in items {
             let v = try? url.resourceValues(forKeys: Set(keys))
             if v?.isDirectory ?? true { continue }
@@ -177,16 +177,16 @@ final class DownloadsSorter {
         guard !moves.isEmpty else { return }
         let text: String
         if moves.count == 1, let m = moves.first {
-            text = "Moved \(m.from.lastPathComponent) to \(m.to.deletingLastPathComponent().lastPathComponent)"
+            text = L10n.format("Moved %@ to %@", "\(m.from.lastPathComponent)", "\(m.to.deletingLastPathComponent().lastPathComponent)")
         } else {
-            text = "Moved \(moves.count) files into folders"
+            text = L10n.format("Moved %@ files into folders", "\(moves.count)")
         }
         onMoved?(text) {
             var failed = 0
             for m in moves.reversed() {
                 do { try FileManager.default.moveItem(at: m.to, to: Self.uniqueURL(m.from)) } catch { failed += 1 }
             }
-            return failed == 0 ? nil : "\(failed) file(s) could not be moved back."
+            return failed == 0 ? nil : L10n.format("%@ file(s) could not be moved back.", "\(failed)")
         }
     }
 

@@ -81,7 +81,7 @@ struct DropStackList: NSViewRepresentable {
         table.intercellSpacing = .zero
         table.rowHeight = rowHeight
         table.focusRingType = .none
-        table.setAccessibilityLabel("Drop Stack")
+        table.setAccessibilityLabel(L10n.text("Drop Stack"))
         table.selectionHighlightStyle = .regular
         table.dataSource = c
         table.delegate = c
@@ -226,7 +226,7 @@ struct DropStackList: NSViewRepresentable {
 
             let remove = NSButton()
             remove.isBordered = false
-            remove.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: "Remove")?
+            remove.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: L10n.text("Remove"))?
                 .withSymbolConfiguration(.init(pointSize: 9 * s, weight: .semibold))
             remove.contentTintColor = NSColor.secondaryLabelColor
             remove.toolTip = CommandCatalog["removeFromDropStack"].title

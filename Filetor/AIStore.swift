@@ -48,8 +48,8 @@ enum AIStore {
     /// Sends one tiny request to check the address, key and model name. Returns a short message for the settings page.
     static func testOther(base: String, model: String) async -> String {
         let key = apiKey()
-        guard let url = chatURL(base: base) else { return "Enter the base address first." }
-        guard !model.trimmingCharacters(in: .whitespaces).isEmpty else { return "Enter a model name first." }
+        guard let url = chatURL(base: base) else { return L10n.text("Enter the base address first.") }
+        guard !model.trimmingCharacters(in: .whitespaces).isEmpty else { return L10n.text("Enter a model name first.") }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.timeoutInterval = 20
@@ -62,15 +62,15 @@ enum AIStore {
         do {
             let (data, response) = try await URLSession.shared.data(for: request)
             let code = (response as? HTTPURLResponse)?.statusCode ?? 0
-            if code == 200 { return "Connected." }
-            if code == 401 || code == 403 { return "The key was not accepted." }
+            if code == 200 { return L10n.text("Connected.") }
+            if code == 401 || code == 403 { return L10n.text("The key was not accepted.") }
             if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                let error = json["error"] as? [String: Any], let message = error["message"] as? String {
                 return message
             }
-            return "Request failed (\(code))."
+            return L10n.format("Request failed (%@).", "\(code)")
         } catch {
-            return "Could not reach the service."
+            return L10n.text("Could not reach the service.")
         }
     }
 
@@ -78,18 +78,18 @@ enum AIStore {
     static func localModels(address: String) async -> (models: [String], message: String) {
         let base = address.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = URL(string: base.hasSuffix("/") ? base + "api/tags" : base + "/api/tags") else {
-            return ([], "Bad address.")
+            return ([], L10n.text("Bad address."))
         }
         var request = URLRequest(url: url)
         request.timeoutInterval = 5
         do {
             let (data, _) = try await URLSession.shared.data(for: request)
             guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let list = json["models"] as? [[String: Any]] else { return ([], "Unexpected answer.") }
+                  let list = json["models"] as? [[String: Any]] else { return ([], L10n.text("Unexpected answer.")) }
             let names = list.compactMap { $0["name"] as? String }
-            return (names, names.isEmpty ? "No models installed." : "Found \(names.count).")
+            return (names, names.isEmpty ? L10n.text("No models installed.") : L10n.format("Found %@.", "\(names.count)"))
         } catch {
-            return ([], "Nothing is running at this address.")
+            return ([], L10n.text("Nothing is running at this address."))
         }
     }
 }
@@ -229,12 +229,12 @@ extension AIStore {
         let reply: String
         switch provider {
         case .off:
-            return .failure(AIFailure(message: "AI is off. Turn it on in AI Search settings."))
+            return .failure(AIFailure(message: L10n.text("AI is off. Turn it on in AI Search settings.")))
         case .other:
             let key = apiKey()
             let model = (UserDefaults.standard.string(forKey: "aiOtherModel") ?? "").trimmingCharacters(in: .whitespaces)
             guard let url = chatURL(base: UserDefaults.standard.string(forKey: "aiOtherURL") ?? ""), !model.isEmpty else {
-                return .failure(AIFailure(message: "Set the address and model in Settings, AI."))
+                return .failure(AIFailure(message: L10n.text("Set the address and model in Settings, AI.")))
             }
             var request = URLRequest(url: url)
             request.httpMethod = "POST"
@@ -248,20 +248,20 @@ extension AIStore {
             do {
                 let (data, response) = try await URLSession.shared.data(for: request)
                 let code = (response as? HTTPURLResponse)?.statusCode ?? 0
-                guard code == 200 else { return .failure(AIFailure(message: code == 401 || code == 403 ? "The API key was not accepted." : "The AI request failed (\(code)).")) }
+                guard code == 200 else { return .failure(AIFailure(message: code == 401 || code == 403 ? L10n.text("The API key was not accepted.") : L10n.format("The AI request failed (%@).", "\(code)"))) }
                 guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
                       let choices = json["choices"] as? [[String: Any]],
                       let message = choices.first?["message"] as? [String: Any],
-                      let text = message["content"] as? String else { return .failure(AIFailure(message: "Unexpected answer from the AI.")) }
+                      let text = message["content"] as? String else { return .failure(AIFailure(message: L10n.text("Unexpected answer from the AI."))) }
                 reply = text
             } catch {
-                return .failure(AIFailure(message: "Could not reach the AI service."))
+                return .failure(AIFailure(message: L10n.text("Could not reach the AI service.")))
             }
         case .local:
             let base = (UserDefaults.standard.string(forKey: "aiLocalAddress") ?? defaultLocalAddress).trimmingCharacters(in: .whitespacesAndNewlines)
             let model = UserDefaults.standard.string(forKey: "aiLocalModel") ?? ""
-            guard !model.isEmpty else { return .failure(AIFailure(message: "Choose a local model in Settings, AI.")) }
-            guard let url = URL(string: base.hasSuffix("/") ? base + "api/chat" : base + "/api/chat") else { return .failure(AIFailure(message: "Bad local address.")) }
+            guard !model.isEmpty else { return .failure(AIFailure(message: L10n.text("Choose a local model in Settings, AI."))) }
+            guard let url = URL(string: base.hasSuffix("/") ? base + "api/chat" : base + "/api/chat") else { return .failure(AIFailure(message: L10n.text("Bad local address."))) }
             var request = URLRequest(url: url)
             request.httpMethod = "POST"
             request.timeoutInterval = 120
@@ -273,19 +273,19 @@ extension AIStore {
                 let (data, _) = try await URLSession.shared.data(for: request)
                 guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
                       let message = json["message"] as? [String: Any],
-                      let text = message["content"] as? String else { return .failure(AIFailure(message: "Unexpected answer from the local model.")) }
+                      let text = message["content"] as? String else { return .failure(AIFailure(message: L10n.text("Unexpected answer from the local model."))) }
                 reply = text
             } catch {
-                return .failure(AIFailure(message: "Nothing is running at the local address."))
+                return .failure(AIFailure(message: L10n.text("Nothing is running at the local address.")))
             }
         }
         guard var query = parse(reply) else {
-            return .failure(AIFailure(message: "Could not turn that into a search. Try describing the name, kind or date."))
+            return .failure(AIFailure(message: L10n.text("Could not turn that into a search. Try describing the name, kind or date.")))
         }
         applyRules(to: &query, prompt: prompt)
         let filters = query.filters
         guard !filters.isEmpty else {
-            return .failure(AIFailure(message: "Could not turn that into a search. Try describing the name, kind or date."))
+            return .failure(AIFailure(message: L10n.text("Could not turn that into a search. Try describing the name, kind or date.")))
         }
         return .success(filters)
     }

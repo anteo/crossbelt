@@ -16,7 +16,7 @@ final class TagStore {
 
     /// Finder label numbers in menu order: Red, Orange, Yellow, Green, Blue, Purple, Gray.
     private static let order = [6, 7, 5, 2, 4, 3, 1]
-    private static let english = ["", "Gray", "Green", "Purple", "Blue", "Yellow", "Red", "Orange"]
+    private static let english = ["", L10n.text("Gray"), L10n.text("Green"), L10n.text("Purple"), L10n.text("Blue"), L10n.text("Yellow"), L10n.text("Red"), L10n.text("Orange")]
     private static let colors: [NSColor] = [
         .clear, rgb(0x8e8e93), rgb(0x34c759), rgb(0xaf52de), rgb(0x0683ff), rgb(0xffcc00), rgb(0xff3b30), rgb(0xf97316),
     ]
@@ -255,12 +255,12 @@ extension AppModel {
 
     func newTag(for urls: Set<URL>) {
         let dialog = NSAlert()
-        dialog.messageText = "New Tag"
-        dialog.informativeText = "Name of the tag, for example #project."
+        dialog.messageText = L10n.text("New Tag")
+        dialog.informativeText = L10n.text("Name of the tag, for example #project.")
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
         dialog.accessoryView = field
-        dialog.addButton(withTitle: "Add")
-        dialog.addButton(withTitle: "Cancel")
+        dialog.addButton(withTitle: L10n.text("Add"))
+        dialog.addButton(withTitle: L10n.text("Cancel"))
         dialog.window.initialFirstResponder = field
         guard dialog.runModal() == .alertFirstButtonReturn else { return }
         let name = field.stringValue
@@ -293,7 +293,7 @@ extension AppModel {
             guard let self else { return }
             TagStore.shared.remember(result.after.values.flatMap { $0 })
             if result.before != result.after {
-                self.pushUndo("Tags", retryOnFailure: true, work: Self.tagUndoWork(before: result.before, after: result.after))
+                self.pushUndo(L10n.text("Tags"), retryOnFailure: true, work: Self.tagUndoWork(before: result.before, after: result.after))
             }
             // Update the lists in place instead of re-reading the folders (slow on cloud drives).
             for g in self.groups { for tab in g.tabs { tab.applyTagChanges(result.after) } }

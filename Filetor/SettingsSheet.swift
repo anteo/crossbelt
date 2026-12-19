@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 enum SettingsPage: String, CaseIterable, Identifiable {
     case general = "General", shortcuts = "Shortcuts", appearance = "Appearance", rows = "Rows", window = "Window", sorting = "Sorting", folderAccess = "Folder Access", ai = "AI Search", about = "About"
     var id: String { rawValue }
+    var title: String { L10n.text(rawValue) }
     var symbol: String {
         switch self {
         case .general: "gearshape"
@@ -24,6 +25,7 @@ struct SettingsSheet: View {
     let app: AppModel
     @Environment(\.closePanel) private var dismiss
 
+    @AppStorage(AppLanguage.preferenceKey) private var language = AppLanguage.system
     @AppStorage("appearance") private var appearance = 0
     @AppStorage("textSize") private var textSize = 1
     @AppStorage("listIconSize") private var listIconSize = 17.0
@@ -55,13 +57,13 @@ struct SettingsSheet: View {
     @State private var testing = false
 
     static let accents: [(name: String, color: Color)] = [
-        ("Blue", .blue), ("Purple", .purple), ("Pink", Color(red: 1.0, green: 0.16, blue: 0.67)),
-        ("Red", .red), ("Orange", .orange), ("Green", .green), ("Graphite", .gray),
+        (L10n.text("Blue"), .blue), (L10n.text("Purple"), .purple), (L10n.text("Pink"), Color(red: 1.0, green: 0.16, blue: 0.67)),
+        (L10n.text("Red"), .red), (L10n.text("Orange"), .orange), (L10n.text("Green"), .green), (L10n.text("Graphite"), .gray),
     ]
     private static let rainbowSwatch = AnyShapeStyle(
         AngularGradient(colors: [.red, .orange, .yellow, .green, .blue, .purple, .pink, .red], center: .center)
     )
-    static let sizeNames = ["S", "M", "L", "XL", "Turbo"]
+    static let sizeNames = ["S", "M", "L", "XL", L10n.text("Turbo")]
 
     private var s: CGFloat { UIScale.value(textSize) }
 
@@ -137,14 +139,14 @@ struct SettingsSheet: View {
         panel.canChooseFiles = false
         panel.canCreateDirectories = true
         panel.allowsMultipleSelection = false
-        panel.prompt = "Choose"
+        panel.prompt = L10n.text("Choose")
         guard panel.runModal() == .OK, let url = panel.url else { return nil }
         return url.path
     }
 
     @ViewBuilder private var sortingContent: some View {
         group {
-            row("Sort files into folders automatically", "Sorts the files in the folders below, now and as new ones arrive.") {
+            row(L10n.text("Sort files into folders automatically"), L10n.text("Sorts the files in the folders below, now and as new ones arrive.")) {
                 Toggle("", isOn: Binding(
                     get: { sortDownloads },
                     set: { on in
@@ -152,7 +154,7 @@ struct SettingsSheet: View {
                         app.downloadSorter.setEnabled(on)
                     })).labelsHidden().toggleStyle(PillSwitchStyle(scale: s))
             }
-            sortSection("Folders") {
+            sortSection(L10n.text("Folders")) {
                 VStack(spacing: 0) {
                     ForEach(sortFolders, id: \.self) { path in
                         HStack(spacing: 10) {
@@ -164,16 +166,16 @@ struct SettingsSheet: View {
                                 saveSortFolders()
                             } label: { Image(systemName: "xmark").foregroundStyle(.secondary) }
                                 .buttonStyle(.plain)
-                                .help("Remove this folder")
+                                .help(L10n.text("Remove this folder"))
                         }
                         .padding(.vertical, 5 * s)
                     }
                 }
                 HStack(spacing: 12) {
-                    Text("Folders on a disk that is not connected wait until it is back.")
+                    Text(L10n.text("Folders on a disk that is not connected wait until it is back."))
                         .font(.system(size: 11 * s)).foregroundStyle(.secondary)
                     Spacer(minLength: 8)
-                    Button("Add Folder…") {
+                    Button(L10n.text("Add Folder…")) {
                         guard let path = chooseFolder(), !sortFolders.contains(path) else { return }
                         sortFolders.append(path)
                         saveSortFolders()
@@ -183,12 +185,12 @@ struct SettingsSheet: View {
                     .fixedSize()
                 }
             }
-            sortSection("Rules") {
+            sortSection(L10n.text("Rules")) {
                 if !sortRules.isEmpty {
                     HStack(spacing: 8) {
-                        Text("Match").frame(width: 124 * s, alignment: .leading)
-                        Text("Value").frame(width: 104 * s, alignment: .leading)
-                        Text("Move to").frame(maxWidth: .infinity, alignment: .leading)
+                        Text(L10n.text("Match")).frame(width: 124 * s, alignment: .leading)
+                        Text(L10n.text("Value")).frame(width: 104 * s, alignment: .leading)
+                        Text(L10n.text("Move to")).frame(maxWidth: .infinity, alignment: .leading)
                         Color.clear.frame(width: 14 * s, height: 1)
                     }
                     .font(.system(size: 11 * s))
@@ -197,22 +199,22 @@ struct SettingsSheet: View {
                 ForEach($sortRules) { $rule in
                     HStack(spacing: 8) {
                         Picker("", selection: $rule.kind) {
-                            Text("Extension").tag(SortRule.Kind.ext)
-                            Text("Name contains").tag(SortRule.Kind.name)
+                            Text(L10n.text("Extension")).tag(SortRule.Kind.ext)
+                            Text(L10n.text("Name contains")).tag(SortRule.Kind.name)
                         }
                         .labelsHidden()
                         .frame(width: 124 * s)
-                        TextField(rule.kind == .ext ? "psd, ai" : "invoice", text: $rule.value)
+                        TextField(rule.kind == .ext ? L10n.text("psd, ai") : "invoice", text: $rule.value)
                             .textFieldStyle(PathsTextFieldStyle(scale: s))
                             .frame(width: 104 * s)
                         HStack(spacing: 6) {
-                            TextField("Folder name or path", text: $rule.folder)
+                            TextField(L10n.text("Folder name or path"), text: $rule.folder)
                                 .textFieldStyle(.plain)
                             Button {
                                 if let path = chooseFolder() { rule.folder = (path as NSString).abbreviatingWithTildeInPath }
                             } label: { Image(systemName: "folder").foregroundStyle(.secondary) }
                                 .buttonStyle(.plain)
-                                .help("Choose a folder")
+                                .help(L10n.text("Choose a folder"))
                         }
                         .padding(.horizontal, 10 * s)
                         .padding(.vertical, 6 * s)
@@ -224,20 +226,20 @@ struct SettingsSheet: View {
                         } label: { Image(systemName: "xmark").foregroundStyle(.secondary) }
                             .buttonStyle(.plain)
                             .frame(width: 14 * s)
-                            .help("Remove this rule")
+                            .help(L10n.text("Remove this rule"))
                     }
                 }
                 HStack(spacing: 12) {
-                    Text(sortRules.isEmpty ? "No rules yet. Files go into the folders by type." : "Checked first, top to bottom.")
+                    Text(sortRules.isEmpty ? L10n.text("No rules yet. Files go into the folders by type.") : L10n.text("Checked first, top to bottom."))
                         .font(.system(size: 11 * s)).foregroundStyle(.secondary)
                     Spacer(minLength: 8)
-                    Button("Add Rule") { sortRules.append(SortRule()) }
+                    Button(L10n.text("Add Rule")) { sortRules.append(SortRule()) }
                         .buttonStyle(PathsButtonStyle(scale: s))
                         .fixedSize()
                 }
             }
-            sortSection("Everything else goes by type", last: true) {
-                Text("Images, Documents, Archives, Installers, Video, Audio, 3D Models, Fonts, Design, Scripts")
+            sortSection(L10n.text("Everything else goes by type"), last: true) {
+                Text(DownloadsSorter.typeFolders.map(\.folder).joined(separator: ", "))
                     .font(.system(size: 11 * s)).foregroundStyle(.secondary)
             }
         }
@@ -267,9 +269,9 @@ struct SettingsSheet: View {
         VStack(spacing: -5 * s) {
             IconSlider(value: value, range: range, scale: s)
             HStack {
-                Text("Smaller")
+                Text(L10n.text("Smaller"))
                 Spacer(minLength: 0)
-                Text("Bigger")
+                Text(L10n.text("Bigger"))
             }
             .font(.system(size: 10 * s))
             .foregroundStyle(.secondary)
@@ -278,7 +280,7 @@ struct SettingsSheet: View {
     }
 
     private var aboutLine: String {
-        let copyright = Bundle.main.infoDictionary?["NSHumanReadableCopyright"] as? String ?? ""
+        let copyright = L10n.text("NSHumanReadableCopyright", table: "InfoPlist")
         return "Filetor+ \(app.updater.installed)" + (copyright.isEmpty ? "" : " · \(copyright)")
     }
 
@@ -291,7 +293,7 @@ struct SettingsSheet: View {
                     Circle().fill(Color(red: 0.93, green: 0.42, blue: 0.37)).frame(width: 14, height: 14)
                 }
                 .buttonStyle(.plain)
-                .help("Close")
+                .help(L10n.text("Close"))
                 Circle().fill(Color.primary.opacity(0.14)).frame(width: 14, height: 14)
                 Circle().fill(Color.primary.opacity(0.14)).frame(width: 14, height: 14)
             }
@@ -306,7 +308,7 @@ struct SettingsSheet: View {
                             .font(.system(size: 13 * s))
                             .foregroundStyle(on ? Color.white : Color.filetor)
                             .frame(width: 20)
-                        Text(p.rawValue).foregroundStyle(on ? Color.white : Color.primary)
+                        Text(p.title).foregroundStyle(on ? Color.white : Color.primary)
                         Spacer(minLength: 0)
                     }
                     .padding(.horizontal, 10)
@@ -348,7 +350,16 @@ struct SettingsSheet: View {
             EmptyView()
         case .general:
             group {
-                switchRow("Launch at login", isOn: Binding(
+                row(L10n.text("Language"), L10n.text("Changing the language requires restarting Filetor.")) {
+                    Picker(L10n.text("Language"), selection: $language) {
+                        ForEach(AppLanguage.allCases, id: \.self) { option in
+                            Text(option.title).tag(option)
+                        }
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                }
+                switchRow(L10n.text("Launch at login"), isOn: Binding(
                     get: { launchAtLogin },
                     set: { on in
                         launchAtLogin = on
@@ -358,22 +369,22 @@ struct SettingsSheet: View {
                             launchAtLogin = SMAppService.mainApp.status == .enabled
                         }
                     }))
-                switchRow("Open with two panes", isOn: $startDual)
-                switchRow("Show hidden files", isOn: $showHidden)
-                switchRow("Move files by default on drag and drop",
-                          subtitle: "Applies between Filetor panes and windows. When off, files are copied.",
+                switchRow(L10n.text("Open with two panes"), isOn: $startDual)
+                switchRow(L10n.text("Show hidden files"), isOn: $showHidden)
+                switchRow(L10n.text("Move files by default on drag and drop"),
+                          subtitle: L10n.text("Applies between Filetor panes and windows. When off, files are copied."),
                           isOn: $moveFilesOnDrop, last: true)
             }
-            group("Updates") {
-                switchRow("Check for updates automatically", isOn: $autoUpdate)
-                row(app.updater.checking ? "Checking…" : app.updater.message, "Installed: \(app.updater.installed)", last: true) {
+            group(L10n.text("Updates")) {
+                switchRow(L10n.text("Check for updates automatically"), isOn: $autoUpdate)
+                row(app.updater.checking ? L10n.text("Checking…") : app.updater.message, L10n.format("Installed: %@", "\(app.updater.installed)"), last: true) {
                     HStack(spacing: 8) {
                         if app.updater.checking { ProgressView().controlSize(.small) }
-                        Button("Check for updates") { Task { await app.updater.check() } }
+                        Button(L10n.text("Check for updates")) { Task { await app.updater.check() } }
                             .buttonStyle(PathsButtonStyle(scale: s))
                             .disabled(app.updater.checking)
                         if case .available(_, let url) = app.updater.state {
-                            Button("Download") { NSWorkspace.shared.open(url) }
+                            Button(L10n.text("Download")) { NSWorkspace.shared.open(url) }
                                 .buttonStyle(PathsButtonStyle(scale: s, prominent: true))
                         }
                     }
@@ -382,28 +393,28 @@ struct SettingsSheet: View {
             }
         case .appearance:
             group {
-                row("Look") { SegmentedChoice(options: ["Light", "Dark", "Auto"], selection: $appearance, scale: s) }
-                row("Accent colour") {
+                row(L10n.text("Look")) { SegmentedChoice(options: [L10n.text("Light"), L10n.text("Dark"), L10n.text("Auto")], selection: $appearance, scale: s) }
+                row(L10n.text("Accent colour")) {
                     let accent = AccentStore.shared
                     let colors = Self.accents.enumerated().map { index, color in
                         (id: String(index), name: color.name, fill: AnyShapeStyle(color.color))
                     }
-                    colourDots([(String(AccentStore.system), "System accent colour", Self.rainbowSwatch)] + colors,
+                    colourDots([(String(AccentStore.system), L10n.text("System accent colour"), Self.rainbowSwatch)] + colors,
                                selected: String(accent.index), size: 20 * s) { id in
                         if let i = Int(id) { accent.index = i }
                     }
                 }
-                row("Text size", last: true) { SegmentedChoice(options: Self.sizeNames, selection: $textSize, scale: s) }
+                row(L10n.text("Text size"), last: true) { SegmentedChoice(options: Self.sizeNames, selection: $textSize, scale: s) }
             }
-            group("Folders") {
-                row("Style", last: !themedFolders) {
+            group(L10n.text("Folders")) {
+                row(L10n.text("Style"), last: !themedFolders) {
                     HStack(spacing: 10) {
-                        folderCard("Finder", "The Mac's own folder", NSWorkspace.shared.icon(for: .folder), selected: !themedFolders) { themedFolders = false }
-                        folderCard("Glass", "Filetor+'s themed folders", ThemedFolderIcon.image(.plain, side: 44, glyph: false), selected: themedFolders) { themedFolders = true }
+                        folderCard(L10n.text("Finder"), L10n.text("The Mac's own folder"), NSWorkspace.shared.icon(for: .folder), selected: !themedFolders) { themedFolders = false }
+                        folderCard(L10n.text("Glass"), L10n.text("Filetor+'s themed folders"), ThemedFolderIcon.image(.plain, side: 44, glyph: false), selected: themedFolders) { themedFolders = true }
                     }
                 }
                 if themedFolders {
-                    row("Folder colour", last: true) {
+                    row(L10n.text("Folder colour"), last: true) {
                         colourDots(FolderTint.all.map { t in
                             (id: t.id, name: t.name, fill: t.id == "multi"
                                 ? Self.rainbowSwatch
@@ -414,8 +425,8 @@ struct SettingsSheet: View {
             }
         case .rows:
             group {
-                row("Row size") { iconSlider(value: $listIconSize, range: 14...40, width: 220 * s) }
-                switchRow("Alternating row colours", isOn: $striped)
+                row(L10n.text("Row size")) { iconSlider(value: $listIconSize, range: 14...40, width: 220 * s) }
+                switchRow(L10n.text("Alternating row colours"), isOn: $striped)
                 viewOptionRow("foldersFirst")
                 viewOptionRow("calculateAllFolderSizes")
                 viewOptionRow("showExtensions")
@@ -423,14 +434,14 @@ struct SettingsSheet: View {
             }
         case .window:
             group {
-                switchRow("Show item count and free space", isOn: $statusBar)
-                switchRow("Show sidebar", isOn: $showSidebar)
-                switchRow("Show info panel", isOn: $am.showInfo, last: true)
+                switchRow(L10n.text("Show item count and free space"), isOn: $statusBar)
+                switchRow(L10n.text("Show sidebar"), isOn: $showSidebar)
+                switchRow(L10n.text("Show info panel"), isOn: $am.showInfo, last: true)
             }
-            group("Sidebar sections") {
+            group(L10n.text("Sidebar sections")) {
                 let items: [(id: String, title: String)] = [
-                    ("Favorites", "Favorites"), ("Cloud", "Cloud Storage"), ("Disks", "Disks"),
-                    ("Network", "Network"), ("Connections", "Connections"), ("Searches", "Searches"), ("Tags", "Tags")]
+                    ("Favorites", L10n.text("Favorites")), ("Cloud", L10n.text("Cloud Storage")), ("Disks", L10n.text("Disks")),
+                    ("Network", L10n.text("Network")), ("Connections", L10n.text("Connections")), ("Searches", L10n.text("Searches")), ("Tags", L10n.text("Tags"))]
                 ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                     switchRow(item.title, isOn: Binding(
                         get: { !hiddenSections.split(separator: ",").map(String.init).contains(item.id) },
@@ -441,8 +452,8 @@ struct SettingsSheet: View {
                         }), last: index == items.count - 1)
                 }
             }
-            group("Toolbar") {
-                row("Customize toolbar") {
+            group(L10n.text("Toolbar")) {
+                row(L10n.text("Customize toolbar")) {
                     let command = CommandCatalog["customizeToolbar"]
                     Button(command.title) {
                         dismiss()
@@ -450,7 +461,7 @@ struct SettingsSheet: View {
                     }
                     .buttonStyle(PathsButtonStyle(scale: s))
                 }
-                switchRow("Show labels", isOn: $tb.showLabels, last: true)
+                switchRow(L10n.text("Show labels"), isOn: $tb.showLabels, last: true)
             }
         case .sorting:
             sortingContent
@@ -458,24 +469,24 @@ struct SettingsSheet: View {
             FolderAccessBox(scale: s)
         case .ai:
             group {
-                row("Provider", last: true) {
+                row(L10n.text("Provider"), last: true) {
                     // Shown as Off, Local, Other. Stored as 0, 2, 1.
-                    SegmentedChoice(options: ["Off", "Local", "Other"],
+                    SegmentedChoice(options: [L10n.text("Off"), L10n.text("Local"), L10n.text("Other")],
                                     selection: Binding(
                                         get: { [0: 0, 2: 1, 1: 2][aiProvider] ?? 0 },
                                         set: { aiProvider = [0, 2, 1][$0] }),
                                     scale: s)
                 }
             }
-            group("Local") {
-                row("Address") {
-                    TextField("Address", text: $aiLocalAddress)
+            group(L10n.text("Local")) {
+                row(L10n.text("Address")) {
+                    TextField(L10n.text("Address"), text: $aiLocalAddress)
                         .textFieldStyle(.roundedBorder)
                         .frame(width: 220 * s)
                 }
-                row("Model") {
+                row(L10n.text("Model")) {
                     if localModels.isEmpty {
-                        TextField("Model", text: $aiLocalModel)
+                        TextField(L10n.text("Model"), text: $aiLocalModel)
                             .textFieldStyle(.roundedBorder)
                             .frame(width: 220 * s)
                     } else {
@@ -487,8 +498,8 @@ struct SettingsSheet: View {
                         .frame(width: 220 * s, alignment: .trailing)
                     }
                 }
-                row(localStatus.isEmpty ? "Look for installed models" : localStatus, last: true) {
-                    Button("Find models") {
+                row(localStatus.isEmpty ? L10n.text("Look for installed models") : localStatus, last: true) {
+                    Button(L10n.text("Find models")) {
                         Task {
                             let result = await AIStore.localModels(address: aiLocalAddress)
                             localModels = result.models
@@ -500,27 +511,27 @@ struct SettingsSheet: View {
                 }
             }
             .opacity(aiProvider == AIProvider.other.rawValue ? 0.55 : 1)
-            group("Other") {
-                row("Address", "OpenAI, Gemini, Mistral, Groq, OpenRouter or any OpenAI-compatible service") {
+            group(L10n.text("Other")) {
+                row(L10n.text("Address"), L10n.text("OpenAI, Gemini, Mistral, Groq, OpenRouter or any OpenAI-compatible service")) {
                     TextField("https://api.openai.com/v1", text: $aiOtherURL)
                         .textFieldStyle(.roundedBorder)
                         .frame(width: 220 * s)
                 }
-                row("API key", "Stored in the Keychain on this Mac") {
-                    SecureField("Key", text: $apiKeyText)
+                row(L10n.text("API key"), L10n.text("Stored in the Keychain on this Mac")) {
+                    SecureField(L10n.text("Key"), text: $apiKeyText)
                         .textFieldStyle(.roundedBorder)
                         .frame(width: 220 * s)
                         .onSubmit { AIStore.setAPIKey(apiKeyText) }
                 }
-                row("Model") {
-                    TextField("Model", text: $aiOtherModel)
+                row(L10n.text("Model")) {
+                    TextField(L10n.text("Model"), text: $aiOtherModel)
                         .textFieldStyle(.roundedBorder)
                         .frame(width: 220 * s)
                 }
-                row(otherStatus.isEmpty ? "Check the address, key and model" : otherStatus, last: true) {
+                row(otherStatus.isEmpty ? L10n.text("Check the address, key and model") : otherStatus, last: true) {
                     HStack(spacing: 8) {
                         if testing { ProgressView().controlSize(.small) }
-                        Button("Test connection") {
+                        Button(L10n.text("Test connection")) {
                             AIStore.setAPIKey(apiKeyText)
                             testing = true
                             Task {
@@ -534,10 +545,10 @@ struct SettingsSheet: View {
                 }
             }
             .opacity(aiProvider == AIProvider.local.rawValue ? 0.55 : 1)
-            group("Privacy") {
-                switchRow("Send file contents", subtitle: "Off: only names, dates, sizes and kinds are sent", isOn: $aiSendContents, last: true)
+            group(L10n.text("Privacy")) {
+                switchRow(L10n.text("Send file contents"), subtitle: L10n.text("Off: only names, dates, sizes and kinds are sent"), isOn: $aiSendContents, last: true)
             }
-            Text("Nothing is changed without your confirmation. With Local, nothing leaves this Mac.")
+            Text(L10n.text("Nothing is changed without your confirmation. With Local, nothing leaves this Mac."))
                 .font(.system(size: 12 * s))
                 .foregroundStyle(.secondary)
                 .padding(.leading, 4)
@@ -546,10 +557,10 @@ struct SettingsSheet: View {
                 row(aboutLine) { EmptyView() }
                 row(FiletorApp.forkCredit) { EmptyView() }
                 row("github.com/\(UpdateChecker.repo)") {
-                    Link("Open", destination: URL(string: "https://github.com/\(UpdateChecker.repo)")!)
+                    Link(L10n.text("Open"), destination: URL(string: "https://github.com/\(UpdateChecker.repo)")!)
                 }
-                row("Release notes", last: true) {
-                    Link("Open", destination: URL(string: "https://github.com/\(UpdateChecker.repo)/releases")!)
+                row(L10n.text("Release notes"), last: true) {
+                    Link(L10n.text("Open"), destination: URL(string: "https://github.com/\(UpdateChecker.repo)/releases")!)
                 }
             }
         }
@@ -560,7 +571,7 @@ struct SettingsSheet: View {
         HStack(spacing: 0) {
             sidebar
             VStack(alignment: .leading, spacing: 16 * s) {
-                Text(page.rawValue).font(.system(size: 22 * s, weight: .semibold))
+                Text(page.title).font(.system(size: 22 * s, weight: .semibold))
                 if page == .shortcuts {
                     ShortcutEditor(app: app)
                 } else {

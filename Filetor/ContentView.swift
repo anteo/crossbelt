@@ -47,11 +47,11 @@ struct ContentView: View {
                         InfoPanel(app: app)
                     }
                 }
-                    .alert("Filetor+", isPresented: Binding(
+                    .alert(L10n.text("Filetor+"), isPresented: Binding(
                         get: { app.alert != nil },
                         set: { if !$0 { app.alert = nil } }
                     )) {
-                        Button("OK") {}
+                        Button(L10n.text("OK")) {}
                     } message: {
                         Text(app.alert ?? "")
                     }
@@ -73,7 +73,7 @@ struct ContentView: View {
                 HStack(spacing: 12) {
                     Text(text)
                     if app.sortUndo != nil {
-                        Button("Undo") {
+                        Button(L10n.text("Undo")) {
                             if let error = app.sortUndo?() { app.alert = error }
                             app.sortUndo = nil
                             withAnimation { app.sortNotice = nil }
@@ -546,7 +546,7 @@ private struct UndoFailureSheet: View {
     var body: some View {
         if let failure = app.undoFailure {
             VStack(alignment: .leading, spacing: 12) {
-                Text(failure.undoing ? "Couldn't Undo" : "Couldn't Redo")
+                Text(failure.undoing ? L10n.text("Couldn't Undo") : L10n.text("Couldn't Redo"))
                     .font(.headline)
                 if let item = failure.item {
                     FileDialogItemRow(file: item.url, isDirectory: item.isDirectory, iconURL: item.iconURL) {
@@ -569,19 +569,19 @@ private struct UndoFailureSheet: View {
                     .textSelection(.enabled)
                 if failure.total > 1 {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("\(failure.completed) of \(failure.total) items completed.")
-                        if failure.skipped > 0 { Text("Skipped items: \(failure.skipped)") }
+                        Text(L10n.format("%@ of %@ items completed.", "\(failure.completed)", "\(failure.total)"))
+                        if failure.skipped > 0 { Text(L10n.format("Skipped items: %@", "\(failure.skipped)")) }
                     }
                     .foregroundStyle(.secondary)
                 }
                 HStack {
-                    Button("Stop", role: .cancel) { app.resolveUndoFailure(failure.id, choice: .stop) }
+                    Button(L10n.text("Stop"), role: .cancel) { app.resolveUndoFailure(failure.id, choice: .stop) }
                         .keyboardShortcut(.cancelAction)
                     Spacer()
                     if app.resolvingUndoFailure { ProgressView().controlSize(.small) }
-                    Button("Skip") { app.resolveUndoFailure(failure.id, choice: .skip) }
+                    Button(L10n.text("Skip")) { app.resolveUndoFailure(failure.id, choice: .skip) }
                     if failure.canRetry {
-                        Button("Retry") { app.resolveUndoFailure(failure.id, choice: .retry) }
+                        Button(L10n.text("Retry")) { app.resolveUndoFailure(failure.id, choice: .retry) }
                             .keyboardShortcut(.defaultAction)
                     }
                 }
@@ -600,33 +600,33 @@ private struct AppAlerts: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .alert("Delete Immediately?", isPresented: Binding(
+            .alert(L10n.text("Delete Immediately?"), isPresented: Binding(
             get: { app.pendingDelete != nil },
             set: { if !$0 { app.pendingDelete = nil } }
         ), presenting: app.pendingDelete) { request in
-            Button("Delete", role: .destructive) { app.confirmDelete(request) }
-            Button("Cancel", role: .cancel) { app.pendingDelete = nil }
+            Button(L10n.text("Delete"), role: .destructive) { app.confirmDelete(request) }
+            Button(L10n.text("Cancel"), role: .cancel) { app.pendingDelete = nil }
         } message: { request in
             let items = request.items
             let file = items.count == 1 ? items.first?.url : nil
-            let selection = file.map { "\"\($0.lastPathComponent)\"" } ?? "\(items.count) items"
+            let selection = file.map { "\"\($0.lastPathComponent)\"" } ?? L10n.count("%lld items", items.count)
             let folderObjects = items.compactMap(\.contentsCount).reduce(0, +)
             let message = folderObjects > 0
-                ? "\(selection) will be deleted right away, including \(folderObjects) objects in S3 folders. You can't undo this."
-                : "\(selection) will be deleted right away. You can't undo this."
+                ? L10n.format("%@ will be deleted right away, including %@ objects in S3 folders. You can't undo this.", "\(selection)", "\(folderObjects)")
+                : L10n.format("%@ will be deleted right away. You can't undo this.", "\(selection)")
             Text(file.map { "\(message)\n\n\(FileReference($0).displayPath)" } ?? message)
         }
-        .alert("Filetor+ \(app.updater.promptVersion ?? "") is available", isPresented: Binding(
+        .alert(L10n.format("Filetor+ %@ is available", "\(app.updater.promptVersion ?? "")"), isPresented: Binding(
             get: { app.updater.promptVersion != nil },
             set: { if !$0 { app.updater.promptVersion = nil } }
         )) {
-            Button("Download") {
+            Button(L10n.text("Download")) {
                 if case .available(_, let url) = app.updater.state { NSWorkspace.shared.open(url) }
                 app.updater.promptVersion = nil
             }
-            Button("Later", role: .cancel) { app.updater.promptVersion = nil }
+            Button(L10n.text("Later"), role: .cancel) { app.updater.promptVersion = nil }
         } message: {
-            Text("You have version \(app.updater.installed). The update is also shown in Settings.")
+            Text(L10n.format("You have version %@. The update is also shown in Settings.", "\(app.updater.installed)"))
         }
     }
 }

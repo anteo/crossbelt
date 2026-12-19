@@ -97,7 +97,7 @@ final class NetworkBrowser: NSObject, NetServiceBrowserDelegate, NetServiceDeleg
     private func mount(_ url: URL) {
         Task.detached {
             let kind = ConnectionKind(scheme: url.scheme) ?? .smb
-            ConnectionDiagnostic.event(kind, "Mounting with macOS", port: url.port)
+            ConnectionDiagnostic.event(kind, L10n.text("Mounting with macOS"), port: url.port)
             let opts = NSMutableDictionary()
             opts["UIOption"] = "AllowUI"
             var points: Unmanaged<CFArray>?
@@ -108,15 +108,15 @@ final class NetworkBrowser: NSObject, NetServiceBrowserDelegate, NetServiceDeleg
             let mounted = point
             let failure: ConnectionDiagnostic?
             if mounted != nil {
-                ConnectionDiagnostic.event(kind, "Mounted", port: url.port)
+                ConnectionDiagnostic.event(kind, L10n.text("Mounted"), port: url.port)
                 failure = nil
             } else if rc == -128 {
                 failure = nil
             } else {
                 let summary = rc == 0 || rc == EEXIST
-                    ? "macOS did not return a mount point."
-                    : "macOS couldn’t mount the network share."
-                failure = ConnectionDiagnostic(kind: kind, stage: "Mount with macOS", summary: summary,
+                    ? L10n.text("macOS did not return a mount point.")
+                    : L10n.text("macOS couldn’t mount the network share.")
+                failure = ConnectionDiagnostic(kind: kind, stage: L10n.text("Mount with macOS"), summary: summary,
                                                reason: "NetFS \(rc)", port: url.port).recorded()
             }
             await MainActor.run {
@@ -382,7 +382,7 @@ final class NetworkBrowser: NSObject, NetServiceBrowserDelegate, NetServiceDeleg
     }
 
     nonisolated private static func bonjourFailure(_ kind: ConnectionKind) -> ConnectionDiagnostic {
-        ConnectionDiagnostic(kind: kind, stage: "Resolve Bonjour service", summary: "Filetor+ couldn’t find the shared server’s address.",
-                             reason: "Bonjour resolution failed").recorded()
+        ConnectionDiagnostic(kind: kind, stage: L10n.text("Resolve Bonjour service"), summary: L10n.text("Filetor+ couldn’t find the shared server’s address."),
+                             reason: L10n.text("Bonjour resolution failed")).recorded()
     }
 }

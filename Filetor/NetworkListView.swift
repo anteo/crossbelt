@@ -51,7 +51,7 @@ struct NetworkListView: View {
             Image(systemName: "globe")
                 .accessibilityHidden(true)
         } title: {
-            Text("Network")
+            Text(L10n.text("Network"))
                 .fontWeight(.medium)
                 .padding(.leading, 8 * scale)
         } status: {
@@ -76,24 +76,24 @@ struct NetworkListView: View {
         HStack(spacing: 6 * scale) {
             if let connecting = browser.connecting {
                 ProgressView().controlSize(.small)
-                Text("Connecting to \(connecting)…")
-                    .help("Connecting to \(connecting)…")
+                Text(L10n.format("Connecting to %@…", "\(connecting)"))
+                    .help(L10n.format("Connecting to %@…", "\(connecting)"))
             } else if searching && servers.isEmpty {
                 ProgressView().controlSize(.small)
-                Text("Searching the network…")
+                Text(L10n.text("Searching the network…"))
             } else {
                 if searching {
                     ProgressView().controlSize(.small)
-                        .accessibilityLabel("Searching the network…")
+                        .accessibilityLabel(L10n.text("Searching the network…"))
                 }
-                Text(servers.count == 1 ? "1 server" : "\(servers.count) servers")
+                Text(L10n.count("%lld servers", servers.count))
             }
         }
     }
 
     private var emptyState: some View {
         VStack(spacing: 8) {
-            Text("No servers found.")
+            Text(L10n.text("No servers found."))
             Button(connectTitle, action: openAddress)
                 .disabled(!canConnect)
         }
@@ -204,7 +204,7 @@ struct NetworkListView: View {
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(selectedID == server.id ? .isSelected : [])
             .accessibilityAction { select(server.id) }
-            .accessibilityAction(named: Text("Connect")) { connect(server) }
+            .accessibilityAction(named: Text(L10n.text("Connect"))) { connect(server) }
     }
 
     private func select(_ id: NetworkServer.ID?) {

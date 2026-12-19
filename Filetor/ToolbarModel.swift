@@ -9,10 +9,10 @@ struct ToolbarEntry: Codable, Identifiable, Hashable {
 enum ToolCatalog {
     /// Items drawn by dedicated views instead of a plain button.
     static let special: [String: (title: String, symbol: String)] = [
-        "backfwd": ("Back/Forward", "chevron.left.chevron.right"),
-        "title": ("Title", "textformat"),
-        "view": ("View", "list.bullet"),
-        "space": ("Space", "rectangle.dashed"),
+        "backfwd": (L10n.text("Back/Forward"), "chevron.left.chevron.right"),
+        "title": (L10n.text("Title"), "textformat"),
+        "view": (L10n.text("View"), "list.bullet"),
+        "space": (L10n.text("Space"), "rectangle.dashed"),
     ]
 
     static func command(_ kind: String) -> AppCommand? {

@@ -189,13 +189,13 @@ final class ConnectionStore {
             request[kSecValueData as String] = data
             status = SecItemAdd(request as CFDictionary, nil)
         }
-        guard status == errSecSuccess else { throw ConnectionError("Couldn’t save credentials in Keychain (\(status)).") }
+        guard status == errSecSuccess else { throw ConnectionError(L10n.format("Couldn’t save credentials in Keychain (%@).", "\(status)")) }
     }
 
     func forgetSecrets(_ id: UUID) throws {
         let status = SecItemDelete(query(id) as CFDictionary)
         guard status == errSecItemNotFound || status == errSecSuccess else {
-            throw ConnectionError("Couldn’t remove credentials from Keychain (\(status)).")
+            throw ConnectionError(L10n.format("Couldn’t remove credentials from Keychain (%@).", "\(status)"))
         }
     }
 
@@ -207,7 +207,7 @@ final class ConnectionStore {
         var keys = UserDefaults.standard.dictionary(forKey: Self.hostKey) as? [String: String] ?? [:]
         let identity = hostIdentity(url)
         guard keys[identity] == nil || keys[identity] == key else {
-            throw ConnectionError("The SSH host key has changed.")
+            throw ConnectionError(L10n.text("The SSH host key has changed."))
         }
         keys[identity] = key
         UserDefaults.standard.set(keys, forKey: Self.hostKey)

@@ -102,7 +102,7 @@ nonisolated struct FileObjectIdentity: Equatable, Codable, Sendable {
     static func require(_ expected: Self?, at url: URL, message: String? = nil) throws {
         guard let expected, Self(at: url) == expected else {
             throw NSError(domain: "Filetor.FileIdentity", code: 1, userInfo: [
-                NSLocalizedDescriptionKey: message ?? "The original item at \(url.path) could not be verified."
+                NSLocalizedDescriptionKey: message ?? L10n.format("The original item at %@ could not be verified.", "\(url.path)")
             ])
         }
     }
@@ -136,9 +136,9 @@ nonisolated struct CopiedFileVersion: Equatable, Sendable {
 
         var errorDescription: String? {
             switch self {
-            case .unverified: "The copy could not be verified and was left in place."
-            case .changed: "The copy changed after it was created and was left in place."
-            case .sourceChanged: "This volume has no Trash and the original file is missing or has changed. The copy was left in place."
+            case .unverified: L10n.text("The copy could not be verified and was left in place.")
+            case .changed: L10n.text("The copy changed after it was created and was left in place.")
+            case .sourceChanged: L10n.text("This volume has no Trash and the original file is missing or has changed. The copy was left in place.")
             }
         }
     }
@@ -260,7 +260,7 @@ nonisolated struct LocalFileTreeVersion: Sendable {
         }
         guard actual == entries else {
             throw NSError(domain: "Filetor.ChangedItem", code: 1, userInfo: [
-                NSLocalizedDescriptionKey: "\(url.lastPathComponent) changed during the operation."
+                NSLocalizedDescriptionKey: L10n.format("%@ changed during the operation.", "\(url.lastPathComponent)")
             ])
         }
     }
@@ -323,7 +323,7 @@ nonisolated struct FileMutationItem: Sendable {
         let target = path ?? url
         try FileObjectIdentity.require(identity, at: target)
         if let version, try Self.localVersion(at: target) != version {
-            throw NSError(domain: "Filetor.SourceChanged", code: 1, userInfo: [NSLocalizedDescriptionKey: "The source changed during transfer."])
+            throw NSError(domain: "Filetor.SourceChanged", code: 1, userInfo: [NSLocalizedDescriptionKey: L10n.text("The source changed during transfer.")])
         }
     }
 }
@@ -357,12 +357,12 @@ nonisolated struct BatchRenamePlan: Sendable {
     static func nameProblem(in pairs: [(URL, String)]) -> String? {
         var destinations = Set<String>()
         for (url, name) in pairs {
-            if name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "A name cannot be empty." }
-            if name == "." || name == ".." || name.contains("/") || name.contains("\0") { return "\"\(name)\" is not a valid name." }
+            if name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return L10n.text("A name cannot be empty.") }
+            if name == "." || name == ".." || name.contains("/") || name.contains("\0") { return L10n.format("\"%@\" is not a valid name.", "\(name)") }
             let directory = url.deletingLastPathComponent()
             let key = directory.isFileURL ? directory.standardizedFileURL.path : directory.absoluteString
             if !destinations.insert(key + "/" + name).inserted {
-                return "Two items in the same folder would get the name \"\(name)\"."
+                return L10n.format("Two items in the same folder would get the name \"%@\".", "\(name)")
             }
         }
         return nil
@@ -393,7 +393,7 @@ nonisolated struct BatchRenamePlan: Sendable {
         let sources = Set(siblings.map { $0.from.lastPathComponent })
         let destinations = Set(siblings.map { $0.to.lastPathComponent })
         guard sources.count == siblings.count, destinations.count == siblings.count else {
-            throw InvalidPlan(message: "The rename contains duplicate paths in \(directory.path).")
+            throw InvalidPlan(message: L10n.format("The rename contains duplicate paths in %@.", "\(directory.path)"))
         }
         for move in siblings {
             try FileObjectIdentity.require(move.identity, at: move.from)
@@ -402,7 +402,7 @@ nonisolated struct BatchRenamePlan: Sendable {
             let names = try FileManager.default.contentsOfDirectory(atPath: directory.path)
             let matching = names.filter { $0.caseInsensitiveCompare(move.to.lastPathComponent) == .orderedSame }
             if matching.count != 1 || !matching.allSatisfy(sources.contains) {
-                throw InvalidPlan(message: "\(move.to.path) already exists.")
+                throw InvalidPlan(message: L10n.format("%@ already exists.", "\(move.to.path)"))
             }
         }
     }
@@ -418,7 +418,7 @@ nonisolated struct BatchRenamePlan: Sendable {
                     if let first = siblings.first, !workspace.supportsWorkspace(at: first.from.deletingLastPathComponent()) {
                         // Without staging, a rename must go directly to a free target.
                         guard siblings.allSatisfy({ !LocalFileSystem.exists($0.to) }) else {
-                            throw InvalidPlan(message: "This rename needs temporary names on the destination volume. Rename the items separately.")
+                            throw InvalidPlan(message: L10n.text("This rename needs temporary names on the destination volume. Rename the items separately."))
                         }
                         for move in siblings {
                             try operation.move(move.from, to: move.to, expected: move.identity)

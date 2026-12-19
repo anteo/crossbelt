@@ -47,23 +47,23 @@ struct BatchRenameSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("Rename \(urls.count) Items").font(.system(size: 22 * s))
+            Text(L10n.format("Rename %@ Items", "\(urls.count)")).font(.system(size: 22 * s))
 
-            SegmentedChoice(options: ["Replace Text", "Add Text", "Numbering"], selection: $mode, scale: s)
+            SegmentedChoice(options: [L10n.text("Replace Text"), L10n.text("Add Text"), L10n.text("Numbering")], selection: $mode, scale: s)
 
             Group {
                 switch mode {
                 case 0:
-                    field("Find", $find)
-                    field("Replace with", $replaceWith)
+                    field(L10n.text("Find"), $find)
+                    field(L10n.text("Replace with"), $replaceWith)
                 case 1:
-                    field("Text", $addText)
-                    SegmentedChoice(options: ["Before name", "After name"],
+                    field(L10n.text("Text"), $addText)
+                    SegmentedChoice(options: [L10n.text("Before name"), L10n.text("After name")],
                                     selection: Binding(get: { addAfter ? 1 : 0 }, set: { addAfter = ($0 == 1) }), scale: s)
                 default:
-                    field("Name (empty keeps original)", $baseName)
+                    field(L10n.text("Name (empty keeps original)"), $baseName)
                     HStack(spacing: 10) {
-                        Text("Start at")
+                        Text(L10n.text("Start at"))
                         TextField("1", value: $start, format: .number)
                             .textFieldStyle(PathsTextFieldStyle(scale: s))
                             .frame(width: 80 * s)
@@ -71,7 +71,7 @@ struct BatchRenameSheet: View {
                 }
             }
 
-            Text("Preview").foregroundStyle(.secondary)
+            Text(L10n.text("Preview")).foregroundStyle(.secondary)
             ScrollView {
                 VStack(alignment: .leading, spacing: 4) {
                     ForEach(Array(zip(urls, newNames).enumerated()), id: \.offset) { _, pair in
@@ -99,10 +99,10 @@ struct BatchRenameSheet: View {
 
             HStack(spacing: 12) {
                 Spacer()
-                Button("Cancel") { dismiss() }
+                Button(L10n.text("Cancel")) { dismiss() }
                     .buttonStyle(PathsButtonStyle(scale: s))
                     .keyboardShortcut(.cancelAction)
-                Button("Rename") {
+                Button(L10n.text("Rename")) {
                     app.applyBatchRename(Array(zip(urls, newNames)))
                     dismiss()
                 }

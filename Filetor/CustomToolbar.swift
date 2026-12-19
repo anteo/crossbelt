@@ -54,8 +54,8 @@ private struct SearchOptionsButton: NSViewRepresentable {
         button.setButtonType(.momentaryPushIn)
         button.imagePosition = .imageOnly
         button.contentTintColor = .secondaryLabelColor
-        button.toolTip = "Search filters and scope"
-        button.setAccessibilityLabel("Search Options")
+        button.toolTip = L10n.text("Search filters and scope")
+        button.setAccessibilityLabel(L10n.text("Search Options"))
         button.target = context.coordinator
         button.action = #selector(Coordinator.press(_:))
         button.image = icon
@@ -315,7 +315,7 @@ struct CustomToolbar: View {
                 }
                 HStack(alignment: .top, spacing: spacing) {
                     if model.entries.isEmpty {
-                        toolbarButton("Customize", symbol: "gearshape", tip: "Customize Toolbar…") {
+                        toolbarButton(L10n.text("Customize"), symbol: "gearshape", tip: L10n.text("Customize Toolbar…")) {
                             CommandCatalog["customizeToolbar"].perform(in: commandContext)
                         }
                     }
@@ -323,7 +323,7 @@ struct CustomToolbar: View {
                         entryView(entry, compactView: compactView)
                     }
                     if !hiddenButtons.isEmpty {
-                        toolbarButton("More", symbol: "chevron.right.2") {
+                        toolbarButton(L10n.text("More"), symbol: "chevron.right.2") {
                             showOverflowMenu(hiddenButtons)
                         }
                         .background(ToolbarMenuAnchor(view: moreMenuAnchor).allowsHitTesting(false))
@@ -365,7 +365,7 @@ struct CustomToolbar: View {
     }
 
     private var navigationButtons: some View {
-        itemLabel("Back/Forward", width: width("backfwd")) {
+        itemLabel(L10n.text("Back/Forward"), width: width("backfwd")) {
             capsule {
                 HStack(spacing: 0) {
                     navButton(CommandCatalog["back"], symbol: "chevron.left")
@@ -388,7 +388,7 @@ struct CustomToolbar: View {
     private func searchControl(expanded: Bool, width: CGFloat) -> some View {
         let pane = app.active
         let hasOptions = pane.supportsRecursiveSearch
-        return itemLabel("Search", width: width) {
+        return itemLabel(L10n.text("Search"), width: width) {
             capsule {
                 HStack(spacing: expanded ? 4 * s : 0) {
                     if hasOptions {
@@ -404,15 +404,15 @@ struct CustomToolbar: View {
                             }
                     } else if expanded {
                         Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                            .help("Search by file name")
+                            .help(L10n.text("Search by file name"))
                     } else {
                         Button { searchRevealed = true } label: {
                             Image(systemName: "magnifyingglass")
                                 .frame(width: width, height: controlHeight)
                         }
                         .buttonStyle(ToolButtonStyle())
-                        .accessibilityLabel("Search")
-                        .help("Show the search field")
+                        .accessibilityLabel(L10n.text("Search"))
+                        .help(L10n.text("Show the search field"))
                     }
                     searchField(in: pane, aiEnabled: aiProvider != 0 && hasOptions)
                         .frame(width: expanded ? nil : 0)
@@ -467,8 +467,8 @@ struct CustomToolbar: View {
             if app.active === pane { pane.editSearchText(text) }
         })
         let placeholder = pane.currentSearch.searchContents == true
-            ? "Search file contents"
-            : (aiEnabled ? "Search or ask AI" : "Search")
+            ? L10n.text("Search file contents")
+            : (aiEnabled ? L10n.text("Search or ask AI") : L10n.text("Search"))
 
         return HStack(spacing: 4 * s) {
             TextField(placeholder, text: query)
@@ -499,8 +499,8 @@ struct CustomToolbar: View {
                 Button { clearSearch(in: pane) } label: { Image(systemName: "xmark.circle.fill") }
                     .buttonStyle(.plain)
                     .foregroundStyle(.secondary)
-                    .accessibilityLabel("Clear Search")
-                    .help("Clear search (Esc)")
+                    .accessibilityLabel(L10n.text("Clear Search"))
+                    .help(L10n.text("Clear search (Esc)"))
             }
             if aiEnabled {
                 Button { toggleDictation(in: pane) } label: {
@@ -508,8 +508,8 @@ struct CustomToolbar: View {
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(speech.listening ? Color.filetor : Color.secondary)
-                .accessibilityLabel(speech.listening ? "Stop Dictation" : "Dictate Search")
-                .help(speech.listening ? "Stop dictation" : "Dictate search")
+                .accessibilityLabel(speech.listening ? L10n.text("Stop Dictation") : L10n.text("Dictate Search"))
+                .help(speech.listening ? L10n.text("Stop dictation") : L10n.text("Dictate search"))
                 if !pane.searchText.isEmpty {
                     Button {
                         stopDictation()
@@ -519,8 +519,8 @@ struct CustomToolbar: View {
                             .foregroundStyle(Self.aiIconGradient)
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("Search with AI")
-                    .help("Search with AI")
+                    .accessibilityLabel(L10n.text("Search with AI"))
+                    .help(L10n.text("Search with AI"))
                 }
             }
         }
@@ -570,7 +570,7 @@ struct CustomToolbar: View {
             case "backfwd":
                 for id in ["back", "forward"] { menu.addItem(commandItem(CommandCatalog[id], anchor: moreMenuAnchor)) }
             case "view":
-                let viewItem = NSMenuItem(title: "View", action: nil, keyEquivalent: "")
+                let viewItem = NSMenuItem(title: L10n.text("View"), action: nil, keyEquivalent: "")
                 viewItem.submenu = viewModesMenu(anchor: moreMenuAnchor)
                 menu.addItem(viewItem)
             default:
@@ -595,7 +595,7 @@ struct CustomToolbar: View {
         if compact {
             let mode = CommandCatalog.viewModes.first { $0.state?(commandContext) == true } ?? CommandCatalog["asList"]
             Button { viewMenuAnchor.show(viewModesMenu(anchor: viewMenuAnchor)) } label: {
-                itemLabel("View", width: selectorWidth) {
+                itemLabel(L10n.text("View"), width: selectorWidth) {
                     capsule {
                         HStack(spacing: 5 * s) {
                             Image(systemName: mode.toolbar?.symbol ?? "list.bullet").font(.system(size: 14 * s))
@@ -608,10 +608,10 @@ struct CustomToolbar: View {
             }
             .buttonStyle(ToolButtonStyle())
             .accessibilityLabel(Text(mode.title))
-            .help("Change view")
+            .help(L10n.text("Change view"))
             .background(ToolbarMenuAnchor(view: viewMenuAnchor).allowsHitTesting(false))
         } else {
-            itemLabel("View", width: selectorWidth) {
+            itemLabel(L10n.text("View"), width: selectorWidth) {
                 capsule {
                     HStack(spacing: 1) {
                         ForEach(CommandCatalog.viewModes) { item in
@@ -727,10 +727,10 @@ struct CustomToolbar: View {
     private var transferButton: some View {
         let hasFailed = app.transfers.hasFailed
         let progress = app.transfers.overall
-        let title = hasFailed ? "Transfer Errors" : "Transfers"
+        let title = hasFailed ? L10n.text("Transfer Errors") : L10n.text("Transfers")
 
         return Button { CommandCatalog["transfers"].perform(in: commandContext) } label: {
-            itemLabel(hasFailed ? "Failed" : "\(Int(progress * 100))%", width: buttonWidth) {
+            itemLabel(hasFailed ? L10n.text("Failed") : "\(Int(progress * 100))%", width: buttonWidth) {
                 capsule {
                     ZStack {
                         Circle().stroke(Color.primary.opacity(0.18), lineWidth: 1.2 * s)
@@ -790,10 +790,10 @@ struct CustomizeSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Customize Toolbar").font(.system(size: 22 * s))
+            Text(L10n.text("Customize Toolbar")).font(.system(size: 22 * s))
             palette
             VStack(alignment: .leading, spacing: 6) {
-                Text("Toolbar").foregroundStyle(.secondary)
+                Text(L10n.text("Toolbar")).foregroundStyle(.secondary)
                 toolbar
             }
             footer
@@ -832,7 +832,7 @@ struct CustomizeSheet: View {
     private var palette: some View {
         ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 12) {
-                Text("Click an item to add or remove it. Drag items into the toolbar to add or reorder them, or back to this list to remove them.")
+                Text(L10n.text("Click an item to add or remove it. Drag items into the toolbar to add or reorder them, or back to this list to remove them."))
                     .foregroundStyle(.secondary)
 
                 WrapGrid(cellWidth: 118 * s, rowSpacing: 14 * s) {
@@ -893,9 +893,9 @@ struct CustomizeSheet: View {
 
     private var footer: some View {
         let displayMode = HStack(spacing: 12) {
-            Text("Show")
+            Text(L10n.text("Show"))
             SegmentedChoice(
-                options: ["Icon and Text", "Icon Only"],
+                options: [L10n.text("Icon and Text"), L10n.text("Icon Only")],
                 selection: Binding(
                     get: { model.showLabels ? 0 : 1 },
                     set: { model.showLabels = ($0 == 0); model.save() }
@@ -903,11 +903,11 @@ struct CustomizeSheet: View {
                 scale: s
             )
         }
-        let restoreDefaults = Button("Restore Defaults") {
+        let restoreDefaults = Button(L10n.text("Restore Defaults")) {
             CommandCatalog["restoreToolbar"].perform(in: CommandContext(app: app))
         }
             .buttonStyle(PathsButtonStyle(scale: s))
-        let done = Button("Done") { dismiss() }
+        let done = Button(L10n.text("Done")) { dismiss() }
             .buttonStyle(PathsButtonStyle(scale: s, prominent: true))
             .keyboardShortcut(.defaultAction)
 

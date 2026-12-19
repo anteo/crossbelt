@@ -191,7 +191,7 @@ extension AppModel {
             return
         }
         guard let connection = connections.item(id) else {
-            alert = "The saved connection for this folder was removed."
+            alert = L10n.text("The saved connection for this folder was removed.")
             return
         }
         let path = url.pathComponents.filter { $0 != "/" }
@@ -281,13 +281,13 @@ extension AppModel {
     @discardableResult
     func activateConnection(_ connection: SavedConnection, credentials: ConnectionSecrets,
                             in pane: PaneModel, path: [String]? = nil) async throws -> SavedConnection {
-        guard connectionSessions.opening == nil else { throw ConnectionError("Another connection is in progress.") }
+        guard connectionSessions.opening == nil else { throw ConnectionError(L10n.text("Another connection is in progress.")) }
         guard !connectionSessions.isEjectingConnection(connection.id) else {
-            throw ConnectionError("This connection is disconnecting.")
+            throw ConnectionError(L10n.text("This connection is disconnecting."))
         }
         guard let address = connection.url,
               (path ?? connection.startPath).allSatisfy(SavedConnection.validSegment) else {
-            throw ConnectionError("Enter a valid server address and folder.")
+            throw ConnectionError(L10n.text("Enter a valid server address and folder."))
         }
         let generation = pane.navigationGeneration
         let windowGeneration = connectionSessions.generation
@@ -319,7 +319,7 @@ extension AppModel {
                 effective.sftpWithoutCredentials = credentials.password.isEmpty && connection.keyFile == nil ? true : nil
             } else {
                 guard credentials.isUsable(for: connection) else {
-                    throw ConnectionError("Enter the credentials for this connection.")
+                    throw ConnectionError(L10n.text("Enter the credentials for this connection."))
                 }
                 let s3 = try S3FileSystem(connection: connection, credentials: credentials, endpoint: address)
                 do { try await s3.connect() }
@@ -355,7 +355,7 @@ extension AppModel {
                 throw CancellationError()
             }
             if isNew, let provider = session.provider, !fileSystems.register(provider) {
-                throw ConnectionError("Couldn’t open the remote file system.")
+                throw ConnectionError(L10n.text("Couldn’t open the remote file system."))
             }
         } catch {
             if isNew, let provider = session.provider { await provider.disconnect() }
@@ -384,12 +384,12 @@ extension AppModel {
                 case .noMountPoint: continuation.resume(throwing: CancellationError())
                 }
             }) {
-                continuation.resume(throwing: ConnectionError("Another network connection is in progress."))
+                continuation.resume(throwing: ConnectionError(L10n.text("Another network connection is in progress.")))
             }
         }
     }
 }
 
 nonisolated private struct ConnectionFolderError: LocalizedError {
-    var errorDescription: String? { "The folder is unavailable on the server." }
+    var errorDescription: String? { L10n.text("The folder is unavailable on the server.") }
 }

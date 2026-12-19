@@ -318,7 +318,7 @@ nonisolated final class FileSystems: @unchecked Sendable {
 
     func create(in directory: URL, folder: Bool) async throws -> FileMutationItem {
         let provider = try require(folder ? .createDirectory : .createFile, at: directory)
-        let base = folder ? "Untitled Folder" : "untitled"
+        let base = folder ? L10n.text("Untitled Folder") : "untitled"
         var suffix = 1
         while true {
             try Task.checkCancellation()
@@ -587,7 +587,7 @@ nonisolated final class FileSystems: @unchecked Sendable {
                     if let identity = created.identity { workspace.discard(created.url, expected: identity) }
                     throw error
                 }
-                let message = "\(error.localizedDescription) A partial folder may remain at \(created.url.absoluteString)."
+                let message = L10n.format("%@ A partial folder may remain at %@.", "\(error.localizedDescription)", "\(created.url.absoluteString)")
                 throw PartialTransferError(message: message)
             }
         }
@@ -617,12 +617,12 @@ nonisolated final class FileSystems: @unchecked Sendable {
         if move {
             let path = written.isFileURL ? written.path : written.absoluteString
             guard !cancelled(), !Task.isCancelled else {
-                throw PartialTransferError(message: "Copied to \(path). The move stopped before removing the source.")
+                throw PartialTransferError(message: L10n.format("Copied to %@. The move stopped before removing the source.", "\(path)"))
             }
             do {
                 try await delete(snapshot)
             } catch {
-                throw PartialTransferError(message: "Copied to \(path). Source deletion could not be confirmed. \(error.localizedDescription)")
+                throw PartialTransferError(message: L10n.format("Copied to %@. Source deletion could not be confirmed. %@", "\(path)", "\(error.localizedDescription)"))
             }
         }
         return written

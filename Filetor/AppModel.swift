@@ -282,8 +282,8 @@ final class AppModel {
     @ObservationIgnored private var pendingUndoSteps: [UndoStep] = []
     private(set) var undoFailure: UndoFailure?
     private(set) var resolvingUndoFailure = false
-    var undoTitle: String? { undoSteps.last.map { "Undo " + $0.title } }
-    var redoTitle: String? { redoSteps.last.map { "Redo " + $0.title } }
+    var undoTitle: String? { undoSteps.last.map { L10n.format("Undo %@", $0.title) } }
+    var redoTitle: String? { redoSteps.last.map { L10n.format("Redo %@", $0.title) } }
 
     func pushUndo(_ title: String, retryOnFailure: Bool = false, work: FileUndoWork) {
         let step = UndoStep(title: title, retryOnFailure: retryOnFailure, work: work)
@@ -642,7 +642,7 @@ final class AppModel {
                         let chooser = NSOpenPanel()
                         chooser.allowedContentTypes = [.application]
                         chooser.directoryURL = URL(fileURLWithPath: "/Applications", isDirectory: true)
-                        chooser.prompt = "Open"
+                        chooser.prompt = L10n.text("Open")
                         if chooser.runModal() == .OK, let application = chooser.url {
                             open([copy.url], with: application)
                         }
@@ -685,7 +685,7 @@ final class AppModel {
                 let item = try await fileSystems.create(in: directory, folder: folder)
                 guard let self else { return }
                 if item.url.isFileURL {
-                    self.pushUndo(folder ? "New Folder" : "New File", retryOnFailure: true, work: Self.createdSteps(item))
+                    self.pushUndo(folder ? L10n.text("New Folder") : L10n.text("New File"), retryOnFailure: true, work: Self.createdSteps(item))
                 }
                 self.refresh(in: [FileReference(directory)])
                 guard let pane, pane.navigationGeneration == generation, pane.fileWriteDirectory == directory else { return }
@@ -760,7 +760,7 @@ final class AppModel {
         pb.clearContents()
         pb.writeObjects(urls.sorted { $0.path < $1.path } as [NSURL])
         if !NSPerformService("Finder/Show Info", pb) {
-            alert = "Could not open Get Info in Finder."
+            alert = L10n.text("Could not open Get Info in Finder.")
         }
     }
 
@@ -851,7 +851,7 @@ final class AppModel {
         var identity = item.identity
         var trashed: URL?
         var removedEmptyFolder = false
-        let unverifiedItem = "The created item could not be verified."
+        let unverifiedItem = L10n.text("The created item could not be verified.")
         let undo: () -> String? = {
             do {
                 try FileObjectIdentity.require(identity, at: url, message: unverifiedItem)
@@ -863,7 +863,7 @@ final class AppModel {
                     if url.path.withCString({ rmdir($0) }) != 0 {
                         let code = errno
                         if code == ENOTEMPTY || code == EEXIST {
-                            return "This volume has no Trash. The folder contains files and was left in place."
+                            return L10n.text("This volume has no Trash. The folder contains files and was left in place.")
                         }
                         throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
                     }
@@ -883,7 +883,7 @@ final class AppModel {
                     try FileObjectIdentity.require(identity, at: t)
                     try FileManager.default.moveItem(at: t, to: url)
                 } else {
-                    return "Nothing to redo."
+                    return L10n.text("Nothing to redo.")
                 }
                 identity = FileObjectIdentity(at: url)
                 return nil
@@ -924,7 +924,7 @@ final class AppModel {
         }
         let updateSelection = pane?.selectionAfterRemoving(urls)
         // Off the main thread: on a network disk trashItem can take a while before it fails, which showed the spinning wheel.
-        let job = TransferJob(title: "Moving to Trash")
+        let job = TransferJob(title: L10n.text("Moving to Trash"))
         let control = job.control
         transfers.enqueue(job)
         Task {
@@ -983,7 +983,7 @@ final class AppModel {
                                           updateSelection: { updateSelection?(removed.union($0)) })
         }
         if !moved.isEmpty {
-            let title = moved.count == 1 ? "Move to Trash" : "Move to Trash (\(moved.count) items)"
+            let title = moved.count == 1 ? L10n.text("Move to Trash") : L10n.format("Move to Trash (%@ items)", "\(moved.count)")
             pushUndo(title, retryOnFailure: true, work: Self.trashUndoWork(moved))
             if failed.isEmpty, noTrash.isEmpty, let sound = Self.moveToTrashSound {
                 AudioServicesPlaySystemSound(sound)
@@ -999,7 +999,7 @@ final class AppModel {
                 FileErrorItem(item.original, reading: undoing ? item.trashed : item.original, expected: item.identity)
             }, undo: {
                 if FileManager.default.fileExists(atPath: item.original.path) {
-                    return "\"\(item.original.lastPathComponent)\" already exists."
+                    return L10n.format("\"%@\" already exists.", "\(item.original.lastPathComponent)")
                 }
                 do {
                     try FileObjectIdentity.require(item.identity, at: item.trashed)
@@ -1009,7 +1009,7 @@ final class AppModel {
                 } catch { return error.localizedDescription }
             }, redo: {
                 do {
-                    try FileObjectIdentity.require(item.identity, at: item.original, message: "The restored item could not be verified.")
+                    try FileObjectIdentity.require(item.identity, at: item.original, message: L10n.text("The restored item could not be verified."))
                     var result: NSURL?
                     try FileManager.default.trashItem(at: item.original, resultingItemURL: &result)
                     if let result {
@@ -1047,7 +1047,7 @@ final class AppModel {
         let items = request.items
         pendingDelete = nil
         // Runs in the background and reports progress like a copy.
-        let job = TransferJob(title: items.count == 1 ? "Deleting \(items[0].url.lastPathComponent)" : "Deleting \(items.count) items")
+        let job = TransferJob(title: items.count == 1 ? L10n.format("Deleting %@", "\(items[0].url.lastPathComponent)") : L10n.format("Deleting %@ items", "\(items.count)"))
         let worker = Task {
             var failed: [String] = []
             var removed: Set<URL> = []
@@ -1111,7 +1111,7 @@ final class AppModel {
 
     func applyBatchRename(_ pairs: [(URL, String)], inlineRequest: PaneRenameRequest? = nil) {
         guard pairs.contains(where: { $0.0.lastPathComponent != $0.1 }) else { return }
-        guard !renameRunning else { alert = "A rename is already in progress."; return }
+        guard !renameRunning else { alert = L10n.text("A rename is already in progress."); return }
         let pane = active
         if let inlineRequest, let (_, name) = pairs.first {
             pane.trackRenameSelection(inlineRequest, newName: name)
@@ -1121,12 +1121,12 @@ final class AppModel {
             let succeeded: Bool
             do {
                 if let undo = try await fileSystems.rename(pairs) {
-                    pushUndo("Rename", retryOnFailure: true, work: undo)
+                    pushUndo(L10n.text("Rename"), retryOnFailure: true, work: undo)
                 }
                 succeeded = true
             } catch {
                 succeeded = false
-                alert = "Rename failed: \(error.localizedDescription)"
+                alert = L10n.format("Rename failed: %@", "\(error.localizedDescription)")
             }
             if let inlineRequest { pane?.finishRenameSelection(inlineRequest, succeeded: succeeded) }
             renameRunning = false
@@ -1217,7 +1217,7 @@ final class AppModel {
     func transfer(_ urls: Set<URL>, move: Bool, from source: PaneModel? = nil) {
         guard !urls.isEmpty else { return }
         guard dual else {
-            alert = "Open the second pane to copy or move between panes."
+            alert = L10n.text("Open the second pane to copy or move between panes.")
             return
         }
         guard let destination = transferDestinationPane(from: source ?? active), let dst = destination.fileWriteDirectory else { return }

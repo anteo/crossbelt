@@ -159,7 +159,7 @@ private final class RemoteFileCopy {
             let message = error.localizedDescription
             if lastError != message {
                 lastError = message
-                report("Couldn’t upload \(snapshot.url.lastPathComponent). \(message) The local copy is at \(copy.url.path).")
+                report(L10n.format("Couldn’t upload %@. %@ The local copy is at %@.", "\(snapshot.url.lastPathComponent)", "\(message)", "\(copy.url.path)"))
             }
         }
     }
@@ -173,9 +173,9 @@ private final class RemoteFileCopy {
         guard let latest = try? CopiedFileVersion.metadata(at: copy.url), latest != synchronized else { return }
         do {
             let location = try copy.recover()
-            report("Unsynced changes to \(snapshot.url.lastPathComponent) were saved locally at \(location.path).")
+            report(L10n.format("Unsynced changes to %@ were saved locally at %@.", "\(snapshot.url.lastPathComponent)", "\(location.path)"))
         } catch {
-            report("Couldn’t recover unsynced changes to \(snapshot.url.lastPathComponent). \(error.localizedDescription)")
+            report(L10n.format("Couldn’t recover unsynced changes to %@. %@", "\(snapshot.url.lastPathComponent)", "\(error.localizedDescription)"))
         }
     }
 

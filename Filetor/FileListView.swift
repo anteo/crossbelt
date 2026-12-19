@@ -45,13 +45,13 @@ struct FileListView: View {
             SearchSummaryBar(pane: pane, scale: scale)
             table.focusEffectDisabled()
         }
-        .alert("Rename", isPresented: Binding(
+        .alert(L10n.text("Rename"), isPresented: Binding(
             get: { modalRename != nil && app.renameRequest(in: pane) == modalRename },
             set: { _ in }
         ), presenting: modalRename) { request in
-            TextField("Name", text: $model.renameText)
-            Button("Cancel", role: .cancel) { app.cancelRename(request) }
-            Button("Rename") { app.commitRename(request, name: app.renameText) }
+            TextField(L10n.text("Name"), text: $model.renameText)
+            Button(L10n.text("Cancel"), role: .cancel) { app.cancelRename(request) }
+            Button(L10n.text("Rename")) { app.commitRename(request, name: app.renameText) }
         } message: { request in
             Text(FileReference(request.url).displayPath)
         }
@@ -79,7 +79,7 @@ struct FileListView: View {
             if pane.fileContent == .folder, pane.isOpening {
                 VStack(spacing: 8) {
                     ProgressView().controlSize(.small)
-                    Text("Opening folder…")
+                    Text(L10n.text("Opening folder…"))
                         .font(.system(size: 13 * scale))
                         .foregroundStyle(Color.primary.opacity(0.55))
                 }
@@ -90,9 +90,9 @@ struct FileListView: View {
                 HStack(spacing: 4) {
                     Image(systemName: "magnifyingglass")
                         .foregroundStyle(.secondary)
-                        .accessibilityLabel("Quick search")
+                        .accessibilityLabel(L10n.text("Quick search"))
                     Text(find.text).lineLimit(1).truncationMode(.head)
-                    Text("(\(find.matches.count) found)")
+                    Text(L10n.format("(%@ found)", "\(find.matches.count)"))
                         .foregroundStyle(.secondary)
                         .fixedSize()
                 }
@@ -145,7 +145,7 @@ struct FileListView: View {
         )
         .overlay {
             if pane.fileContent == .folder, let msg = pane.errorMessage {
-                ContentUnavailableView("Cannot open folder", systemImage: "lock", description: Text(msg))
+                ContentUnavailableView(L10n.text("Cannot open folder"), systemImage: "lock", description: Text(msg))
             }
         }
     }
@@ -154,37 +154,38 @@ struct FileListView: View {
     nonisolated private static func readFreeSpace(_ url: URL) -> String {
         let v = try? url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
         guard let b = v?.volumeAvailableCapacityForImportantUsage else { return "" }
-        return ByteCountFormatter.string(fromByteCount: b, countStyle: .file) + " available"
+        return ByteCountFormatter.string(fromByteCount: b, countStyle: .file) + L10n.text(" available")
     }
 
     private var statusText: String {
         if pane.viewMode == 2, pane.fileContent == .folder, pane.columns.isLoading(in: pane) {
-            return "Loading…"
+            return L10n.text("Loading…")
         }
         let items = pane.visibleFiles(ordered: false)
         let selected = pane.selectedFiles(in: items)
         if let tag = pane.tagFilter {
-            let count = items.count == 1 ? "1 item" : "\(items.count.formatted()) items"
-            let results = pane.savedSearchID != nil ? "\(count) in \(tag)" : "\(count) tagged \(tag)"
-            return (pane.tagSearching ? "Searching, " : "") + results + (selectionStatus(selected).map { ", " + $0 } ?? "")
+            let count = L10n.count("%lld items", items.count)
+            let results = pane.savedSearchID != nil ? L10n.format("%@ in %@", "\(count)", "\(tag)") : L10n.format("%@ tagged %@", "\(count)", "\(tag)")
+            return (pane.tagSearching ? L10n.text("Searching, ") : "") + results + (selectionStatus(selected).map { ", " + $0 } ?? "")
         }
         if pane.searchActive {
             let n = items.count
-            let results = n == 1 ? "1 result" : "\(n.formatted()) results"
-            let folders = pane.foldersScanned.formatted()
+            let results = L10n.count("%lld results", n)
+            let folders = pane.foldersScanned
             let progress: String
             if pane.currentSearch.folder.isEmpty {
-                progress = pane.searching ? "Searching this Mac…" : "\(results) on this Mac"
+                progress = pane.searching ? L10n.text("Searching this Mac…") : L10n.format("%@ on this Mac", "\(results)")
             } else if !pane.currentSearch.includesSubfolders {
-                progress = pane.searching ? "Searching this folder…" : results
+                progress = pane.searching ? L10n.text("Searching this folder…") : results
             } else {
-                progress = pane.searching ? "\(results), searching (\(folders) folders)" : "\(results) in \(folders) folders"
+                progress = pane.searching ? L10n.format("%@, searching (%@)", results, L10n.count("%lld folders", folders))
+                    : L10n.format("%@ in %@ (searched)", results, L10n.count("%lld folders", folders))
             }
             return progress + (selectionStatus(selected).map { ", " + $0 } ?? "")
         }
 
         let total = items.count
-        let count = total == 1 ? "1 item" : "\(total.formatted()) items"
+        let count = L10n.count("%lld items", total)
         let status = selectionStatus(selected, total: total) ?? count
         if let freeSpace, freeSpace.url == pane.fileDirectory, !freeSpace.text.isEmpty {
             return status + ", " + freeSpace.text
@@ -194,9 +195,12 @@ struct FileListView: View {
 
     private func selectionStatus(_ selected: [FileItem], total: Int? = nil) -> String? {
         guard !selected.isEmpty else { return nil }
-        var text = selected.count.formatted()
-        if let total { text += " of \(total.formatted())" }
-        text += " selected"
+        let count = selected.count.formatted()
+        var text = if let total {
+            L10n.format("%@ of %@ selected", count, total.formatted())
+        } else {
+            L10n.format("%@ selected", count)
+        }
 
         var remaining = Set(selected.map(\.url))
         var bytes: Int64 = 0
@@ -207,9 +211,9 @@ struct FileListView: View {
         let sizedCount = selected.count - remaining.count
         if sizedCount > 0 {
             let size = ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
-            text += remaining.isEmpty ? " (\(size))" : " (\(size) for \(sizedCount.formatted()) of \(selected.count.formatted()))"
+            text += remaining.isEmpty ? " (\(size))" : L10n.format(" (%@ for %@ of %@)", "\(size)", "\(sizedCount.formatted())", "\(selected.count.formatted())")
         }
-        if selected.contains(where: \.sizePending) { text += ", calculating sizes…" }
+        if selected.contains(where: \.sizePending) { text += L10n.text(", calculating sizes…") }
         return text
     }
 }
@@ -295,10 +299,10 @@ struct SearchSummaryBar: View {
                 HStack(spacing: 8) {
                     if pane.aiAsking {
                         ProgressView().controlSize(.small)
-                        Text("Asking AI…").foregroundStyle(.secondary)
+                        Text(L10n.text("Asking AI…")).foregroundStyle(.secondary)
                     } else if let query {
                         SuggestionFlow(spacing: 6) {
-                            Text("Search Results").fontWeight(.semibold).fixedSize()
+                            Text(L10n.text("Search Results")).fontWeight(.semibold).fixedSize()
                             ForEach(query.chips, id: \.self) { SearchChip(text: $0, height: rowHeight) }
                             if let scope = query.scopeDescription(relativeTo: pane.browsingDirectory) {
                                 Text(scope).foregroundStyle(.secondary)
@@ -316,8 +320,8 @@ struct SearchSummaryBar: View {
                     }
                     .buttonStyle(.plain)
                     .foregroundStyle(.secondary)
-                    .accessibilityLabel("Clear Search")
-                    .help("Clear Search")
+                    .accessibilityLabel(L10n.text("Clear Search"))
+                    .help(L10n.text("Clear Search"))
                 }
                 .font(.system(size: 12.5 * scale))
                 .frame(minHeight: rowHeight)

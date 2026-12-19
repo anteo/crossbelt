@@ -22,9 +22,9 @@ enum FileContextMenu {
         }
 
         addGroup(actions(["compress", "decompress", "archiveProject"], in: context), to: menu)
-        let conversions = CommandCatalog.conversions.compactMap { action($0, in: context, title: $0.title.replacingOccurrences(of: "Convert Image to ", with: "")) }
+        let conversions = CommandCatalog.conversions.compactMap { action($0, in: context, title: $0.contextMenuTitle) }
         let imageCommands = actions(["rotateLeft", "rotateRight", "convert"], in: context)
-            + [submenu("Convert Image", items: conversions)].compactMap { $0 }
+            + [submenu(L10n.text("Convert Image"), items: conversions)].compactMap { $0 }
             + actions(["optimize", "stripMeta"], in: context)
         addGroup(imageCommands, to: menu)
 
@@ -107,7 +107,7 @@ enum FileContextMenu {
             item.attributedTitle = FinderTags.menuTitle(tag.name, color: tag.color)
             return item
         }
-        let parent = NSMenuItem(title: "Tags", action: nil, keyEquivalent: "")
+        let parent = NSMenuItem(title: L10n.text("Tags"), action: nil, keyEquivalent: "")
         let menu = NSMenu()
         addGroup(items, to: menu)
         addGroup(actions(["newTag"], in: context), to: menu)

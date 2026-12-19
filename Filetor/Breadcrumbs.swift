@@ -160,7 +160,7 @@ struct FolderPaneHeader: View {
                     if running && !pane.aiAsking { ProgressView().controlSize(.mini) }
                 }
                 .accessibilityHidden(true)
-            Button("Stop") { command.perform(in: context) }
+            Button(L10n.text("Stop")) { command.perform(in: context) }
                 .controlSize(.mini)
                 .tint(Color.primary)
                 .accessibilityLabel(Text(command.title))
@@ -279,13 +279,13 @@ nonisolated struct CloudLocation: Sendable {
     static func all() -> [CloudLocation] {
         let fm = FileManager.default
         var out: [CloudLocation] = []
-        if fm.fileExists(atPath: iCloud.path) { out.append(CloudLocation(name: "iCloud Drive", icon: "icloud", url: iCloud)) }
+        if fm.fileExists(atPath: iCloud.path) { out.append(CloudLocation(name: L10n.text("iCloud Drive"), icon: "icloud", url: iCloud)) }
         let dirs = (try? fm.contentsOfDirectory(at: storage, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
         for url in dirs.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
             let n = url.lastPathComponent
             let (provider, account): (String, String) = {
-                if n.hasPrefix("GoogleDrive-") { return ("Google Drive", String(n.dropFirst("GoogleDrive-".count))) }
-                if n.hasPrefix("OneDrive-") { return ("OneDrive", String(n.dropFirst("OneDrive-".count))) }
+                if n.hasPrefix("GoogleDrive-") { return (L10n.text("Google Drive"), String(n.dropFirst("GoogleDrive-".count))) }
+                if n.hasPrefix("OneDrive-") { return (L10n.text("OneDrive"), String(n.dropFirst("OneDrive-".count))) }
                 if n.hasPrefix("Dropbox") { return ("Dropbox", "") }
                 return (n, "")
             }()

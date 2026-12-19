@@ -18,7 +18,7 @@ nonisolated struct SSHHostVerification: LocalizedError {
     }
 
     var errorDescription: String? {
-        changed ? "The SSH host key has changed." : "Verify the SSH host key before connecting."
+        changed ? L10n.text("The SSH host key has changed.") : L10n.text("Verify the SSH host key before connecting.")
     }
 }
 
@@ -44,11 +44,11 @@ nonisolated final class SFTPFileSystem: RemoteFileEditor, @unchecked Sendable {
     static func connect(_ connection: SavedConnection, at address: URL, credentials: ConnectionSecrets,
                         trustedKey: String?) async throws -> SFTPFileSystem {
         guard let host = address.host(percentEncoded: false), let user = address.user(percentEncoded: false) else {
-            throw ConnectionError("Enter an SFTP server and username.")
+            throw ConnectionError(L10n.text("Enter an SFTP server and username."))
         }
         let port = address.port ?? 22
         let loginMethod: LoginMethod = connection.keyFile != nil ? .key : (credentials.password.isEmpty ? .none : .password)
-        ConnectionDiagnostic.event(.sftp, "Connecting with \(loginMethod.rawValue)", port: port)
+        ConnectionDiagnostic.event(.sftp, L10n.format("Connecting with %@", "\(loginMethod.rawValue)"), port: port)
 
         let authentication: @Sendable () -> SSHAuthenticationMethod
         if let keyFile = connection.keyFile {
@@ -58,7 +58,7 @@ nonisolated final class SFTPFileSystem: RemoteFileEditor, @unchecked Sendable {
             let data: Data
             do { data = try Data(contentsOf: keyFile) }
             catch {
-                throw ConnectionDiagnostic(kind: .sftp, stage: "Read private key", summary: "Filetor+ couldn’t read the SSH private key.",
+                throw ConnectionDiagnostic(kind: .sftp, stage: L10n.text("Read private key"), summary: L10n.text("Filetor+ couldn’t read the SSH private key."),
                                            reason: ConnectionDiagnostic.errorCode(error), port: port).recorded()
             }
             guard let key = try? Curve25519.Signing.PrivateKey(sshEd25519: data, decryptionKey: passphrase) else {
@@ -83,47 +83,47 @@ nonisolated final class SFTPFileSystem: RemoteFileEditor, @unchecked Sendable {
         } catch {
             try Task.checkCancellation()
             if let rejected = validator.rejected() {
-                ConnectionDiagnostic.event(.sftp, rejected.changed ? "SSH host key changed" : "SSH host key confirmation required", port: port)
+                ConnectionDiagnostic.event(.sftp, rejected.changed ? L10n.text("SSH host key changed") : L10n.text("SSH host key confirmation required"), port: port)
                 throw rejected
             }
             throw sshFailure(error, port: port, tcpTimeout: tcpTimeout, loginMethod: loginMethod,
                              hostVerified: validator.hostVerified).recorded()
         }
-        var stage = "Start SFTP subsystem"
+        var stage = L10n.text("Start SFTP subsystem")
         do {
             try Task.checkCancellation()
             let sftp = try await ssh.openSFTP()
-            stage = "Open starting folder"
+            stage = L10n.text("Open starting folder")
             let location = address.path
             let base = try await sftp.getRealPath(atPath: location.isEmpty ? "." : location)
             let attributes = try await sftp.getAttributes(at: base)
             if let mode = attributes.permissions, mode & 0o170000 != 0o040000 {
-                throw ConnectionDiagnostic(kind: .sftp, stage: stage, summary: "The SFTP starting path is not a directory.",
-                                           reason: "Expected a directory", port: port)
+                throw ConnectionDiagnostic(kind: .sftp, stage: stage, summary: L10n.text("The SFTP starting path is not a directory."),
+                                           reason: L10n.text("Expected a directory"), port: port)
             }
-            ConnectionDiagnostic.event(.sftp, "Connected", port: port)
+            ConnectionDiagnostic.event(.sftp, L10n.text("Connected"), port: port)
             return SFTPFileSystem(ssh: ssh, sftp: sftp, base: base)
         } catch {
             try? await ssh.close()
             try Task.checkCancellation()
             if let diagnostic = error as? ConnectionDiagnostic { throw diagnostic.recorded() }
-            let summary = stage == "Start SFTP subsystem"
-                ? "SSH login succeeded, but the server couldn’t start SFTP."
-                : "Filetor+ couldn’t open the starting folder over SFTP."
+            let summary = stage == L10n.text("Start SFTP subsystem")
+                ? L10n.text("SSH login succeeded, but the server couldn’t start SFTP.")
+                : L10n.text("Filetor+ couldn’t open the starting folder over SFTP.")
             let status = sftpStatus(error)
             throw ConnectionDiagnostic(kind: .sftp, stage: stage, summary: summary,
-                                       reason: status.map { "SFTP status \($0.errorCode.rawValue)" }
+                                       reason: status.map { L10n.format("SFTP status %@", "\($0.errorCode.rawValue)") }
                                            ?? ConnectionDiagnostic.errorCode(error), port: port).recorded()
         }
     }
 
     private static func privateKeyDecodingFailure(_ data: Data, port: Int) -> ConnectionDiagnostic {
         func failure(_ summary: String, _ reason: String) -> ConnectionDiagnostic {
-            ConnectionDiagnostic(kind: .sftp, stage: "Read private key", summary: summary, reason: reason, port: port)
+            ConnectionDiagnostic(kind: .sftp, stage: L10n.text("Read private key"), summary: summary, reason: reason, port: port)
         }
 
-        let fallback = failure("Couldn’t open the SSH private key. Use an OpenSSH Ed25519 key and verify its passphrase.",
-                               "Private key decoding failed")
+        let fallback = failure(L10n.text("Couldn’t open the SSH private key. Use an OpenSSH Ed25519 key and verify its passphrase."),
+                               L10n.text("Private key decoding failed"))
         let lines = String(decoding: data, as: UTF8.self).split(whereSeparator: \.isNewline)
         guard lines.first == "-----BEGIN OPENSSH PRIVATE KEY-----",
               lines.last == "-----END OPENSSH PRIVATE KEY-----",
@@ -139,16 +139,16 @@ nonisolated final class SFTPFileSystem: RemoteFileEditor, @unchecked Sendable {
         case "none", "aes128-ctr", "aes256-ctr":
             break
         default:
-            return failure("Filetor+ doesn’t support this private key’s encryption. Use an OpenSSH Ed25519 key encrypted with AES-CTR.",
-                           "Unsupported private key cipher")
+            return failure(L10n.text("Filetor+ doesn’t support this private key’s encryption. Use an OpenSSH Ed25519 key encrypted with AES-CTR."),
+                           L10n.text("Unsupported private key cipher"))
         }
 
         guard let kdf = buffer.readLengthPrefixedSlice(as: UInt32.self), String(buffer: kdf) == "bcrypt",
               var options = buffer.readLengthPrefixedSlice(as: UInt32.self),
               options.readLengthPrefixedSlice(as: UInt32.self) != nil,
               let rounds = options.readInteger(as: UInt32.self), rounds >= 32 else { return fallback }
-        return failure("Filetor+ can open keys with up to 31 bcrypt rounds. This private key uses \(rounds).",
-                       "Unsupported bcrypt round count")
+        return failure(L10n.format("Filetor+ can open keys with up to 31 bcrypt rounds. This private key uses %@.", "\(rounds)"),
+                       L10n.text("Unsupported bcrypt round count"))
     }
 
     private static func sshFailure(_ error: Error, port: Int, tcpTimeout: TimeAmount,
@@ -159,74 +159,74 @@ nonisolated final class SFTPFileSystem: RemoteFileEditor, @unchecked Sendable {
 
         func closed(_ reason: String) -> ConnectionDiagnostic {
             if hostVerified {
-                return failure("SSH authentication", "The SSH connection closed during login.", reason)
+                return failure(L10n.text("SSH authentication"), L10n.text("The SSH connection closed during login."), reason)
             }
-            return failure("SSH connection", "The connection closed before Filetor+ could verify the server’s SSH key.", reason)
+            return failure(L10n.text("SSH connection"), L10n.text("The connection closed before Filetor+ could verify the server’s SSH key."), reason)
         }
 
         if let ssh = error as? NIOSSHError {
             let reason = String(describing: ssh.type)
             switch ssh.type {
             case .keyExchangeNegotiationFailure, .unknownPublicKey, .unknownSignature:
-                return failure("SSH handshake", "Filetor+ and the server couldn’t agree on compatible SSH algorithms.", reason)
+                return failure(L10n.text("SSH handshake"), L10n.text("Filetor+ and the server couldn’t agree on compatible SSH algorithms."), reason)
             case .unsupportedVersion:
-                return failure("SSH handshake", "The server uses an SSH version that Filetor+ doesn’t support.", reason)
+                return failure(L10n.text("SSH handshake"), L10n.text("The server uses an SSH version that Filetor+ doesn’t support."), reason)
             case .tcpShutdown:
-                return closed("TCP connection closed")
+                return closed(L10n.text("TCP connection closed"))
             default:
-                return failure("SSH handshake", "The SSH session closed before login completed.", reason)
+                return failure(L10n.text("SSH handshake"), L10n.text("The SSH session closed before login completed."), reason)
             }
         }
         if let auth = error as? SSHClientError {
             let summary: String
             switch auth {
-            case .unsupportedPasswordAuthentication: summary = "The SSH server doesn’t allow password authentication."
-            case .unsupportedPrivateKeyAuthentication: summary = "The SSH server doesn’t allow public-key authentication."
+            case .unsupportedPasswordAuthentication: summary = L10n.text("The SSH server doesn’t allow password authentication.")
+            case .unsupportedPrivateKeyAuthentication: summary = L10n.text("The SSH server doesn’t allow public-key authentication.")
             case .allAuthenticationOptionsFailed:
                 summary = switch loginMethod {
-                case .none: "The SSH server requires a password or SSH key for this account."
-                case .password: "The SSH server didn’t accept password login for this account."
-                case .key: "The SSH server didn’t accept key login for this account."
+                case .none: L10n.text("The SSH server requires a password or SSH key for this account.")
+                case .password: L10n.text("The SSH server didn’t accept password login for this account.")
+                case .key: L10n.text("The SSH server didn’t accept key login for this account.")
                 }
-            default: summary = "The SSH server rejected the selected login method or credentials."
+            default: summary = L10n.text("The SSH server rejected the selected login method or credentials.")
             }
-            return failure("SSH authentication", summary, "\(auth) · \(loginMethod.rawValue)")
+            return failure(L10n.text("SSH authentication"), summary, "\(auth) · \(loginMethod.rawValue)")
         }
 
         let connection = error as? NIOConnectionError
         let attempted = connection?.connectionErrors.first?.error ?? error
         if let io = attempted as? IOError {
-            if io.errnoCode == ECONNRESET { return closed("Connection reset by peer (POSIX \(io.errnoCode))") }
+            if io.errnoCode == ECONNRESET { return closed(L10n.format("Connection reset by peer (POSIX %@)", "\(io.errnoCode)")) }
             let summary: String
             switch io.errnoCode {
-            case ECONNREFUSED: summary = "The server refused the TCP connection. Check the SSH port and whether the service is running."
-            case ETIMEDOUT: summary = "Connecting to the SSH port timed out."
-            case EHOSTUNREACH, ENETUNREACH: summary = "The SSH server is unreachable from this network."
-            default: summary = "Filetor+ couldn’t connect to the SSH port."
+            case ECONNREFUSED: summary = L10n.text("The server refused the TCP connection. Check the SSH port and whether the service is running.")
+            case ETIMEDOUT: summary = L10n.text("Connecting to the SSH port timed out.")
+            case EHOSTUNREACH, ENETUNREACH: summary = L10n.text("The SSH server is unreachable from this network.")
+            default: summary = L10n.text("Filetor+ couldn’t connect to the SSH port.")
             }
-            return failure("TCP connection", summary, "POSIX \(io.errnoCode)")
+            return failure(L10n.text("TCP connection"), summary, "POSIX \(io.errnoCode)")
         }
         if let channel = attempted as? ChannelError {
             switch channel {
             case .connectTimeout(let duration) where duration == tcpTimeout:
-                return failure("TCP connection", "Connecting to the SSH port timed out.", "TCP connection timed out")
+                return failure(L10n.text("TCP connection"), L10n.text("Connecting to the SSH port timed out."), L10n.text("TCP connection timed out"))
             case .connectTimeout:
-                return failure("SSH login", "The server did not finish the SSH handshake or login in time.", "SSH login timed out")
+                return failure(L10n.text("SSH login"), L10n.text("The server did not finish the SSH handshake or login in time."), L10n.text("SSH login timed out"))
             case .eof, .inputClosed, .ioOnClosedChannel:
-                return closed("Connection closed")
+                return closed(L10n.text("Connection closed"))
             default:
                 break
             }
         }
         if let connection, connection.connectionErrors.isEmpty,
            connection.dnsAError != nil || connection.dnsAAAAError != nil {
-            return failure("DNS lookup", "Filetor+ couldn’t resolve the SSH server name.", "Address lookup failed")
+            return failure(L10n.text("DNS lookup"), L10n.text("Filetor+ couldn’t resolve the SSH server name."), L10n.text("Address lookup failed"))
         }
         let reason = ConnectionDiagnostic.errorCode(attempted)
         if reason.hasPrefix("Citadel.ClientHandshakeHandler."), reason.hasSuffix(".Disconnected") {
-            return closed("Connection closed")
+            return closed(L10n.text("Connection closed"))
         }
-        return failure("SSH connection", "The SSH connection ended before login completed.", reason)
+        return failure(L10n.text("SSH connection"), L10n.text("The SSH connection ended before login completed."), reason)
     }
 
     var isConnected: Bool { sftp.isActive }
@@ -302,7 +302,7 @@ nonisolated final class SFTPFileSystem: RemoteFileEditor, @unchecked Sendable {
 
     func rename(_ pairs: [(URL, String)]) async throws -> FileUndoWork? {
         guard let (url, name) = pairs.first else { return nil }
-        guard pairs.count == 1 else { throw ConnectionError("Rename SFTP items one at a time.") }
+        guard pairs.count == 1 else { throw ConnectionError(L10n.text("Rename SFTP items one at a time.")) }
         let source = FileReference(url)
         guard !source.sameLocation(as: root), SavedConnection.validSegment(name) else {
             throw CocoaError(.fileWriteInvalidFileName)
@@ -342,7 +342,7 @@ nonisolated final class SFTPFileSystem: RemoteFileEditor, @unchecked Sendable {
             let location = try await checkedPath(reference)
             let attributes = try await sftp.getAttributes(at: location)
             guard try Self.version(of: attributes) == version else {
-                throw ConnectionError("The SFTP item changed before deletion.")
+                throw ConnectionError(L10n.text("The SFTP item changed before deletion."))
             }
             try Task.checkCancellation()
             if item.url.hasDirectoryPath {
@@ -351,7 +351,7 @@ nonisolated final class SFTPFileSystem: RemoteFileEditor, @unchecked Sendable {
                     if Self.sftpStatus(error)?.errorCode == .failure,
                        let entries = try? await sftp.listDirectory(atPath: location),
                        entries.contains(where: { $0.components.contains { $0.filename != "." && $0.filename != ".." } }) {
-                        throw ConnectionError("The SFTP folder is not empty.")
+                        throw ConnectionError(L10n.text("The SFTP folder is not empty."))
                     }
                     throw error
                 }
@@ -365,7 +365,7 @@ nonisolated final class SFTPFileSystem: RemoteFileEditor, @unchecked Sendable {
 
     private static func version(of attributes: SFTPFileAttributes) throws -> String {
         guard let modified = attributes.accessModificationTime?.modificationTime else {
-            throw ConnectionError("The SFTP server did not report the item's modification time.")
+            throw ConnectionError(L10n.text("The SFTP server did not report the item's modification time."))
         }
         return "\(attributes.permissions ?? 0):\(attributes.uidgid?.userId ?? 0):\(attributes.uidgid?.groupId ?? 0):\(attributes.size ?? 0):\(modified.timeIntervalSince1970)"
     }
@@ -382,7 +382,7 @@ nonisolated final class SFTPFileSystem: RemoteFileEditor, @unchecked Sendable {
                 let after = try await remote.readAttributes()
                 guard attributes.size == after.size,
                       attributes.accessModificationTime?.modificationTime == after.accessModificationTime?.modificationTime else {
-                    throw ConnectionError("The SFTP file changed during the download.")
+                    throw ConnectionError(L10n.text("The SFTP file changed during the download."))
                 }
                 let version = (try? Self.version(of: after)).map { $0 + "|" + digest } ?? ""
                 return FileMutationItem(url: reference.url, version: version)
@@ -394,7 +394,7 @@ nonisolated final class SFTPFileSystem: RemoteFileEditor, @unchecked Sendable {
 
     @concurrent
     func replaceFile(_ snapshot: FileMutationItem, with local: URL, version localVersion: CopiedFileVersion) async throws -> FileMutationItem {
-        guard snapshot.version?.contains("|") == true else { throw ConnectionError("The original SFTP file could not be verified.") }
+        guard snapshot.version?.contains("|") == true else { throw ConnectionError(L10n.text("The original SFTP file could not be verified.")) }
         return try await replaceStagedFile(snapshot, with: local, localVersion: localVersion, reportBytes: nil)
     }
 
@@ -415,13 +415,13 @@ nonisolated final class SFTPFileSystem: RemoteFileEditor, @unchecked Sendable {
         let reference = FileReference(snapshot.url)
         guard !reference.url.hasDirectoryPath, !reference.sameLocation(as: root),
               let version = snapshot.version else {
-            throw ConnectionError("The original SFTP file could not be verified.")
+            throw ConnectionError(L10n.text("The original SFTP file could not be verified."))
         }
         let location = try await checkedPath(reference)
         let parent = try await checkedPath(FileReference(reference.parentDirectory))
         let original = try await sftp.getAttributes(at: location)
         let metadata = try Self.version(of: original)
-        let changed = ConnectionError("The destination file changed before it could be replaced.")
+        let changed = ConnectionError(L10n.text("The destination file changed before it could be replaced."))
         guard version == metadata || version.hasPrefix(metadata + "|") else { throw changed }
 
         let folder = (parent as NSString).appendingPathComponent(".filetor-edit-\(UUID().uuidString)")
@@ -433,7 +433,7 @@ nonisolated final class SFTPFileSystem: RemoteFileEditor, @unchecked Sendable {
         let uploadedVersion: String
         do {
             if let localVersion, try CopiedFileVersion.metadata(at: local) != localVersion.metadata {
-                throw ConnectionError("The local copy changed before upload.")
+                throw ConnectionError(L10n.text("The local copy changed before upload."))
             }
             try await upload(local, to: updated, reportBytes: reportBytes)
             var attributes = SFTPFileAttributes()
@@ -442,7 +442,7 @@ nonisolated final class SFTPFileSystem: RemoteFileEditor, @unchecked Sendable {
             try await sftp.setAttributes(at: updated, to: attributes)
             if let localVersion {
                 guard try CopiedFileVersion(at: local) == localVersion else {
-                    throw ConnectionError("The local copy changed during upload. Save it in the editor and try again.")
+                    throw ConnectionError(L10n.text("The local copy changed during upload. Save it in the editor and try again."))
                 }
                 let current = try await sftp.withFile(filePath: location, flags: .read) { file in
                     let before = try await file.readAttributes()
@@ -465,7 +465,7 @@ nonisolated final class SFTPFileSystem: RemoteFileEditor, @unchecked Sendable {
             do {
                 try await sftp.rename(at: location, to: backup)
             } catch {
-                throw ConnectionError("Couldn’t stage the original SFTP file for replacement. If it moved, it is at \(backup).")
+                throw ConnectionError(L10n.format("Couldn’t stage the original SFTP file for replacement. If it moved, it is at %@.", "\(backup)"))
             }
             do {
                 let stagedOriginal = try await sftp.getAttributes(at: backup)
@@ -476,7 +476,7 @@ nonisolated final class SFTPFileSystem: RemoteFileEditor, @unchecked Sendable {
                 try await sftp.rename(at: updated, to: location)
             } catch {
                 do { try await sftp.rename(at: backup, to: location) }
-                catch { throw ConnectionError("Couldn’t restore the original SFTP file. Its backup is at \(backup).") }
+                catch { throw ConnectionError(L10n.format("Couldn’t restore the original SFTP file. Its backup is at %@.", "\(backup)")) }
                 throw error
             }
         } catch {
@@ -522,14 +522,14 @@ nonisolated final class SFTPFileSystem: RemoteFileEditor, @unchecked Sendable {
     private func checkedPath(_ reference: FileReference) async throws -> String {
         let path = try path(reference)
         guard try await sftp.getRealPath(atPath: path) == path else {
-            throw ConnectionError("This SFTP path resolves through a symbolic link.")
+            throw ConnectionError(L10n.text("This SFTP path resolves through a symbolic link."))
         }
         return path
     }
 
     private func path(_ reference: FileReference) throws -> String {
         guard let relative = FileReference.relativePath(of: reference.url, under: root) else {
-            throw ConnectionError("Invalid SFTP path.")
+            throw ConnectionError(L10n.text("Invalid SFTP path."))
         }
         if relative.isEmpty { return base }
         return (base.hasSuffix("/") ? base : base + "/") + relative.joined(separator: "/")
@@ -551,8 +551,8 @@ nonisolated final class SFTPFileSystem: RemoteFileEditor, @unchecked Sendable {
         let status = sftpStatus(error)
         switch status?.errorCode {
         case .some(.noSuchFile): return CocoaError(.fileReadNoSuchFile)
-        case .some(.permissionDenied): return ConnectionError("The SFTP server denied access.")
-        case .some: return ConnectionError("The SFTP server rejected the operation.")
+        case .some(.permissionDenied): return ConnectionError(L10n.text("The SFTP server denied access."))
+        case .some: return ConnectionError(L10n.text("The SFTP server rejected the operation."))
         case nil: return error
         }
     }

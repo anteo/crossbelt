@@ -53,15 +53,15 @@ struct FileTableView: NSViewRepresentable {
             table.addPaneColumn(id, title: title, width: Coordinator.savedWidth(id) ?? width,
                                 minWidth: min, alignment: right ? .right : .left)
         }
-        add("name", "Name", 320, min: 140)
-        add("folder", "Folder", 200, min: 80)
-        add("tags", "Tags", 150, min: 60)
-        add("modified", "Date Modified", 150, min: 100)
-        add("created", "Date Created", 150, min: 100)
-        add("lastOpened", "Date Last Opened", 160, min: 100)
-        add("added", "Date Added", 150, min: 100)
-        add("kind", "Kind", 130, min: 80)
-        add("size", "Size", 90, min: 60, right: true)
+        add("name", L10n.text("Name"), 320, min: 140)
+        add("folder", L10n.text("Folder"), 200, min: 80)
+        add("tags", L10n.text("Tags"), 150, min: 60)
+        add("modified", L10n.text("Date Modified"), 150, min: 100)
+        add("created", L10n.text("Date Created"), 150, min: 100)
+        add("lastOpened", L10n.text("Date Last Opened"), 160, min: 100)
+        add("added", L10n.text("Date Added"), 150, min: 100)
+        add("kind", L10n.text("Kind"), 130, min: 80)
+        add("size", L10n.text("Size"), 90, min: 60, right: true)
         let visible = Coordinator.visibleColumns()
         for col in table.tableColumns { col.isHidden = col.identifier.rawValue != "name" && !visible.contains(col.identifier.rawValue) }
         // Saved column order; Name always stays first.
@@ -268,8 +268,8 @@ struct FileTableView: NSViewRepresentable {
         var headerMenu: NSMenu?
 
         static let optionalColumns: [(id: String, title: String)] = [
-            ("modified", "Date Modified"), ("created", "Date Created"), ("lastOpened", "Date Last Opened"),
-            ("added", "Date Added"), ("size", "Size"), ("kind", "Kind"), ("tags", "Tags"),
+            ("modified", L10n.text("Date Modified")), ("created", L10n.text("Date Created")), ("lastOpened", L10n.text("Date Last Opened")),
+            ("added", L10n.text("Date Added")), ("size", L10n.text("Size")), ("kind", L10n.text("Kind")), ("tags", L10n.text("Tags")),
         ]
 
         static func visibleColumns() -> Set<String> {
@@ -696,8 +696,8 @@ struct FileTableView: NSViewRepresentable {
         private static func dateString(_ d: Date) -> String {
             let cal = Calendar.current
             let time = d.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute())
-            if cal.isDateInToday(d) { return "Today, " + time }
-            if cal.isDateInYesterday(d) { return "Yesterday, " + time }
+            if cal.isDateInToday(d) { return L10n.text("Today, ") + time }
+            if cal.isDateInYesterday(d) { return L10n.text("Yesterday, ") + time }
             return d.formatted(.dateTime.day().month(.abbreviated).year())
         }
 

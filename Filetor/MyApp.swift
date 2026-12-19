@@ -29,7 +29,7 @@ struct WindowRoot: View {
 
 @main struct FiletorApp: App {
     @NSApplicationDelegateAdaptor(FiletorApplicationDelegate.self) private var lifecycle
-    static let forkCredit = "Fork maintained by Anton Argirov"
+    static let forkCredit = L10n.text("Fork maintained by Anton Argirov")
 
     init() {
         // Filetor has its own tabs; the system tab bar would draw over the toolbar.
@@ -73,7 +73,7 @@ struct FiletorCommands: Commands {
     var body: some Commands {
         CommandGroup(after: .newItem) { menuItems(.file) }
         CommandGroup(replacing: .appInfo) {
-            Button("About Filetor+") {
+            Button(L10n.text("About Filetor+")) {
                 let repo = "github.com/\(UpdateChecker.repo)"
                 let credits = NSMutableAttributedString(
                     string: "\(FiletorApp.forkCredit)\n\(repo)",
@@ -97,8 +97,8 @@ struct FiletorCommands: Commands {
             menuItems(.view)
             if focused != nil { Divider() }
         }
-        CommandMenu("Go") { menuItems(.go) }
-        CommandMenu("Tools") { menuItems(.tools) }
+        CommandMenu(L10n.text("Go")) { menuItems(.go) }
+        CommandMenu(L10n.text("Tools")) { menuItems(.tools) }
         CommandGroup(replacing: .saveItem) { menuItems(.close) }
     }
 
@@ -140,7 +140,7 @@ struct FiletorCommands: Commands {
         } else if command.id == "sortBy" {
             sortMenu(command, context: context)
         } else if command.id == "convert" {
-            Menu("Convert Image") {
+            Menu(L10n.text("Convert Image")) {
                 ForEach(CommandCatalog.conversions) { option in
                     commandButton(option, context: context)
                 }
@@ -156,8 +156,8 @@ struct FiletorCommands: Commands {
         let current = network?.viewState.sort.column
             ?? context.pane.sortOrder.first.map { FileTableView.Coordinator.key(for: $0) }
         let fields: [(id: String, title: String)] = network == nil
-            ? [("name", "Name")] + FileTableView.Coordinator.optionalColumns
-            : [("name", "Name"), ("protocol", "Protocol")]
+            ? [("name", L10n.text("Name"))] + FileTableView.Coordinator.optionalColumns
+            : [("name", L10n.text("Name")), ("protocol", L10n.text("Protocol"))]
         return Menu(command.title) {
             ForEach(fields, id: \.id) { field in
                 Button {

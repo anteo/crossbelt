@@ -40,9 +40,9 @@ struct SidebarView: View {
     private static let allSections = ["Favorites", "Locations", "Searches", "Tags"]
     /// Entry types that can be shown or hidden from the sidebar's context menu.
     private static let hideable: [(id: String, title: String)] = [
-        ("Favorites", "Favorites"), ("Cloud", "Cloud Storage"), ("Disks", "Disks"),
-        ("Network", "Network"), ("Connections", "Connections"), ("Searches", "Searches"), ("Tags", "Tags"),
-        (AppModel.dropStackSection, "Drop Stack")]
+        ("Favorites", L10n.text("Favorites")), ("Cloud", L10n.text("Cloud Storage")), ("Disks", L10n.text("Disks")),
+        ("Network", L10n.text("Network")), ("Connections", L10n.text("Connections")), ("Searches", L10n.text("Searches")), ("Tags", L10n.text("Tags")),
+        (AppModel.dropStackSection, L10n.text("Drop Stack"))]
     private var locationsVisible: Bool {
         ["Cloud", "Disks", "Network", "Connections"].contains { !hiddenSections.contains($0) }
     }
@@ -246,9 +246,9 @@ struct SidebarView: View {
                             ProgressView()
                                 .controlSize(.small)
                                 .frame(width: 18 * s, height: 18 * s)
-                                .accessibilityLabel(Text(disconnecting ? "Disconnecting" : "Connecting"))
+                                .accessibilityLabel(Text(disconnecting ? L10n.text("Disconnecting") : L10n.text("Connecting")))
                         } else if connected {
-                            ejectButton("Disconnect") { app.disconnectConnection(connection) }
+                            ejectButton(L10n.text("Disconnect")) { app.disconnectConnection(connection) }
                         }
                     }
                     .padding(.horizontal, 8)
@@ -256,13 +256,13 @@ struct SidebarView: View {
                     .contentShape(Rectangle())
                     .disabled(app.connectionSessions.opening != nil || disconnecting)
                     .contextMenu {
-                        Button("Edit…") { app.editConnection(connection) }
+                        Button(L10n.text("Edit…")) { app.editConnection(connection) }
                             .disabled(disconnecting)
                         if connected && !disconnecting {
-                            Button("Disconnect") { app.disconnectConnection(connection) }
+                            Button(L10n.text("Disconnect")) { app.disconnectConnection(connection) }
                         }
                         Divider()
-                        Button("Remove Connection") { app.removeConnection(connection) }
+                        Button(L10n.text("Remove Connection")) { app.removeConnection(connection) }
                             .disabled(disconnecting)
                     }
                 }
@@ -270,7 +270,7 @@ struct SidebarView: View {
         }
     }
 
-    private func ejectButton(_ title: LocalizedStringKey, action: @escaping () -> Void) -> some View {
+    private func ejectButton(_ title: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: "eject.fill")
                 .font(.system(size: 10 * s))
@@ -284,7 +284,7 @@ struct SidebarView: View {
     }
 
     @ViewBuilder private func locationRow(_ e: LocationEntry) -> some View {
-        let name = e.place?.name ?? "Network"
+        let name = e.place?.name ?? L10n.text("Network")
         let on: Bool = {
             if let p = e.place {
                 return app.active.isShowingFolder(p.url)
@@ -302,7 +302,7 @@ struct SidebarView: View {
                 .lineLimit(1)
             Spacer(minLength: 0)
             if e.ejectable, let p = e.place {
-                ejectButton("Eject") {
+                ejectButton(L10n.text("Eject")) {
                     CommandCatalog["eject"].perform(in: CommandContext(app: app, targetURL: p.url))
                 }
                 .disabled(app.connectionSessions.isEjectingMount(at: p.url))
@@ -434,12 +434,13 @@ struct SidebarView: View {
     }
 
     @ViewBuilder private func sectionHeader(_ title: String, addCommand: AppCommand? = nil, draggable: Bool = true) -> some View {
+        let label = L10n.text(title)
         let header = HStack(spacing: 4) {
             Button {
                 withAnimation(.easeInOut(duration: 0.15)) { toggleCollapsed(title) }
             } label: {
                 HStack(spacing: 4) {
-                    Text(title)
+                    Text(label)
                         .font(.system(size: 11.5 * s, weight: .semibold))
                         .lineLimit(1)
                         .truncationMode(.tail)
@@ -453,8 +454,8 @@ struct SidebarView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(Text(isCollapsed(title) ? "Expand \(title)" : "Collapse \(title)"))
-            .help(title)
+            .accessibilityLabel(isCollapsed(title) ? L10n.format("Expand %@", label) : L10n.format("Collapse %@", label))
+            .help(label)
             if let addCommand {
                 let context = CommandContext(app: app)
                 Button { addCommand.perform(in: context) } label: {
@@ -515,7 +516,7 @@ struct SidebarView: View {
                         .lineLimit(1)
                     Spacer(minLength: 0)
                     if ejectURLs.contains(p.url) {
-                        ejectButton("Eject") {
+                        ejectButton(L10n.text("Eject")) {
                             CommandCatalog["eject"].perform(in: CommandContext(app: app, targetURL: p.url))
                         }
                         .disabled(app.connectionSessions.isEjectingMount(at: p.url))
@@ -641,7 +642,7 @@ struct SidebarView: View {
                     VStack(spacing: 4 * s) {
                         Image(systemName: "square.3.layers.3d")
                             .font(.system(size: 16 * s, weight: .light))
-                        Text("Drag files here to collect them")
+                        Text(L10n.text("Drag files here to collect them"))
                             .font(.system(size: 13 * s))
                             .multilineTextAlignment(.center)
                             .fixedSize(horizontal: false, vertical: true)
@@ -678,7 +679,7 @@ struct SidebarView: View {
     }
 
     private func dropStackFooter(count: Int) -> some View {
-        let fileCount = (count == 1 ? Text("1 file") : Text("\(count) files"))
+        let fileCount = Text(L10n.count("%lld files", count))
             .foregroundStyle(.secondary)
 
         return ViewThatFits(in: .horizontal) {
@@ -699,7 +700,7 @@ struct SidebarView: View {
         HStack(spacing: 6) {
             let select = CommandCatalog["selectAll"]
             Button(select.title) { select.perform(in: CommandContext(app: app, dropStack: app.dropStack)) }
-            Button("Clear") { CommandCatalog["clearDropStack"].perform(in: CommandContext(app: app)) }
+            Button(L10n.text("Clear")) { CommandCatalog["clearDropStack"].perform(in: CommandContext(app: app)) }
         }
         .buttonStyle(.plain)
     }

@@ -28,8 +28,8 @@ enum SearchHistory {
 
     private static let visiblePerKind = 4
     private static let historyLimit = 50
-    private static let examples = ["VectorCraft and Illustrator files from last week", "PDFs from last week",
-                                   "Photos from last week", "Zip files from this month"]
+    private static let examples = [L10n.text("VectorCraft and Illustrator files from last week"), L10n.text("PDFs from last week"),
+                                   L10n.text("Photos from last week"), L10n.text("Zip files from this month")]
 
     static func suggestions(includeAI: Bool) -> [Suggestion] {
         let kinds: [Kind] = includeAI ? [.files, .ai] : [.files]

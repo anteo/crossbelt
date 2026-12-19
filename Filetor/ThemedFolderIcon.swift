@@ -15,15 +15,15 @@ struct FolderTint: Equatable {
         NSColor(deviceRed: CGFloat((hex >> 16) & 255) / 255, green: CGFloat((hex >> 8) & 255) / 255, blue: CGFloat(hex & 255) / 255, alpha: 1)
     }
     static let all: [(id: String, name: String, light: NSColor, dark: NSColor)] = [
-        ("multi", "Multicolour", c(0x56a8ff), c(0x2f7fe8)),
-        ("blue", "Blue", c(0x56a8ff), c(0x2f7fe8)),
-        ("purple", "Purple", c(0x8b6cff), c(0x5a3df0)),
-        ("pink", "Pink", c(0xff4fa8), c(0xd91f7c)),
-        ("red", "Red", c(0xff5c78), c(0xe5254a)),
-        ("orange", "Orange", c(0xff9a4d), c(0xf26a1b)),
-        ("yellow", "Yellow", c(0xffd54a), c(0xf0b400)),
-        ("green", "Green", c(0x46d96f), c(0x1fa84b)),
-        ("graphite", "Graphite", c(0x98a3bd), c(0x69748f)),
+        ("multi", L10n.text("Multicolour"), c(0x56a8ff), c(0x2f7fe8)),
+        ("blue", L10n.text("Blue"), c(0x56a8ff), c(0x2f7fe8)),
+        ("purple", L10n.text("Purple"), c(0x8b6cff), c(0x5a3df0)),
+        ("pink", L10n.text("Pink"), c(0xff4fa8), c(0xd91f7c)),
+        ("red", L10n.text("Red"), c(0xff5c78), c(0xe5254a)),
+        ("orange", L10n.text("Orange"), c(0xff9a4d), c(0xf26a1b)),
+        ("yellow", L10n.text("Yellow"), c(0xffd54a), c(0xf0b400)),
+        ("green", L10n.text("Green"), c(0x46d96f), c(0x1fa84b)),
+        ("graphite", L10n.text("Graphite"), c(0x98a3bd), c(0x69748f)),
     ]
     static var current: Self { Self(UserDefaults.standard.string(forKey: "folderColor") ?? "multi") }
 

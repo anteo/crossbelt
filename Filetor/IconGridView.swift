@@ -67,7 +67,7 @@ struct IconGridView: View, FilePaneCommandTarget {
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityAction { if isCurrent() { select(item, in: entries) } }
-        .accessibilityAction(named: Text("Open")) { if isCurrent() { CommandCatalog["open"].perform(in: CommandContext(app: app, sourcePane: pane, selection: [item])) } }
+        .accessibilityAction(named: Text(L10n.text("Open"))) { if isCurrent() { CommandCatalog["open"].perform(in: CommandContext(app: app, sourcePane: pane, selection: [item])) } }
     }
 
     private func select(_ item: FileItem, modifiers: NSEvent.ModifierFlags = [], in entries: [FileItem]) {

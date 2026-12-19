@@ -58,7 +58,7 @@ nonisolated enum FolderAnalysis {
 
     static func rows(_ items: [(String, URL)], trashable: Bool = false) -> [ReportRow] {
         var list = items.prefix(rowLimit).map { ReportRow(text: $0.0, url: $0.1, trashable: trashable) }
-        if items.count > rowLimit { list.append(ReportRow(text: "… and \(items.count - rowLimit) more")) }
+        if items.count > rowLimit { list.append(ReportRow(text: L10n.format("… and %@ more", "\(items.count - rowLimit)"))) }
         return list
     }
 
@@ -79,18 +79,18 @@ nonisolated enum FolderAnalysis {
                 wasted += size * Int64(sorted.count - 1)
                 let sizeText = ByteCountFormatter.string(fromByteCount: size, countStyle: .file)
                 sections.append(ReportSection(
-                    title: "\(URL(filePath: sorted[0]).lastPathComponent) · \(sizeText) · \(sorted.count) copies",
+                    title: L10n.format("%@ · %@ · %@ copies", "\(URL(filePath: sorted[0]).lastPathComponent)", "\(sizeText)", "\(sorted.count)"),
                     rows: sorted.map { ReportRow(text: $0, url: files[$0]!.url, trashable: true) }))
             }
         }
         sections.sort { $0.title < $1.title }
         let name = root.lastPathComponent.isEmpty ? "/" : root.lastPathComponent
         if sections.isEmpty {
-            return Report(title: "Find Duplicates", summary: "No duplicate files found in \(name).", sections: [])
+            return Report(title: L10n.text("Find Duplicates"), summary: L10n.format("No duplicate files found in %@.", "\(name)"), sections: [])
         }
         let w = ByteCountFormatter.string(fromByteCount: wasted, countStyle: .file)
-        return Report(title: "Find Duplicates",
-                      summary: "\(sections.count) groups of identical files in \(name). Removing the extra copies frees \(w).",
+        return Report(title: L10n.text("Find Duplicates"),
+                      summary: L10n.format("%@ groups of identical files in %@. Removing the extra copies frees %@.", "\(sections.count)", "\(name)", "\(w)"),
                       sections: sections)
     }
 
@@ -108,13 +108,13 @@ nonisolated enum FolderAnalysis {
         for (rel, e) in r where l[rel] == nil { rightOnly.append((rel, e.url)) }
         let sort: ((String, URL), (String, URL)) -> Bool = { $0.0 < $1.0 }
         var sections: [ReportSection] = []
-        if !leftOnly.isEmpty { sections.append(ReportSection(title: "Only in left pane (\(leftOnly.count))", rows: rows(leftOnly.sorted(by: sort)))) }
-        if !rightOnly.isEmpty { sections.append(ReportSection(title: "Only in right pane (\(rightOnly.count))", rows: rows(rightOnly.sorted(by: sort)))) }
-        if !different.isEmpty { sections.append(ReportSection(title: "Different size or date (\(different.count))", rows: rows(different.sorted(by: sort)))) }
+        if !leftOnly.isEmpty { sections.append(ReportSection(title: L10n.format("Only in left pane (%@)", "\(leftOnly.count)"), rows: rows(leftOnly.sorted(by: sort)))) }
+        if !rightOnly.isEmpty { sections.append(ReportSection(title: L10n.format("Only in right pane (%@)", "\(rightOnly.count)"), rows: rows(rightOnly.sorted(by: sort)))) }
+        if !different.isEmpty { sections.append(ReportSection(title: L10n.format("Different size or date (%@)", "\(different.count)"), rows: rows(different.sorted(by: sort)))) }
         let summary = sections.isEmpty
-            ? "The folders match: \(same) files are the same."
-            : "\(same) files are the same."
-        return Report(title: "Compare Folders", summary: summary, sections: sections)
+            ? L10n.format("The folders match: %@ files are the same.", "\(same)")
+            : L10n.format("%@ files are the same.", "\(same)")
+        return Report(title: L10n.text("Compare Folders"), summary: summary, sections: sections)
     }
 }
 
@@ -127,8 +127,8 @@ extension AppModel {
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.canCreateDirectories = true
-        panel.prompt = move ? "Move" : "Copy"
-        panel.message = move ? "Choose the folder to move the selection to" : "Choose the folder to copy the selection to"
+        panel.prompt = move ? L10n.text("Move") : L10n.text("Copy")
+        panel.message = move ? L10n.text("Choose the folder to move the selection to") : L10n.text("Choose the folder to copy the selection to")
         if let directory = active.fileDirectory, directory.isFileURL { panel.directoryURL = directory }
         guard panel.runModal() == .OK, let dir = panel.url else { return }
         dropTransfer(Array(urls), into: dir, move: move)
@@ -146,7 +146,7 @@ extension AppModel {
 
     func findDuplicates() {
         guard let root = active.fileDirectory, root.isFileURL else { return }
-        report = Report(title: "Find Duplicates", summary: "Scanning…", sections: [])
+        report = Report(title: L10n.text("Find Duplicates"), summary: L10n.text("Scanning…"), sections: [])
         Task {
             let result = await Task.detached { FolderAnalysis.duplicates(root) }.value
             if report != nil { report = result }
@@ -155,11 +155,11 @@ extension AppModel {
 
     func compareFolders() {
         guard dual else {
-            alert = "Open the second pane to compare folders."
+            alert = L10n.text("Open the second pane to compare folders.")
             return
         }
         guard let (left, right) = filePaneDirectories, left.isFileURL, right.isFileURL else { return }
-        report = Report(title: "Compare Folders", summary: "Comparing…", sections: [])
+        report = Report(title: L10n.text("Compare Folders"), summary: L10n.text("Comparing…"), sections: [])
         Task {
             let result = await Task.detached { FolderAnalysis.compare(left, right) }.value
             if report != nil { report = result }
@@ -200,10 +200,10 @@ struct ReportPanel: View {
                                         Text(row.text).lineLimit(1).truncationMode(.middle)
                                         Spacer(minLength: 8)
                                         if let url = row.url {
-                                            Button("Show") { app.active.navigate(to: url.deletingLastPathComponent()); close() }
+                                            Button(L10n.text("Show")) { app.active.navigate(to: url.deletingLastPathComponent()); close() }
                                                 .buttonStyle(.plain).foregroundStyle(Color.filetor)
                                             if row.trashable {
-                                                Button("Trash") { app.trashFromReport(row) }
+                                                Button(L10n.text("Trash")) { app.trashFromReport(row) }
                                                     .buttonStyle(.plain).foregroundStyle(Color.filetor)
                                             }
                                         }
@@ -218,12 +218,12 @@ struct ReportPanel: View {
                 .frame(height: 380 * s)
             }
             HStack {
-                if report?.title == "Compare Folders", report?.sections.isEmpty == false {
-                    Button("Synchronize…") { close(); app.synchronize() }
+                if report?.title == L10n.text("Compare Folders"), report?.sections.isEmpty == false {
+                    Button(L10n.text("Synchronize…")) { close(); app.synchronize() }
                         .buttonStyle(PathsButtonStyle(scale: s, prominent: false))
                 }
                 Spacer()
-                Button("Done") { close() }
+                Button(L10n.text("Done")) { close() }
                     .buttonStyle(PathsButtonStyle(scale: s, prominent: true))
                     .keyboardShortcut(.defaultAction)
                     .background { Button("") { close() }.keyboardShortcut(.cancelAction).opacity(0).frame(width: 0, height: 0) }
@@ -321,12 +321,12 @@ final class SyncSession {
 extension AppModel {
     func synchronize() {
         guard dual else {
-            alert = "Open the second pane to synchronize folders."
+            alert = L10n.text("Open the second pane to synchronize folders.")
             return
         }
         guard let (left, right) = localSyncDirectories else { return }
         guard left.standardizedFileURL != right.standardizedFileURL else {
-            alert = "Both panes show the same folder."
+            alert = L10n.text("Both panes show the same folder.")
             return
         }
         let session = SyncSession(left: left, right: right)
@@ -387,7 +387,7 @@ struct SyncContent: View {
         switch a {
         case .toRight: return "→"
         case .toLeft: return "←"
-        case .skip: return "Skip"
+        case .skip: return L10n.text("Skip")
         }
     }
 
@@ -432,10 +432,10 @@ struct SyncContent: View {
     var body: some View {
         let toRight = session.count(.toRight), toLeft = session.count(.toLeft)
         VStack(alignment: .leading, spacing: 12) {
-            Text("Synchronize").font(.system(size: 22 * s))
+            Text(L10n.text("Synchronize")).font(.system(size: 22 * s))
             VStack(alignment: .leading, spacing: 2) {
-                Text("Left: \(session.leftRoot.path)")
-                Text("Right: \(session.rightRoot.path)")
+                Text(L10n.format("Left: %@", "\(session.leftRoot.path)"))
+                Text(L10n.format("Right: %@", "\(session.rightRoot.path)"))
             }
             .font(.system(size: 12.5 * s))
             .foregroundStyle(.secondary)
@@ -443,10 +443,10 @@ struct SyncContent: View {
             .truncationMode(.middle)
 
             HStack {
-                Text("Direction")
+                Text(L10n.text("Direction"))
                 Picker("", selection: Binding(get: { session.direction },
                                               set: { session.direction = $0; session.applyDirection() })) {
-                    ForEach(SyncDirection.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    ForEach(SyncDirection.allCases, id: \.self) { Text(L10n.text($0.rawValue)).tag($0) }
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
@@ -454,39 +454,39 @@ struct SyncContent: View {
             }
 
             if session.loading {
-                HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Comparing…").foregroundStyle(.secondary) }
+                HStack(spacing: 8) { ProgressView().controlSize(.small); Text(L10n.text("Comparing…")).foregroundStyle(.secondary) }
                     .frame(maxWidth: .infinity, minHeight: 80 * s)
             } else if session.rows.isEmpty {
-                Text("The folders are already in sync.").foregroundStyle(.secondary)
+                Text(L10n.text("The folders are already in sync.")).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, minHeight: 80 * s)
             } else {
-                columns(Text("Path"), Text("Left size"), Text("Left modified"), Text("Action"),
-                        Text("Right size"), Text("Right modified"))
+                columns(Text(L10n.text("Path")), Text(L10n.text("Left size")), Text(L10n.text("Left modified")), Text(L10n.text("Action")),
+                        Text(L10n.text("Right size")), Text(L10n.text("Right modified")))
                     .font(.system(size: 12 * s))
                     .foregroundStyle(.secondary)
                 Divider()
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 2 * s) {
-                        section("Only on one side", session.rows.filter(\.isOneSided))
-                        section("Different", session.rows.filter { !$0.isOneSided })
+                        section(L10n.text("Only on one side"), session.rows.filter(\.isOneSided))
+                        section(L10n.text("Different"), session.rows.filter { !$0.isOneSided })
                     }
                 }
                 .frame(height: 320 * s)
-                Text("Newer files replace older ones, and replaced files are moved to the Trash. Nothing is deleted.")
+                Text(L10n.text("Newer files replace older ones, and replaced files are moved to the Trash. Nothing is deleted."))
                     .font(.system(size: 12 * s))
                     .foregroundStyle(.secondary)
             }
 
             HStack {
                 if !session.loading && !session.rows.isEmpty {
-                    Text("\(toRight) copy to the right, \(toLeft) copy to the left, \(session.count(.skip)) skipped")
+                    Text(L10n.format("%@ copy to the right, %@ copy to the left, %@ skipped", "\(toRight)", "\(toLeft)", "\(session.count(.skip))"))
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button("Cancel") { close() }
+                Button(L10n.text("Cancel")) { close() }
                     .buttonStyle(PathsButtonStyle(scale: s, prominent: false))
                     .keyboardShortcut(.cancelAction)
-                Button("Synchronize") { app.runSync(session) }
+                Button(L10n.text("Synchronize")) { app.runSync(session) }
                     .buttonStyle(PathsButtonStyle(scale: s, prominent: true))
                     .keyboardShortcut(.defaultAction)
                     .disabled(session.loading || toRight + toLeft == 0)
@@ -504,8 +504,8 @@ extension AppModel {
     func recordTransferUndo(move: Bool, records: [TransferRecord], batch: UUID? = nil) {
         if let batch { recordBatchPart(batch, records: records); return }
         guard !records.isEmpty else { return }
-        let verb = move ? "Move" : "Copy"
-        let title = records.count == 1 ? "\(verb) \"\(records[0].dst.lastPathComponent)\"" : "\(verb) \(records.count) items"
+        let verb = move ? L10n.text("Move") : L10n.text("Copy")
+        let title = records.count == 1 ? "\(verb) \"\(records[0].dst.lastPathComponent)\"" : L10n.format("%@ %@ items", "\(verb)", "\(records.count)")
         pushUndo(title, retryOnFailure: true, work: Self.transferUndoWork(records))
     }
 
@@ -518,7 +518,7 @@ extension AppModel {
         syncBatches[id] = nil
         let total = b.records.count
         guard total > 0 else { return }
-        let title = total == 1 ? "Synchronize 1 item" : "Synchronize \(total) items"
+        let title = total == 1 ? L10n.text("Synchronize 1 item") : L10n.format("Synchronize %@ items", "\(total)")
         pushUndo(title, retryOnFailure: true, work: Self.transferUndoWork(b.records))
     }
 
@@ -552,7 +552,7 @@ extension AppModel {
                     } catch { return error.localizedDescription }
                 }
                 guard let identity = r.destinationIdentity, FileObjectIdentity(at: r.dst) == identity else {
-                    return r.moved ? "The moved item could not be verified." : "The copy could not be verified."
+                    return r.moved ? L10n.text("The moved item could not be verified.") : L10n.text("The copy could not be verified.")
                 }
                 do {
                     if let backup = r.backup {
@@ -560,14 +560,14 @@ extension AppModel {
                         try TransferEngine.undoReplacement(r, backup: backup)
                     } else if r.moved {
                         if fm.fileExists(atPath: r.src.path) {
-                            return "\"\(r.src.lastPathComponent)\" already exists."
+                            return L10n.format("\"%@\" already exists.", "\(r.src.lastPathComponent)")
                         }
                         try fm.createDirectory(at: r.src.deletingLastPathComponent(), withIntermediateDirectories: true)
                         try fm.moveItem(at: r.dst, to: r.src)
                     } else {
                         do { try trash(r.dst) }
                         catch let error as CocoaError where error.code == .featureUnsupported {
-                            return "This volume has no Trash. The copy was left in place."
+                            return L10n.text("This volume has no Trash. The copy was left in place.")
                         }
                     }
                     if r.moved { recs[i].sourceIdentity = FileObjectIdentity(at: r.src) }
@@ -577,7 +577,7 @@ extension AppModel {
             }, redo: {
                 let r = recs[i]
                 do {
-                    try FileObjectIdentity.require(r.sourceIdentity, at: r.src, message: "The source item could not be verified.")
+                    try FileObjectIdentity.require(r.sourceIdentity, at: r.src, message: L10n.text("The source item could not be verified."))
                     if let backup = r.backup {
                         let latestIdentity = predecessor.flatMap { applied.contains($0) ? recs[$0].destinationIdentity : nil }
                         try FileObjectIdentity.require(latestIdentity ?? backup.identity, at: r.dst)
@@ -607,13 +607,13 @@ extension AppModel {
 extension AppModel {
     func optimizeImages(_ urls: Set<URL>) {
         let images = urls.filter { FileTools.isImage($0) }.sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
-        guard !images.isEmpty else { alert = "Select one or more image files."; return }
+        guard !images.isEmpty else { alert = L10n.text("Select one or more image files."); return }
         optimizeURLs = images
     }
 
     func runOptimize(_ urls: [URL], options: OptimizeOptions) {
         let job = TransferJob(
-            title: urls.count == 1 ? "Optimizing \(urls[0].lastPathComponent)" : "Optimizing \(urls.count) images",
+            title: urls.count == 1 ? L10n.format("Optimizing %@", "\(urls[0].lastPathComponent)") : L10n.format("Optimizing %@ images", "\(urls.count)"),
             canCancel: false
         )
         transfers.enqueue(job)
@@ -637,7 +637,7 @@ extension AppModel {
     }
 
     private func recordOptimizeUndo(_ done: [OptimizedItem]) {
-        let title = done.count == 1 ? "Optimize \"\(done[0].original.lastPathComponent)\"" : "Optimize \(done.count) images"
+        let title = done.count == 1 ? L10n.format("Optimize \"%@\"", "\(done[0].original.lastPathComponent)") : L10n.format("Optimize %@ images", "\(done.count)")
         pushUndo(title, work: Self.optimizeUndoWork(done))
     }
 
@@ -645,7 +645,7 @@ extension AppModel {
         let fm = FileManager.default
         func exchange(_ active: URL, with parked: URL?, restoringTo target: URL) throws -> URL {
             guard let saved = try trashWithResult(active) else {
-                throw PartialTransferError(message: "The Trash did not return a location for \(active.lastPathComponent).")
+                throw PartialTransferError(message: L10n.format("The Trash did not return a location for %@.", "\(active.lastPathComponent)"))
             }
             if let parked {
                 do {
@@ -653,7 +653,7 @@ extension AppModel {
                 } catch let restoreError {
                     do { try fm.moveItem(at: saved, to: active) }
                     catch {
-                        throw PartialTransferError(message: "\(restoreError.localizedDescription)\n\(active.lastPathComponent) is still at \(saved.path).")
+                        throw PartialTransferError(message: L10n.format("%@\n%@ is still at %@.", "\(restoreError.localizedDescription)", "\(active.lastPathComponent)", "\(saved.path)"))
                     }
                     throw restoreError
                 }
@@ -671,7 +671,7 @@ extension AppModel {
                     return nil
                 } catch { return error.localizedDescription }
             }, redo: {
-                guard let resultInTrash else { return "The optimized file could not be located in the Trash." }
+                guard let resultInTrash else { return L10n.text("The optimized file could not be located in the Trash.") }
                 do {
                     if originalInTrash != nil {
                         originalInTrash = try exchange(item.original, with: resultInTrash, restoringTo: item.result)
@@ -711,51 +711,51 @@ struct OptimizeSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16 * s) {
-            Text(urls.count == 1 ? "Optimize Image" : "Optimize \(urls.count) Images").font(.system(size: 22 * s))
+            Text(urls.count == 1 ? L10n.text("Optimize Image") : L10n.format("Optimize %@ Images", "\(urls.count)")).font(.system(size: 22 * s))
 
             VStack(alignment: .leading, spacing: 6) {
-                Text("Size (longest side, never enlarged)").foregroundStyle(.secondary)
+                Text(L10n.text("Size (longest side, never enlarged)")).foregroundStyle(.secondary)
                 HStack(spacing: 12) {
-                    SegmentedChoice(options: ["Original", "1920", "1280", "Custom"], selection: $sizeChoice, scale: s, accent: true)
+                    SegmentedChoice(options: [L10n.text("Original"), "1920", "1280", L10n.text("Custom")], selection: $sizeChoice, scale: s, accent: true)
                     if sizeChoice == 3 {
                         TextField("", value: $custom, format: .number.grouping(.never))
                             .textFieldStyle(PathsTextFieldStyle(scale: s))
                             .frame(width: 80 * s)
-                        Text("px").foregroundStyle(.secondary)
+                        Text(L10n.text("px")).foregroundStyle(.secondary)
                     }
                 }
             }
 
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
-                    Text("Quality").foregroundStyle(.secondary)
+                    Text(L10n.text("Quality")).foregroundStyle(.secondary)
                     Spacer()
                     Text("\(Int((quality * 100).rounded())) %").foregroundStyle(.secondary)
                 }
                 Slider(value: $quality, in: 0.3...1.0)
-                Text("Applies to JPEG, HEIC and WebP.").font(.system(size: 12 * s)).foregroundStyle(.secondary)
+                Text(L10n.text("Applies to JPEG, HEIC and WebP.")).font(.system(size: 12 * s)).foregroundStyle(.secondary)
             }
 
             VStack(alignment: .leading, spacing: 8) {
-                Toggle("Convert to sRGB", isOn: $srgb)
-                Toggle("Remove metadata", isOn: $strip)
-                Toggle("Reduce PNG to 256 colors", isOn: $palette).disabled(!strip)
+                Toggle(L10n.text("Convert to sRGB"), isOn: $srgb)
+                Toggle(L10n.text("Remove metadata"), isOn: $strip)
+                Toggle(L10n.text("Reduce PNG to 256 colors"), isOn: $palette).disabled(!strip)
             }
 
             VStack(alignment: .leading, spacing: 6) {
-                Text("Result").foregroundStyle(.secondary)
-                SegmentedChoice(options: ["Next to original", "Replace"], selection: $replace, scale: s, accent: true)
-                Text(replace == 0 ? "Saved as name-web next to each original."
-                                  : "The originals are moved to the Trash. You can undo this with \u{2318}Z.")
+                Text(L10n.text("Result")).foregroundStyle(.secondary)
+                SegmentedChoice(options: [L10n.text("Next to original"), L10n.text("Replace")], selection: $replace, scale: s, accent: true)
+                Text(replace == 0 ? L10n.text("Saved as name-web next to each original.")
+                                  : L10n.text("The originals are moved to the Trash. You can undo this with ⌘Z."))
                     .font(.system(size: 12 * s)).foregroundStyle(.secondary)
             }
 
             HStack(spacing: 12) {
                 Spacer()
-                Button("Cancel") { dismiss() }
+                Button(L10n.text("Cancel")) { dismiss() }
                     .buttonStyle(PathsButtonStyle(scale: s))
                     .keyboardShortcut(.cancelAction)
-                Button("Optimize") {
+                Button(L10n.text("Optimize")) {
                     app.runOptimize(urls, options: OptimizeOptions(maxSide: maxSide, quality: quality, srgb: srgb, strip: strip, replace: replace == 1, pngPalette: palette && strip))
                     dismiss()
                 }
@@ -788,19 +788,19 @@ struct ConvertSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16 * s) {
-            Text(urls.count == 1 ? "Convert Image" : "Convert \(urls.count) Images").font(.system(size: 22 * s))
+            Text(urls.count == 1 ? L10n.text("Convert Image") : L10n.format("Convert %@ Images", "\(urls.count)")).font(.system(size: 22 * s))
             VStack(alignment: .leading, spacing: 6) {
-                Text("Format").foregroundStyle(.secondary)
+                Text(L10n.text("Format")).foregroundStyle(.secondary)
                 SegmentedChoice(options: formats.map(\.name), selection: $format, scale: s, accent: true)
-                Text("Saved next to each original. The originals stay untouched.")
+                Text(L10n.text("Saved next to each original. The originals stay untouched."))
                     .font(.system(size: 12 * s)).foregroundStyle(.secondary)
             }
             HStack(spacing: 12) {
                 Spacer()
-                Button("Cancel") { dismiss() }
+                Button(L10n.text("Cancel")) { dismiss() }
                     .buttonStyle(PathsButtonStyle(scale: s))
                     .keyboardShortcut(.cancelAction)
-                Button("Convert") {
+                Button(L10n.text("Convert")) {
                     let f = formats[min(max(format, 0), formats.count - 1)]
                     app.convertImages(urls, format: f.fmt, ext: f.ext)
                     dismiss()
@@ -834,25 +834,25 @@ struct ProjectTemplate: Codable, Identifiable, Equatable {
 
 enum ProjectTemplates {
     static let defaults: [ProjectTemplate] = [
-        ProjectTemplate(name: "Design project", folders: [
-            ProjectFolder(name: "01 Brief"),
-            ProjectFolder(name: "02 Research"),
-            ProjectFolder(name: "03 Design"),
-            ProjectFolder(name: "Exports", level: 1),
-            ProjectFolder(name: "04 Assets"),
-            ProjectFolder(name: "05 Delivery"),
-            ProjectFolder(name: "06 Invoices", on: false),
+        ProjectTemplate(name: L10n.text("Design project"), folders: [
+            ProjectFolder(name: L10n.text("01 Brief")),
+            ProjectFolder(name: L10n.text("02 Research")),
+            ProjectFolder(name: L10n.text("03 Design")),
+            ProjectFolder(name: L10n.text("Exports"), level: 1),
+            ProjectFolder(name: L10n.text("04 Assets")),
+            ProjectFolder(name: L10n.text("05 Delivery")),
+            ProjectFolder(name: L10n.text("06 Invoices"), on: false),
         ], builtIn: true),
-        ProjectTemplate(name: "Web project", folders: [
-            ProjectFolder(name: "01 Brief"),
-            ProjectFolder(name: "02 Content"),
-            ProjectFolder(name: "03 Design"),
-            ProjectFolder(name: "04 Development"),
-            ProjectFolder(name: "05 Assets"),
-            ProjectFolder(name: "06 Delivery"),
-            ProjectFolder(name: "07 Invoices", on: false),
+        ProjectTemplate(name: L10n.text("Web project"), folders: [
+            ProjectFolder(name: L10n.text("01 Brief")),
+            ProjectFolder(name: L10n.text("02 Content")),
+            ProjectFolder(name: L10n.text("03 Design")),
+            ProjectFolder(name: L10n.text("04 Development")),
+            ProjectFolder(name: L10n.text("05 Assets")),
+            ProjectFolder(name: L10n.text("06 Delivery")),
+            ProjectFolder(name: L10n.text("07 Invoices"), on: false),
         ], builtIn: true),
-        ProjectTemplate(name: "Empty", folders: [], builtIn: true),
+        ProjectTemplate(name: L10n.text("Empty"), folders: [], builtIn: true),
     ]
 
     private static let key = "projectTemplates"
@@ -870,7 +870,7 @@ enum ProjectTemplates {
     static func defaultName() -> String {
         let f = DateFormatter()
         f.dateFormat = "yyyy-MM"
-        return "Client - Project - " + f.string(from: Date())
+        return L10n.text("Client - Project - ") + f.string(from: Date())
     }
 
     /// Paths of the folders to create, relative to the project folder. A sub-folder is skipped when its parent is off.
@@ -904,7 +904,7 @@ extension AppModel {
             try fm.createDirectory(at: root, withIntermediateDirectories: false)
             for f in folders { try fm.createDirectory(at: root.appending(path: f), withIntermediateDirectories: true) }
             let steps = Self.createdSteps(root)
-            pushUndo("New Project Folder", retryOnFailure: true, work: steps)
+            pushUndo(L10n.text("New Project Folder"), retryOnFailure: true, work: steps)
             pane.addCreated(root)
         } catch {
             alert = error.localizedDescription
@@ -932,57 +932,57 @@ struct ProjectFolderSheet: View {
     }
 
     private var problem: String? {
-        guard let location else { return "Open a folder first." }
+        guard let location else { return L10n.text("Open a folder first.") }
         let n = name.trimmingCharacters(in: .whitespaces)
-        if n.isEmpty { return "The name cannot be empty." }
-        if n.contains("/") || n.contains(":") { return "The name cannot contain \"/\" or \":\"." }
-        if FileManager.default.fileExists(atPath: location.appending(path: n).path) { return "\"\(n)\" already exists in this folder." }
-        if plan.contains(where: { $0.contains(":") }) { return "A folder name cannot contain \":\"." }
-        if Set(plan).count != plan.count { return "Two folders have the same name." }
+        if n.isEmpty { return L10n.text("The name cannot be empty.") }
+        if n.contains("/") || n.contains(":") { return L10n.text("The name cannot contain \"/\" or \":\".") }
+        if FileManager.default.fileExists(atPath: location.appending(path: n).path) { return L10n.format("\"%@\" already exists in this folder.", "\(n)") }
+        if plan.contains(where: { $0.contains(":") }) { return L10n.text("A folder name cannot contain \":\".") }
+        if Set(plan).count != plan.count { return L10n.text("Two folders have the same name.") }
         return nil
     }
 
     private var summary: String {
         switch plan.count {
-        case 0: return "with no folders"
-        case 1: return "with 1 folder"
-        default: return "with \(plan.count) folders"
+        case 0: return L10n.text("with no folders")
+        case 1: return L10n.text("with 1 folder")
+        default: return L10n.format("with %@ folders", "\(plan.count)")
         }
     }
 
     private func addTemplate() {
-        var n = "Custom"
+        var n = L10n.text("Custom")
         var i = 2
-        while templates.contains(where: { $0.name == n }) { n = "Custom \(i)"; i += 1 }
+        while templates.contains(where: { $0.name == n }) { n = L10n.format("Custom %@", "\(i)"); i += 1 }
         templates.append(ProjectTemplate(name: n, folders: []))
         selected = templates.count - 1
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("New Project Folder").font(.system(size: 22 * s))
+            Text(L10n.text("New Project Folder")).font(.system(size: 22 * s))
 
             VStack(alignment: .leading, spacing: 6) {
-                Text("Template").foregroundStyle(.secondary)
-                SegmentedChoice(options: templates.map(\.name) + ["+ New"],
+                Text(L10n.text("Template")).foregroundStyle(.secondary)
+                SegmentedChoice(options: templates.map(\.name) + [L10n.text("+ New")],
                                 selection: Binding(get: { idx }, set: { new in
                                     if new >= templates.count { addTemplate() } else { selected = new }
                                 }), scale: s, accent: true)
             }
 
             VStack(alignment: .leading, spacing: 6) {
-                Text("Name").foregroundStyle(.secondary)
+                Text(L10n.text("Name")).foregroundStyle(.secondary)
                 TextField("", text: $name).textFieldStyle(PathsTextFieldStyle(scale: s))
-                Text("Replace Client and Project. The current month is added for you.")
+                Text(L10n.text("Replace Client and Project. The current month is added for you."))
                     .font(.system(size: 12 * s)).foregroundStyle(.secondary)
             }
 
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
-                    Text("Folders to create").foregroundStyle(.secondary)
+                    Text(L10n.text("Folders to create")).foregroundStyle(.secondary)
                     Spacer()
                     if templates[idx].builtIn {
-                        Button("Reset template") {
+                        Button(L10n.text("Reset template")) {
                             if var d = ProjectTemplates.defaults.first(where: { $0.name == templates[idx].name }) {
                                 d.id = templates[idx].id
                                 templates[idx] = d
@@ -990,7 +990,7 @@ struct ProjectFolderSheet: View {
                         }
                         .buttonStyle(.plain).foregroundStyle(.secondary)
                     } else {
-                        Button("Delete template") {
+                        Button(L10n.text("Delete template")) {
                             templates.remove(at: idx)
                             selected = max(0, idx - 1)
                         }
@@ -999,7 +999,7 @@ struct ProjectFolderSheet: View {
                 }
                 VStack(alignment: .leading, spacing: 0) {
                     if templates[idx].folders.isEmpty {
-                        Text("No folders. Only the project folder is created.")
+                        Text(L10n.text("No folders. Only the project folder is created."))
                             .foregroundStyle(.secondary)
                             .padding(.horizontal, 14 * s).padding(.top, 18 * s)
                     }
@@ -1012,7 +1012,7 @@ struct ProjectFolderSheet: View {
                                     .resizable()
                                     .interpolation(.high)
                                     .frame(width: 18 * s, height: 18 * s)
-                                TextField("Folder name", text: $f.name).textFieldStyle(.plain)
+                                TextField(L10n.text("Folder name"), text: $f.name).textFieldStyle(.plain)
                                 Spacer(minLength: 4)
                                 Button {
                                     f.level = f.level == 0 ? 1 : 0
@@ -1020,13 +1020,13 @@ struct ProjectFolderSheet: View {
                                     Image(systemName: f.level == 0 ? "arrow.turn.down.right" : "arrow.turn.up.left")
                                 }
                                 .buttonStyle(.plain).foregroundStyle(.secondary)
-                                .help(f.level == 0 ? "Make sub-folder" : "Move out of sub-folder")
+                                .help(f.level == 0 ? L10n.text("Make sub-folder") : L10n.text("Move out of sub-folder"))
                                 Button {
                                     let id = f.id
                                     templates[idx].folders.removeAll { $0.id == id }
                                 } label: { Image(systemName: "xmark") }
                                 .buttonStyle(.plain).foregroundStyle(.secondary)
-                                .help("Remove from template")
+                                .help(L10n.text("Remove from template"))
                             }
                             .padding(.leading, f.level == 1 ? 26 * s : 0)
                             .padding(.vertical, 5 * s)
@@ -1048,8 +1048,8 @@ struct ProjectFolderSheet: View {
                         }
                     }
                     }
-                    Button("+ Add folder") {
-                        templates[idx].folders.append(ProjectFolder(name: "New Folder"))
+                    Button(L10n.text("+ Add folder")) {
+                        templates[idx].folders.append(ProjectFolder(name: L10n.text("New Folder")))
                     }
                     .buttonStyle(.plain).foregroundStyle(Color.filetor)
                     .fixedSize()
@@ -1059,12 +1059,12 @@ struct ProjectFolderSheet: View {
                 .frame(height: 250 * s)
                 .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.03)))
                 .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.primary.opacity(0.15)))
-                Text("Click a name to rename, drag to reorder.")
+                Text(L10n.text("Click a name to rename, drag to reorder."))
                     .font(.system(size: 12 * s)).foregroundStyle(.secondary)
             }
 
             VStack(alignment: .leading, spacing: 6) {
-                Text("Location").foregroundStyle(.secondary)
+                Text(L10n.text("Location")).foregroundStyle(.secondary)
                 Text(location.map { ($0.path as NSString).abbreviatingWithTildeInPath } ?? "")
                     .lineLimit(1).truncationMode(.middle)
                     .padding(.horizontal, 10 * s).padding(.vertical, 6 * s)
@@ -1074,17 +1074,18 @@ struct ProjectFolderSheet: View {
                 if let problem {
                     Text(problem).foregroundStyle(Color.orange)
                 } else {
-                    Text("Creates **\(name.trimmingCharacters(in: .whitespaces))** \(summary) in the active pane.")
+                    Text(LocalizedStringKey(L10n.format("Creates **%@** %@ in the active pane.",
+                                                       name.trimmingCharacters(in: .whitespaces), summary)))
                         .font(.system(size: 12 * s)).foregroundStyle(.secondary)
                 }
             }
 
             HStack(spacing: 12) {
                 Spacer()
-                Button("Cancel") { dismiss() }
+                Button(L10n.text("Cancel")) { dismiss() }
                     .buttonStyle(PathsButtonStyle(scale: s))
                     .keyboardShortcut(.cancelAction)
-                Button("Create") {
+                Button(L10n.text("Create")) {
                     app.createProject(name: name.trimmingCharacters(in: .whitespaces), folders: plan)
                     dismiss()
                 }

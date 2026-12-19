@@ -91,14 +91,14 @@ struct ColumnsView: View, FilePaneCommandTarget {
                 .accessibilityElement(children: .combine)
                 .accessibilityAddTraits(activelySelected ? .isSelected : [])
                 .accessibilityAction { if isCurrentView() { select(item, in: index, ordered: items) } }
-                .accessibilityAction(named: Text("Open")) { if isCurrentView() { CommandCatalog["open"].perform(in: CommandContext(app: app, sourcePane: pane, selection: [item])) } }
+                .accessibilityAction(named: Text(L10n.text("Open"))) { if isCurrentView() { CommandCatalog["open"].perform(in: CommandContext(app: app, sourcePane: pane, selection: [item])) } }
                 .paneMarqueeItem(item.url)
             }
         }
         .overlay {
             let error = index == 0 ? pane.errorMessage : columns.listings[request]?.error
             if showsFolders, let error {
-                ContentUnavailableView("Cannot open folder", systemImage: "lock", description: Text(error))
+                ContentUnavailableView(L10n.text("Cannot open folder"), systemImage: "lock", description: Text(error))
                     .allowsHitTesting(false)
             }
         }

@@ -6,8 +6,8 @@ import UniformTypeIdentifiers
 /// File groups offered in a saved search. Design and Documents are lists of extensions, the others use Spotlight types.
 nonisolated enum SearchGroup {
     static let all: [(key: String, title: String)] = [
-        ("images", "Images"), ("design", "Design"), ("pdf", "PDF"),
-        ("documents", "Documents"), ("video", "Video"), ("folders", "Folders"),
+        ("images", L10n.text("Images")), ("design", L10n.text("Design")), ("pdf", "PDF"),
+        ("documents", L10n.text("Documents")), ("video", L10n.text("Video")), ("folders", L10n.text("Folders")),
     ]
     static let designExtensions = ["psd", "psb", "ai", "eps", "svg", "fig", "sketch", "indd", "xd"]
     static let documentExtensions = ["doc", "docx", "pages", "txt", "rtf", "odt", "xls", "xlsx", "numbers", "csv",
@@ -80,10 +80,10 @@ nonisolated struct SavedSearch: Codable, Identifiable, Hashable {
     var textTerm: String { nameContains.trimmingCharacters(in: .whitespacesAndNewlines) }
     var matchesContents: Bool { searchContents == true && !textTerm.isEmpty }
     func scopeDescription(relativeTo directory: URL) -> String? {
-        if folder.isEmpty { return "This Mac" }
+        if folder.isEmpty { return L10n.text("This Mac") }
         let url = URL(fileURLWithPath: folder, isDirectory: true)
         if FileReference(url).sameLocation(as: directory) {
-            return includesSubfolders ? "+ subfolders" : nil
+            return includesSubfolders ? L10n.text("+ subfolders") : nil
         }
         let name = folder == "/" ? "/" : url.lastPathComponent
         return includesSubfolders ? "\(name) + subfolders" : name
@@ -138,19 +138,19 @@ nonisolated struct SavedSearch: Codable, Identifiable, Hashable {
 
     var chips: [String] {
         var result: [String] = []
-        if !textTerm.isEmpty { result.append("\(matchesContents ? "Contents" : "Name"): \(textTerm)") }
+        if !textTerm.isEmpty { result.append("\(matchesContents ? L10n.text("Contents") : L10n.text("Name")): \(textTerm)") }
         for group in SearchGroup.all where groups.contains(group.key) { result.append(group.title) }
         let extensions = extensionList.map { ".\($0)" }
         if !extensions.isEmpty { result.append(extensions.joined(separator: ", ")) }
-        if days > 0 { result.append(days == 365 ? "Past year" : "Last \(days) days") }
-        if let modifiedAfter { result.append("From \(modifiedAfter.formatted(date: .numeric, time: .omitted))") }
+        if days > 0 { result.append(days == 365 ? L10n.text("Past year") : L10n.format("Last %@ days", "\(days)")) }
+        if let modifiedAfter { result.append(L10n.format("From %@", "\(modifiedAfter.formatted(date: .numeric, time: .omitted))")) }
         if let modifiedBefore {
             let lastDay = modifiedBefore.addingTimeInterval(-1)
-            result.append("To \(lastDay.formatted(date: .numeric, time: .omitted))")
+            result.append(L10n.format("To %@", "\(lastDay.formatted(date: .numeric, time: .omitted))"))
         }
-        if let minBytes { result.append("Min \(ByteCountFormatter.string(fromByteCount: minBytes, countStyle: .file))") }
-        if let maxBytes { result.append("Max \(ByteCountFormatter.string(fromByteCount: maxBytes, countStyle: .file))") }
-        result.append(contentsOf: selectedTags.map { "Tag: \($0)" })
+        if let minBytes { result.append(L10n.format("Min %@", "\(ByteCountFormatter.string(fromByteCount: minBytes, countStyle: .file))")) }
+        if let maxBytes { result.append(L10n.format("Max %@", "\(ByteCountFormatter.string(fromByteCount: maxBytes, countStyle: .file))")) }
+        result.append(contentsOf: selectedTags.map { L10n.format("Tag: %@", "\($0)") })
         return result
     }
 
@@ -161,9 +161,9 @@ nonisolated struct SavedSearch: Codable, Identifiable, Hashable {
         if !n.isEmpty { bits.append(n) }
         for g in SearchGroup.all where groups.contains(g.key) { bits.append(g.title) }
         bits.append(contentsOf: extensionList)
-        if days > 0 { bits.append(days == 365 ? "1 year" : "\(days) days") }
+        if days > 0 { bits.append(days == 365 ? L10n.text("1 year") : L10n.count("%lld days", days)) }
         bits.append(contentsOf: selectedTags)
-        return bits.isEmpty ? "Saved Search" : bits.joined(separator: ", ")
+        return bits.isEmpty ? L10n.text("Saved Search") : bits.joined(separator: ", ")
     }
 }
 
@@ -523,7 +523,7 @@ struct SavedSearchSheet: View {
     }
 
     private func folderTitle(_ path: String) -> String {
-        if path.isEmpty { return "This Mac" }
+        if path.isEmpty { return L10n.text("This Mac") }
         return path == "/" ? "Macintosh HD" : URL(fileURLWithPath: path).lastPathComponent
     }
 
@@ -532,7 +532,7 @@ struct SavedSearchSheet: View {
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = false
-        panel.prompt = "Choose"
+        panel.prompt = L10n.text("Choose")
         let start = draft.folder.isEmpty ? app.active.fileDirectory : URL(fileURLWithPath: draft.folder, isDirectory: true)
         if let start, start.isFileURL { panel.directoryURL = start }
         guard panel.runModal() == .OK, let url = panel.url else { return }
@@ -541,51 +541,51 @@ struct SavedSearchSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(isEditing ? "Edit Saved Search" : "New Saved Search").font(.system(size: 22 * s))
+            Text(isEditing ? L10n.text("Edit Saved Search") : L10n.text("New Saved Search")).font(.system(size: 22 * s))
 
-            SearchFilterRow("Name", scale: s) {
+            SearchFilterRow(L10n.text("Name"), scale: s) {
                 TextField(draft.suggestedName, text: $draft.name).textFieldStyle(PathsTextFieldStyle(scale: s))
             }
-            SearchFilterRow("Search in", scale: s) {
+            SearchFilterRow(L10n.text("Search in"), scale: s) {
                 HStack(spacing: 12 * s) {
                     Menu {
-                        Picker("Search in", selection: $draft.folder) {
+                        Picker(L10n.text("Search in"), selection: $draft.folder) {
                             ForEach(folderChoices, id: \.self) { Text($0.title).tag($0.path) }
                         }
                         .pickerStyle(.inline)
                         .labelsHidden()
                         Divider()
-                        Button("Choose Folder…", action: chooseFolder)
+                        Button(L10n.text("Choose Folder…"), action: chooseFolder)
                     } label: {
                         Text(folderTitle(draft.folder)).lineLimit(1)
                     }
                     .tint(Color.primary)
                     .frame(maxWidth: 210 * s, alignment: .leading)
-                    .accessibilityLabel("Search in")
+                    .accessibilityLabel(L10n.text("Search in"))
                     .accessibilityValue(Text(folderTitle(draft.folder)))
-                    .help(draft.folder.isEmpty ? "This Mac" : draft.folder)
+                    .help(draft.folder.isEmpty ? L10n.text("This Mac") : draft.folder)
                     if !draft.folder.isEmpty {
-                        Toggle("Include subfolders", isOn: Binding(get: { draft.includesSubfolders }, set: { draft.recursive = $0 }))
+                        Toggle(L10n.text("Include subfolders"), isOn: Binding(get: { draft.includesSubfolders }, set: { draft.recursive = $0 }))
                             .fixedSize(horizontal: true, vertical: false)
                     }
                     SearchContentsToggle(searchContents: $draft.searchContents)
                 }
             }
-            SearchFilterRow(draft.searchContents == true ? "Contents contain" : "Name contains", scale: s) {
+            SearchFilterRow(draft.searchContents == true ? L10n.text("Contents contain") : L10n.text("Name contains"), scale: s) {
                 TextField("", text: $draft.nameContains).textFieldStyle(PathsTextFieldStyle(scale: s))
             }
             SearchFilterFields(draft: $draft, s: s)
 
-            Text(draft.isEmpty ? "Set at least one condition." : count)
+            Text(draft.isEmpty ? L10n.text("Set at least one condition.") : count)
                 .font(.system(size: 12 * s)).foregroundStyle(.secondary)
                 .padding(.leading, 122 * s)
 
             HStack(spacing: 12) {
                 Spacer()
-                Button("Cancel") { dismiss() }
+                Button(L10n.text("Cancel")) { dismiss() }
                     .buttonStyle(PathsButtonStyle(scale: s))
                     .keyboardShortcut(.cancelAction)
-                Button("Save") {
+                Button(L10n.text("Save")) {
                     var result = draft
                     let typed = result.name.trimmingCharacters(in: .whitespaces)
                     result.name = typed.isEmpty ? result.suggestedName : typed
@@ -604,7 +604,7 @@ struct SavedSearchSheet: View {
         .task(id: previewQuery) {
             let query = previewQuery
             guard !query.isEmpty else { count = ""; return }
-            count = "Searching…"
+            count = L10n.text("Searching…")
             try? await Task.sleep(for: .milliseconds(450))
             if Task.isCancelled { return }
             var matches = 0
@@ -614,7 +614,7 @@ struct SavedSearchSheet: View {
             }
             if Task.isCancelled { return }
             let limit = query.folder.isEmpty ? 3000 : 5000
-            count = matches >= limit ? "\(limit)+ items found now" : (matches == 1 ? "1 item found now" : "\(matches) items found now")
+            count = matches >= limit ? L10n.format("%@+ items found now", "\(limit)") : L10n.count("%lld items found now", matches)
         }
     }
 }
@@ -642,12 +642,12 @@ private struct SearchContentsToggle: View {
     @Binding var searchContents: Bool?
 
     var body: some View {
-        Toggle("By contents", isOn: Binding(
+        Toggle(L10n.text("By contents"), isOn: Binding(
             get: { searchContents == true },
             set: { searchContents = $0 ? true : nil }
         ))
         .fixedSize(horizontal: true, vertical: false)
-        .accessibilityLabel("Search by file contents")
+        .accessibilityLabel(L10n.text("Search by file contents"))
     }
 }
 
@@ -655,7 +655,7 @@ private struct SearchFilterFields: View {
     private enum PeriodBound {
         case from, through
 
-        var title: String { self == .from ? "From" : "Through" }
+        var title: String { self == .from ? L10n.text("From") : L10n.text("Through") }
     }
 
     @Binding var draft: SavedSearch
@@ -694,38 +694,38 @@ private struct SearchFilterFields: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            SearchFilterRow("Kind", scale: s) {
+            SearchFilterRow(L10n.text("Kind"), scale: s) {
                 ChipFlow(spacing: 6) {
                     ForEach(SearchGroup.all, id: \.key) { g in
                         ChipToggle(title: g.title, isOn: groupBinding(g.key), scale: s)
                     }
                 }
             }
-            SearchFilterRow("Extensions", scale: s) {
-                TextField("psd, ai, svg", text: $draft.extensions).textFieldStyle(PathsTextFieldStyle(scale: s))
+            SearchFilterRow(L10n.text("Extensions"), scale: s) {
+                TextField(L10n.text("psd, ai, svg"), text: $draft.extensions).textFieldStyle(PathsTextFieldStyle(scale: s))
             }
-            SearchFilterRow("Modified", scale: s) {
-                SegmentedChoice(options: ["Any", "7 days", "30 days", "1 year"],
+            SearchFilterRow(L10n.text("Modified"), scale: s) {
+                SegmentedChoice(options: [L10n.text("Any"), L10n.text("7 days"), L10n.text("30 days"), L10n.text("1 year")],
                                 selection: Binding(
                                     get: { Self.dayValues.firstIndex(of: draft.days) ?? 0 },
                                     set: { draft.days = Self.dayValues[$0] }),
                                 scale: s)
             }
-            SearchFilterRow("Period", scale: s) {
+            SearchFilterRow(L10n.text("Period"), scale: s) {
                 HStack(spacing: 8 * s) {
                     periodField(.from)
                     rangeSeparator
                     periodField(.through)
                 }
             }
-            SearchFilterRow("Size (MB)", scale: s) {
+            SearchFilterRow(L10n.text("Size (MB)"), scale: s) {
                 HStack(spacing: 8 * s) {
-                    SearchSizeField(title: "Min", scale: s, bytes: $draft.minBytes)
+                    SearchSizeField(title: L10n.text("Min"), scale: s, bytes: $draft.minBytes)
                     rangeSeparator
-                    SearchSizeField(title: "Max", scale: s, bytes: $draft.maxBytes)
+                    SearchSizeField(title: L10n.text("Max"), scale: s, bytes: $draft.maxBytes)
                 }
             }
-            SearchFilterRow("Tags", scale: s) {
+            SearchFilterRow(L10n.text("Tags"), scale: s) {
                 ChipFlow(spacing: 6) {
                     ForEach(tagChoices, id: \.self) { name in
                         ChipToggle(title: name, isOn: tagBinding(name), scale: s)
@@ -766,8 +766,8 @@ private struct SearchFilterFields: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(Text("\(bound.title) date"))
-            .accessibilityValue(Text(formatted ?? "Any date"))
+            .accessibilityLabel(Text(L10n.format("%@ date", "\(bound.title)")))
+            .accessibilityValue(Text(formatted ?? L10n.text("Any date")))
             if date != nil {
                 Button {
                     if bound == .from { draft.modifiedAfter = nil } else { draft.modifiedBefore = nil }
@@ -779,8 +779,8 @@ private struct SearchFilterFields: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(Text("Clear \(bound.title.lowercased()) date"))
-                .help("Clear \(bound.title.lowercased()) date")
+                .accessibilityLabel(Text(L10n.format("Clear %@ date", "\(bound.title.lowercased())")))
+                .help(L10n.format("Clear %@ date", "\(bound.title.lowercased())"))
             }
         }
         .frame(maxWidth: .infinity)
@@ -802,7 +802,7 @@ private struct SearchFilterFields: View {
         let minimum = bound == .through ? draft.modifiedAfter.map { calendar.startOfDay(for: $0) } : nil
         let maximum = bound == .from ? lastDay.map { calendar.startOfDay(for: $0) } : nil
         return SearchDateCalendar(
-            title: "\(bound.title) date",
+            title: L10n.format("%@ date", "\(bound.title)"),
             initialDate: calendar.startOfDay(for: initialDate ?? minimum ?? maximum ?? .now),
             minimum: minimum,
             maximum: maximum
@@ -882,7 +882,7 @@ private struct SearchSizeField: View {
     var body: some View {
         TextField(title, text: $text)
             .textFieldStyle(PathsTextFieldStyle(scale: scale))
-            .accessibilityLabel(Text("\(title) file size in megabytes"))
+            .accessibilityLabel(Text(L10n.format("%@ file size in megabytes", "\(title)")))
             .onChange(of: text) { _, value in
                 let normalized = value.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")
                 guard !normalized.isEmpty else { bytes = nil; return }
@@ -935,13 +935,13 @@ struct SearchOptionsPopover: View {
         let suggestions = SearchHistory.suggestions(includeAI: showsAI)
         let folderName = scopeFolderName
         VStack(alignment: .leading, spacing: 12) {
-            Text("Search Options").font(.headline)
-            SearchFilterRow("Search in", scale: scale) {
+            Text(L10n.text("Search Options")).font(.headline)
+            SearchFilterRow(L10n.text("Search in"), scale: scale) {
                 HStack(spacing: 12 * scale) {
-                    Picker("Search in", selection: scope) {
-                        Text(folderName ?? "This Folder").tag(0)
-                        Text(folderName.map { "\($0) + subfolders" } ?? "Folder and Subfolders").tag(1)
-                        Text("This Mac").tag(2)
+                    Picker(L10n.text("Search in"), selection: scope) {
+                        Text(folderName ?? L10n.text("This Folder")).tag(0)
+                        Text(folderName.map { "\($0) + subfolders" } ?? L10n.text("Folder and Subfolders")).tag(1)
+                        Text(L10n.text("This Mac")).tag(2)
                     }
                     .labelsHidden()
                     .pickerStyle(.menu)
@@ -955,7 +955,7 @@ struct SearchOptionsPopover: View {
             if let firstSuggestion = suggestions.first {
                 Divider()
                 VStack(alignment: .leading, spacing: 8 * scale) {
-                    Text(firstSuggestion.isRecent ? "Recent Searches" : "Suggested Searches")
+                    Text(firstSuggestion.isRecent ? L10n.text("Recent Searches") : L10n.text("Suggested Searches"))
                         .font(.system(size: 12 * scale, weight: .semibold))
                         .foregroundStyle(.secondary)
                     SuggestionFlow(spacing: 6 * scale) {
@@ -968,24 +968,24 @@ struct SearchOptionsPopover: View {
                 Divider()
             }
             HStack {
-                Button("Clear") {
+                Button(L10n.text("Clear")) {
                     pane.clearSearch()
                     close()
                     app.focusContent(of: pane)
                 }
                 .tint(Color.primary)
                 Spacer()
-                Button("Save") {
+                Button(L10n.text("Save")) {
                     var query = draft
                     query.id = UUID()
                     query.name = ""
                     close()
                     app.savedSearchDialog = query
                 }
-                .help("Create a saved search in the sidebar")
-                .accessibilityLabel("Save Search to Sidebar")
+                .help(L10n.text("Create a saved search in the sidebar"))
+                .accessibilityLabel(L10n.text("Save Search to Sidebar"))
                 .disabled(draft.isEmpty)
-                Button("Apply") { apply(draft) }
+                Button(L10n.text("Apply")) { apply(draft) }
                     .keyboardShortcut(.defaultAction)
             }
         }
@@ -1019,7 +1019,7 @@ struct SearchOptionsPopover: View {
             }
         }
         .buttonStyle(PathsButtonStyle(scale: scale))
-        .accessibilityLabel(Text(isAI ? "AI Search: \(suggestion.text)" : suggestion.text))
+        .accessibilityLabel(Text(isAI ? L10n.format("AI Search: %@", "\(suggestion.text)") : suggestion.text))
         .help(suggestion.text)
         .contextMenu {
             if suggestion.isRecent {

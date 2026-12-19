@@ -8,6 +8,7 @@
     "development": "en",
     "supported": [
       "Base",
+      "ru",
     ],
   },
   "packages": [
@@ -139,7 +140,7 @@
         "PRODUCT_NAME": "Filetor+",
         "REGISTER_APP_GROUPS": "YES",
         "SDKROOT": "auto",
-        "STRING_CATALOG_GENERATE_SYMBOLS": "YES",
+        "STRING_CATALOG_GENERATE_SYMBOLS": "NO",
         "SUPPORTED_PLATFORMS": "macosx",
         "SUPPORTS_MACCATALYST": "NO",
         "SWIFT_APPROACHABLE_CONCURRENCY": "YES",

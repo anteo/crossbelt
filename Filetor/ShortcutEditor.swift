@@ -78,7 +78,7 @@ struct ShortcutEditor: View {
                                         documents: documents)
             return HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField("Search actions", text: $query.text).textFieldStyle(.plain)
+                TextField(L10n.text("Search actions"), text: $query.text).textFieldStyle(.plain)
             }
             .padding(8)
             .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 7))
@@ -121,7 +121,7 @@ struct ShortcutEditor: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     if results.isEmpty {
-                        Text("No matching actions").foregroundStyle(.secondary).padding(.vertical, 16)
+                        Text(L10n.text("No matching actions")).foregroundStyle(.secondary).padding(.vertical, 16)
                     }
                     ForEach(results) { group in
                         VStack(alignment: .leading, spacing: 0) {
@@ -147,7 +147,7 @@ struct ShortcutEditor: View {
     private var groups: [SearchGroup] {
         let fixed = CommandSection.allCases.map { section in
             let commands = CommandCatalog.all.filter { $0.section == section && $0.inShortcuts }
-            return SearchGroup(title: section.rawValue, entries: commands.map { Entry($0) })
+            return SearchGroup(title: section.title, entries: commands.map { Entry($0) })
         }
         let dynamic = CommandCatalog.dynamicGroups(in: app).map { group in
             SearchGroup(title: group.title, entries: group.commands.map { Entry($0) })
@@ -165,7 +165,7 @@ struct ShortcutEditor: View {
         return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
                 SearchField(query: search, documents: documents)
-                Button("Restore Defaults") {
+                Button(L10n.text("Restore Defaults")) {
                     stopRecording()
                     confirmsReset = true
                 }
@@ -173,8 +173,8 @@ struct ShortcutEditor: View {
             }
             SearchResults(search: search, groups: groups, row: row)
         }
-        .confirmationDialog("Restore all default shortcuts?", isPresented: $confirmsReset) {
-            Button("Restore Defaults") {
+        .confirmationDialog(L10n.text("Restore all default shortcuts?"), isPresented: $confirmsReset) {
+            Button(L10n.text("Restore Defaults")) {
                 stopRecording()
                 preferences.restoreAll()
             }
@@ -201,7 +201,7 @@ struct ShortcutEditor: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("Add shortcut for \(command.title)")
+                    .accessibilityLabel(L10n.format("Add shortcut for %@", "\(command.title)"))
                 } else {
                     Spacer(minLength: 0)
                 }
@@ -240,9 +240,9 @@ struct ShortcutEditor: View {
         Group {
             if command.canEditShortcuts {
                 Menu {
-                    Button("Add Shortcut…") { startRecording(command, at: nil) }
+                    Button(L10n.text("Add Shortcut…")) { startRecording(command, at: nil) }
                         .disabled(labels.count >= ShortcutPreferences.limit)
-                    Button(labels.count == 1 ? "Clear Shortcut" : "Clear Shortcuts") {
+                    Button(labels.count == 1 ? L10n.text("Clear Shortcut") : L10n.text("Clear Shortcuts")) {
                         stopRecording()
                         preferences.set([], for: command)
                     }
@@ -253,26 +253,26 @@ struct ShortcutEditor: View {
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
                 .fixedSize()
-                .accessibilityLabel("Shortcuts for \(command.title)")
+                .accessibilityLabel(L10n.format("Shortcuts for %@", "\(command.title)"))
             } else {
                 Image(systemName: "lock")
                     .font(.caption)
                     .foregroundStyle(.tertiary)
-                    .help("This shortcut is fixed.")
-                    .accessibilityLabel("Fixed shortcut")
+                    .help(L10n.text("This shortcut is fixed."))
+                    .accessibilityLabel(L10n.text("Fixed shortcut"))
             }
         }
         .frame(width: 20, height: 24)
     }
 
     private func recordingButton(for command: AppCommand) -> some View {
-        Button("Type Shortcut") { stopRecording() }
+        Button(L10n.text("Type Shortcut")) { stopRecording() }
             .buttonStyle(.borderedProminent)
             .font(.caption.monospaced().weight(.semibold))
             .fixedSize()
-            .help("Click or press Esc to cancel")
-            .accessibilityLabel("Type shortcut for \(command.title)")
-            .accessibilityHint("Click or press Escape to cancel recording.")
+            .help(L10n.text("Click or press Esc to cancel"))
+            .accessibilityLabel(L10n.format("Type shortcut for %@", "\(command.title)"))
+            .accessibilityHint(L10n.text("Click or press Escape to cancel recording."))
             .padding(.trailing, ShortcutChip.trailingGap)
     }
 
@@ -300,13 +300,13 @@ struct ShortcutEditor: View {
                                             showsInMenu: original?.showsInMenu ?? command.usesMenuShortcut,
                                             allowsBareBackspaceInPane: command.allowsBareBackspaceInPane),
               binding.canRecord else {
-            feedback = (command.id, "Use ⌘ or ⌃ with a key, or use a function key. Some shortcuts are reserved.")
+            feedback = (command.id, L10n.text("Use ⌘ or ⌃ with a key, or use a function key. Some shortcuts are reserved."))
             return
         }
         let candidate = ShortcutAssignment(binding)
         let commands = CommandCatalog.all + CommandCatalog.dynamicGroups(in: app).flatMap(\.commands)
         if let conflict = preferences.conflict(for: candidate, event: event, among: commands, excluding: command, replacing: recording.index) {
-            let message = conflict.id == command.id ? "This shortcut is already assigned here." : "Already used by \(conflict.title)."
+            let message = conflict.id == command.id ? L10n.text("This shortcut is already assigned here.") : L10n.format("Already used by %@.", "\(conflict.title)")
             feedback = (command.id, message)
             return
         }
@@ -354,8 +354,8 @@ private struct ShortcutChip: View {
             }
             .buttonStyle(.plain)
             .fixedSize()
-            .help("Change \(text)")
-            .accessibilityAction(named: Text("Remove shortcut")) { remove() }
+            .help(L10n.format("Change %@", "\(text)"))
+            .accessibilityAction(named: Text(L10n.text("Remove shortcut"))) { remove() }
 
             Button(action: remove) {
                 Image(systemName: "xmark")
@@ -365,7 +365,7 @@ private struct ShortcutChip: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help("Remove \(text)")
+            .help(L10n.format("Remove %@", "\(text)"))
             .opacity(hovered ? 1 : 0)
             .allowsHitTesting(hovered)
             .accessibilityHidden(true)

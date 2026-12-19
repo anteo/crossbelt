@@ -75,7 +75,7 @@ final class NetworkPane: PaneLocation {
     override var canGoBack: Bool { true }
     override var canGoForward: Bool { false }
 
-    override func title(in pane: PaneModel) -> String { "Network" }
+    override func title(in pane: PaneModel) -> String { L10n.text("Network") }
     override func canGoUp(in pane: PaneModel) -> Bool { false }
     override func goBack(in pane: PaneModel) { pane.showFolder() }
     override func goForward(in pane: PaneModel) {}

@@ -94,10 +94,10 @@ final class TransferManager {
     func start(items: [(src: URL, dstDir: URL)], move: Bool, conflict: ConflictChoice? = nil, batch: UUID? = nil,
                selectResults: (([URL]) -> Void)? = nil) {
         guard !items.isEmpty else { return }
-        let verb = move ? "Moving" : "Copying"
-        let what = items.count == 1 ? items[0].src.lastPathComponent : "\(items.count) items"
+        let verb = move ? L10n.text("Moving") : L10n.text("Copying")
+        let what = items.count == 1 ? items[0].src.lastPathComponent : L10n.count("%lld items", items.count)
         let folders = Set(items.map { FileReference($0.dstDir) })
-        let title = folders.count == 1 ? "\(verb) \(what) to \(items[0].dstDir.lastPathComponent)" : "\(verb) \(what)"
+        let title = folders.count == 1 ? L10n.format("%@ %@ to %@", "\(verb)", "\(what)", "\(items[0].dstDir.lastPathComponent)") : "\(verb) \(what)"
         let job = TransferJob(title: title)
         job.move = move
         job.conflict = conflict
@@ -254,7 +254,7 @@ struct ConflictSheet: View {
     @State private var applyToAll = false
 
     private func describe(isDir: Bool, size: Int64, date: Date?) -> String {
-        let s = isDir ? "Folder" : ByteCountFormatter.string(fromByteCount: size, countStyle: .file)
+        let s = isDir ? L10n.text("Folder") : ByteCountFormatter.string(fromByteCount: size, countStyle: .file)
         let d = date?.formatted(date: .abbreviated, time: .shortened) ?? ""
         return d.isEmpty ? s : "\(s), \(d)"
     }
@@ -268,33 +268,33 @@ struct ConflictSheet: View {
     var body: some View {
         let i = request.info
         VStack(alignment: .leading, spacing: 12) {
-            Text("An item with this name already exists.")
+            Text(L10n.text("An item with this name already exists."))
                 .font(.headline)
             VStack(alignment: .leading, spacing: 12) {
-                itemRow("Existing", url: i.dst, isDirectory: i.dstIsDir, size: i.dstSize, date: i.dstDate)
-                itemRow("New", url: i.src, isDirectory: i.srcIsDir, size: i.srcSize, date: i.srcDate)
+                itemRow(L10n.text("Existing"), url: i.dst, isDirectory: i.dstIsDir, size: i.dstSize, date: i.dstDate)
+                itemRow(L10n.text("New"), url: i.src, isDirectory: i.srcIsDir, size: i.srcSize, date: i.srcDate)
             }
             .foregroundStyle(.secondary)
 
             if i.canReplace && !i.replacementIsUndoable {
-                Text("Replacing this item cannot be undone.")
+                Text(L10n.text("Replacing this item cannot be undone."))
                     .foregroundStyle(.secondary)
             }
 
             Divider()
             HStack {
-                Button("Stop") { manager.answer(request, choice: .stop, applyToAll: false) }
+                Button(L10n.text("Stop")) { manager.answer(request, choice: .stop, applyToAll: false) }
                     .keyboardShortcut(.cancelAction)
-                Toggle("Apply to all", isOn: $applyToAll)
+                Toggle(L10n.text("Apply to all"), isOn: $applyToAll)
                     .fixedSize(horizontal: true, vertical: false)
                 Spacer(minLength: 12)
-                Button("Skip") { manager.answer(request, choice: .skip, applyToAll: applyToAll) }
-                Button("Keep Both") { manager.answer(request, choice: .keepBoth, applyToAll: applyToAll) }
+                Button(L10n.text("Skip")) { manager.answer(request, choice: .skip, applyToAll: applyToAll) }
+                Button(L10n.text("Keep Both")) { manager.answer(request, choice: .keepBoth, applyToAll: applyToAll) }
                 if i.srcIsDir && i.dstIsDir {
-                    Button("Merge") { manager.answer(request, choice: .merge, applyToAll: applyToAll) }
+                    Button(L10n.text("Merge")) { manager.answer(request, choice: .merge, applyToAll: applyToAll) }
                 }
                 if i.canReplace {
-                    Button("Replace") { manager.answer(request, choice: .replace, applyToAll: applyToAll) }
+                    Button(L10n.text("Replace")) { manager.answer(request, choice: .replace, applyToAll: applyToAll) }
                         .keyboardShortcut(.defaultAction)
                 }
             }
@@ -314,8 +314,8 @@ struct TransferFailureSheet: View {
 
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("Transfer Errors").font(.headline)
-                Text(failedCount == 1 ? "1 item failed" : "\(failedCount) items failed")
+                Text(L10n.text("Transfer Errors")).font(.headline)
+                Text(L10n.count("%lld items failed", failedCount))
                     .foregroundStyle(.secondary)
             }
             ScrollView {
@@ -330,7 +330,7 @@ struct TransferFailureSheet: View {
                         ForEach(job.failedFiles) { file in
                             Divider()
                             FileDialogItemRow(file: file.source, isDirectory: file.source.hasDirectoryPath, iconURL: nil) {
-                                Text(file.message ?? "The transfer failed.")
+                                Text(file.message ?? L10n.text("The transfer failed."))
                                     .foregroundStyle(.red)
                                     .fixedSize(horizontal: false, vertical: true)
                                     .textSelection(.enabled)
@@ -343,7 +343,7 @@ struct TransferFailureSheet: View {
             }
             .frame(height: min(320, CGFloat(max(1, failedCount)) * 84))
 
-            Button("OK") { manager.acknowledgeFailures() }
+            Button(L10n.text("OK")) { manager.acknowledgeFailures() }
                 .keyboardShortcut(.defaultAction)
                 .frame(maxWidth: .infinity, alignment: .trailing)
         }
@@ -387,21 +387,21 @@ struct TransferList: View {
         let jobs = visible.filter { !$0.isFinished } + visible.filter(\.isFinished)
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text("Transfers").font(.system(size: 14 * s, weight: .medium))
+                Text(L10n.text("Transfers")).font(.system(size: 14 * s, weight: .medium))
                 Spacer(minLength: 8)
                 Text(summary(for: jobs)).font(.system(size: 12 * s)).foregroundStyle(.secondary)
                 if manager.hasFailed {
-                    Button("Dismiss All") { manager.dismissFinished() }
+                    Button(L10n.text("Dismiss All")) { manager.dismissFinished() }
                         .buttonStyle(.link)
                         .font(.system(size: 12 * s))
-                        .help("Dismiss finished transfers")
+                        .help(L10n.text("Dismiss finished transfers"))
                 }
-                transferIconButton("arrow.down.right.and.arrow.up.left", "Move Transfers to Sidebar", action: moveToSidebar)
+                transferIconButton("arrow.down.right.and.arrow.up.left", L10n.text("Move Transfers to Sidebar"), action: moveToSidebar)
                 Button(action: close) { Image(systemName: "xmark").font(.system(size: 10 * s, weight: .semibold)) }
                     .buttonStyle(.plain)
                     .foregroundStyle(.secondary)
-                    .accessibilityLabel("Hide Transfers")
-                    .help("Hide Transfers")
+                    .accessibilityLabel(L10n.text("Hide Transfers"))
+                    .help(L10n.text("Hide Transfers"))
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
@@ -429,8 +429,8 @@ struct TransferList: View {
         let active = jobs.filter { !$0.isFinished }.count
         let failed = jobs.filter { $0.isFinished && !$0.failedFiles.isEmpty }.count
         var parts: [String] = []
-        if active > 0 { parts.append("\(active) active") }
-        if failed > 0 { parts.append("\(failed) failed") }
+        if active > 0 { parts.append(L10n.format("%@ active", "\(active)")) }
+        if failed > 0 { parts.append(L10n.format("%@ failed", "\(failed)")) }
         return parts.joined(separator: ", ")
     }
 }
@@ -463,12 +463,12 @@ struct SidebarTransfers: View {
 
         VStack(alignment: .leading, spacing: 5 * scale) {
             HStack(spacing: 4) {
-                Text("Transfers")
+                Text(L10n.text("Transfers"))
                     .fontWeight(.semibold)
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
                 Spacer(minLength: 0)
-                transferIconButton("arrow.up.left.and.arrow.down.right", "Expand Transfers", action: app.expandSidebarTransfers)
+                transferIconButton("arrow.up.left.and.arrow.down.right", L10n.text("Expand Transfers"), action: app.expandSidebarTransfers)
             }
             if !active.isEmpty {
                 overallProgress(active)
@@ -478,7 +478,7 @@ struct SidebarTransfers: View {
                 }
             }
             if failures > 0 {
-                Text("\(failures) failed").foregroundStyle(.red)
+                Text(L10n.format("%@ failed", "\(failures)")).foregroundStyle(.red)
             }
         }
         .font(.system(size: 11 * scale))
@@ -509,10 +509,10 @@ struct SidebarTransfers: View {
             HStack(spacing: 4) {
                 if itemCount > 0 {
                     Text(active.count > 1
-                         ? "\(doneCount) / \(itemCount) items · \(active.count) active"
-                         : "\(doneCount) / \(itemCount) items")
+                         ? L10n.format("%@ / %@ items · %@ active", "\(doneCount)", "\(itemCount)", "\(active.count)")
+                         : L10n.format("%@ / %@ items", "\(doneCount)", "\(itemCount)"))
                 } else {
-                    Text("\(active.count) active")
+                    Text(L10n.format("%@ active", "\(active.count)"))
                 }
                 Spacer(minLength: 0)
                 if let fraction {
@@ -523,13 +523,13 @@ struct SidebarTransfers: View {
             }
             if let fraction {
                 ThinBar(value: fraction)
-                    .accessibilityLabel("Overall transfer progress")
+                    .accessibilityLabel(L10n.text("Overall transfer progress"))
                     .accessibilityValue(fraction.formatted(.percent))
             }
             if hasByteTotal {
                 Text("\(formatBytes(doneBytes)) / \(formatBytes(totalBytes))")
             } else if doneBytes > 0 {
-                Text("\(formatBytes(doneBytes)) transferred")
+                Text(L10n.format("%@ transferred", "\(formatBytes(doneBytes))"))
             }
         }
         .foregroundStyle(.secondary)
@@ -541,14 +541,14 @@ struct SidebarTransfers: View {
         VStack(alignment: .leading, spacing: 4 * scale) {
             let name = job.activeFile?.name ?? (job.itemCount == 0 && !job.currentName.isEmpty ? job.currentName : job.title)
             HStack(spacing: 4) {
-                Text(job.isCancelling ? "Cancelling…" : name)
+                Text(job.isCancelling ? L10n.text("Cancelling…") : name)
                     .fontWeight(.medium)
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .help(name == job.title ? name : "\(job.title)\n\(name)")
                 Spacer(minLength: 0)
                 if job.canCancel {
-                    transferIconButton("xmark", "Cancel Transfer") { app.transfers.cancel(job) }
+                    transferIconButton("xmark", L10n.text("Cancel Transfer")) { app.transfers.cancel(job) }
                         .accessibilityHint(job.title)
                         .disabled(job.isCancelling)
                 }
@@ -558,7 +558,7 @@ struct SidebarTransfers: View {
                 if hasSize {
                     let fraction = Double(file.done) / Double(file.size)
                     ThinBar(value: fraction, height: 3)
-                        .accessibilityLabel("Current item progress")
+                        .accessibilityLabel(L10n.text("Current item progress"))
                         .accessibilityValue(fraction.formatted(.percent))
                 }
                 HStack(spacing: 4) {
@@ -621,10 +621,10 @@ private struct TransferJobView: View {
     private var timeLeft: String {
         guard job.speed > 1, job.totalBytes > job.doneBytes, !job.hasIncompleteByteTotal else { return "" }
         let seconds = Double(job.totalBytes - job.doneBytes) / job.speed
-        if seconds < 60 { return "<1 min" }
+        if seconds < 60 { return L10n.text("<1 min") }
         let minutes = Int((seconds / 60).rounded())
-        if minutes < 60 { return "\(minutes) min" }
-        return "\(minutes / 60) h \(minutes % 60) m"
+        if minutes < 60 { return L10n.format("%@ min", "\(minutes)") }
+        return L10n.format("%@ h %@ m", "\(minutes / 60)", "\(minutes % 60)")
     }
 
     var body: some View {
@@ -638,20 +638,20 @@ private struct TransferJobView: View {
                 if job.isFinished {
                     if failed > 0 {
                         if !job.retryableFailures.isEmpty {
-                            Button("Retry") { manager.retry(job) }
+                            Button(L10n.text("Retry")) { manager.retry(job) }
                                 .buttonStyle(.link)
                                 .font(.system(size: 12 * s))
                         }
                         Button { manager.dismiss(job) } label: { Image(systemName: "xmark") }
                             .buttonStyle(.plain)
                             .foregroundStyle(.secondary)
-                            .help("Dismiss")
+                            .help(L10n.text("Dismiss"))
                     }
                 } else if job.canCancel {
                     Button { manager.cancel(job) } label: { Image(systemName: "xmark") }
                         .buttonStyle(.plain)
                         .foregroundStyle(.secondary)
-                        .help("Cancel")
+                        .help(L10n.text("Cancel"))
                         .disabled(job.isCancelling)
                 }
             }
@@ -663,12 +663,12 @@ private struct TransferJobView: View {
                 HStack(spacing: 8) {
                     if job.isFinished {
                         if failed > 0 {
-                            Text("\(failed) of \(job.files.count) failed").foregroundStyle(.red)
+                            Text(L10n.format("%@ of %@ failed", "\(failed)", "\(job.files.count)")).foregroundStyle(.red)
                         } else if job.wasCancelled {
-                            Text("Cancelled, \(doneCount) of \(job.files.count) files \(job.move ? "moved" : "copied")")
+                            Text(L10n.format("Cancelled, %@ of %@ files %@", "\(doneCount)", "\(job.files.count)", "\(job.move ? L10n.text("moved") : L10n.text("copied"))"))
                                 .foregroundStyle(.secondary)
                         } else {
-                            Text("Finished").foregroundStyle(.secondary)
+                            Text(L10n.text("Finished")).foregroundStyle(.secondary)
                         }
                     } else {
                         Text(activeSummary)
@@ -679,7 +679,7 @@ private struct TransferJobView: View {
                             .frame(width: 76 * s, alignment: .trailing)
                         Text(timeLeft)
                             .frame(width: 56 * s, alignment: .trailing)
-                            .help(timeLeft.isEmpty ? "" : "\(timeLeft) left")
+                            .help(timeLeft.isEmpty ? "" : L10n.format("%@ left", "\(timeLeft)"))
                     }
                 }
                 .font(.system(size: 12 * s))
@@ -693,7 +693,7 @@ private struct TransferJobView: View {
                             TransferFileRow(file: file, move: job.move)
                         }
                         if hiddenWaiting > 0 {
-                            Text("\(hiddenWaiting) more waiting")
+                            Text(L10n.format("%@ more waiting", "\(hiddenWaiting)"))
                                 .font(.system(size: 12 * s))
                                 .foregroundStyle(.secondary)
                                 .padding(.leading, 26)
@@ -703,7 +703,7 @@ private struct TransferJobView: View {
                     .padding(.top, 4)
                 }
             } else if !job.isFinished || job.wasCancelled {
-                Text(job.wasCancelled ? "Cancelled" : job.currentName)
+                Text(job.wasCancelled ? L10n.text("Cancelled") : job.currentName)
                     .font(.system(size: 12 * s))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -714,13 +714,13 @@ private struct TransferJobView: View {
     }
 
     private var activeSummary: String {
-        let files = "\(doneCount)/\(job.files.count) files"
+        let files = L10n.format("%@/%@ files", "\(doneCount)", "\(job.files.count)")
         if job.files.contains(where: { $0.state == .active && $0.sizeIsEstimated }) {
-            return job.files.count == 1 ? "Calculating size…" : "\(files) · Calculating size…"
+            return job.files.count == 1 ? L10n.text("Calculating size…") : L10n.format("%@ · Calculating size…", "\(files)")
         }
-        guard job.totalBytes > 0 else { return job.files.count == 1 ? "Preparing…" : files }
+        guard job.totalBytes > 0 else { return job.files.count == 1 ? L10n.text("Preparing…") : files }
         let done = job.doneBytes > 0 ? formatBytes(job.doneBytes) : "0 B"
-        let bytes = job.hasIncompleteByteTotal ? "\(done) transferred" : "\(done) of \(formatBytes(job.totalBytes))"
+        let bytes = job.hasIncompleteByteTotal ? L10n.format("%@ transferred", "\(done)") : L10n.format("%@ of %@", "\(done)", "\(formatBytes(job.totalBytes))")
         return job.files.count == 1 ? bytes : "\(files) · \(bytes)"
     }
 }
@@ -737,9 +737,9 @@ private struct TransferFileRow: View {
             if file.sizeIsEstimated { return file.done > 0 ? formatBytes(file.done) : "" }
             return file.size > 0 ? "\(Int(min(Double(file.done) / Double(file.size), 1) * 100))%" : ""
         case .failed:
-            return move ? "Not moved" : "Not copied"
+            return move ? L10n.text("Not moved") : L10n.text("Not copied")
         case .cancelled:
-            return "Cancelled"
+            return L10n.text("Cancelled")
         case .waiting:
             return file.size > 0 ? formatBytes(file.size) : ""
         case .done:

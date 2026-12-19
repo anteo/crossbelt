@@ -41,7 +41,7 @@ struct CommandPalette: View {
         var list = ordered.filter(\.enabled) + ordered.filter { !$0.enabled }
         let ask = CommandCatalog["askAI"]
         if aiProvider != 0, ask.canRun(in: context), q.split(separator: " ").count >= 2 {
-            list.append(Result(cmd: ask, title: "Search with AI: \(q)", enabled: true, text: q))
+            list.append(Result(cmd: ask, title: L10n.format("Search with AI: %@", "\(q)"), enabled: true, text: q))
         }
         return list
     }
@@ -66,7 +66,7 @@ struct CommandPalette: View {
             VStack(spacing: 0) {
                 HStack(spacing: 10) {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                    TextField(aiProvider != 0 ? "Search actions or ask AI…" : "Search actions…", text: $query)
+                    TextField(aiProvider != 0 ? L10n.text("Search actions or ask AI…") : L10n.text("Search actions…"), text: $query)
                         .textFieldStyle(.plain)
                         .font(.system(size: 16 * s))
                         .focused($focused)
@@ -87,7 +87,7 @@ struct CommandPalette: View {
                                     .onTapGesture { run(i) }
                             }
                             if list.isEmpty {
-                                Text("No matching commands")
+                                Text(L10n.text("No matching commands"))
                                     .font(.system(size: 13.5 * s))
                                     .foregroundStyle(.secondary)
                                     .frame(maxWidth: .infinity, minHeight: 60 * s)
@@ -102,9 +102,9 @@ struct CommandPalette: View {
                 }
                 Divider()
                 HStack(spacing: 18) {
-                    Text("↑ ↓ to move")
-                    Text("Return to run")
-                    Text("Esc to close")
+                    Text(L10n.text("↑ ↓ to move"))
+                    Text(L10n.text("Return to run"))
+                    Text(L10n.text("Esc to close"))
                     Spacer(minLength: 0)
                 }
                 .font(.system(size: 12 * s))
@@ -175,12 +175,12 @@ struct ActionsHint: View {
             Color.clear.frame(width: 1, height: 1).allowsHitTesting(false)
             if visible {
                 HStack(spacing: 10) {
-                    Text("Press")
+                    Text(L10n.text("Press"))
                     HStack(spacing: 4) {
                         key("⌘")
                         key("K")
                     }
-                    Text("to browse actions")
+                    Text(L10n.text("to browse actions"))
                     Button { withAnimation { visible = false } } label: {
                         Text("✕")
                             .font(.system(size: 11 * s))

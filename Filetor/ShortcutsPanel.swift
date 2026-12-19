@@ -12,7 +12,7 @@ struct ShortcutGroup: Identifiable {
     static var groups: [ShortcutGroup] {
         CommandSection.allCases.map { section in
             let commands = CommandCatalog.all.filter { $0.section == section && $0.inShortcuts }
-            return ShortcutGroup(title: section.rawValue, entries: commands.map {
+            return ShortcutGroup(title: section.title, entries: commands.map {
                 ($0.title, $0.keys.isEmpty ? "—" : $0.keys)
             })
         }
@@ -22,7 +22,7 @@ struct ShortcutGroup: Identifiable {
 /// Bottom panel listing the shortcuts in tabs (⌥⌘K).
 struct ShortcutsPanel: View {
     let app: AppModel
-    @State private var selected = "Navigation"
+    @State private var selected = CommandSection.navigation.title
     @AppStorage("textSize") private var textSize = 1
 
     private var s: CGFloat { UIScale.value(textSize) }
@@ -59,7 +59,7 @@ struct ShortcutsPanel: View {
                         .onTapGesture { selected = g.title }
                 }
                 Spacer(minLength: 0)
-                Button("Edit Shortcuts…") {
+                Button(L10n.text("Edit Shortcuts…")) {
                     app.settingsPage = .shortcuts
                     app.showSettings = true
                 }
