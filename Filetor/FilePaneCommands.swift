@@ -263,6 +263,9 @@ enum PaneFilePasteboard {
 }
 
 struct FilePaneDrop {
+    static let moveByDefaultKey = "moveFilesOnDrop"
+    static var movesByDefault: Bool { UserDefaults.standard.bool(forKey: moveByDefaultKey) }
+
     let app: AppModel
     let pane: PaneModel
     let directory: URL
@@ -282,14 +285,25 @@ struct FilePaneDrop {
         }
     }
 
-    func operation(for info: NSDraggingInfo) -> NSDragOperation {
+    func operation(for info: NSDraggingInfo, trackingCursorIn view: NSView? = nil) -> NSDragOperation {
         guard isCurrent() else { return [] }
         let urls = PaneFilePasteboard.read(from: info.draggingPasteboard)
-        if NSEvent.modifierFlags.contains(.command), info.draggingSourceOperationMask.contains(.move) {
-            return app.allowsTransfer(urls, to: directory, move: true) ? .move : []
+        let allowed = info.draggingSourceOperationMask
+        let fromFilePane = info.draggingSource is QLTableView || info.draggingSource is PaneItemInteraction.ItemView
+        let moveByDefault = Self.movesByDefault
+        let operation: (NSEvent.ModifierFlags) -> NSDragOperation = { modifiers in
+            let command = modifiers.contains(.command)
+            let move = fromFilePane
+                ? !modifiers.contains(.option) && (moveByDefault != command)
+                : command && allowed.contains(.move)
+            let requested: NSDragOperation = move ? .move : .copy
+            guard isCurrent(), allowed.contains(requested) else { return [] }
+            return app.allowsTransfer(urls, to: directory, move: move) ? requested : []
         }
-        return info.draggingSourceOperationMask.contains(.copy) &&
-            app.allowsTransfer(urls, to: directory, move: false) ? .copy : []
+        if let view, fromFilePane {
+            FilePaneDragCursor.shared.track(in: view, operation: operation)
+        }
+        return operation(NSEvent.modifierFlags)
     }
 
     @discardableResult
@@ -298,6 +312,57 @@ struct FilePaneDrop {
         guard isCurrent() else { return false }
         let context = CommandContext(app: app, drop: .init(urls: urls, directory: directory, pane: pane))
         return CommandCatalog[move ? "moveToPane" : "copyToPane"].perform(in: context)
+    }
+}
+
+@MainActor
+final class FilePaneDragCursor {
+    static let shared = FilePaneDragCursor()
+
+    private weak var view: NSView?
+    private var operation: ((NSEvent.ModifierFlags) -> NSDragOperation)?
+    private var lastModifiers: NSEvent.ModifierFlags = []
+    private var timer: Timer?
+
+    func track(in view: NSView, operation: @escaping (NSEvent.ModifierFlags) -> NSDragOperation) {
+        self.operation = operation
+        guard self.view !== view else { return }
+        self.view = view
+        lastModifiers = NSEvent.modifierFlags.intersection([.command, .option])
+        guard timer == nil else { return }
+
+        // AppKit can leave the cursor unchanged until the next mouse event when it ignores modifiers.
+        let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.update() }
+        }
+        self.timer = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
+    func stop(in view: NSView) {
+        if self.view === view { stop() }
+    }
+
+    private func stop() {
+        timer?.invalidate()
+        timer = nil
+        view = nil
+        operation = nil
+    }
+
+    private func update() {
+        guard view?.window != nil, NSEvent.pressedMouseButtons & 1 != 0, let operation else {
+            stop()
+            return
+        }
+        let modifiers = NSEvent.modifierFlags.intersection([.command, .option])
+        guard modifiers != lastModifiers else { return }
+        lastModifiers = modifiers
+        switch operation(modifiers) {
+        case .copy: NSCursor.dragCopy.set()
+        case .move: NSCursor.arrow.set()
+        default: NSCursor.operationNotAllowed.set()
+        }
     }
 }
 

@@ -729,7 +729,7 @@ struct FileTableView: NSViewRepresentable {
             return comparator
         }
 
-        // MARK: Drop onto the list (copy; hold ⌘ to move). Dropping on a folder row targets that folder.
+        // MARK: Drop onto the list. Dropping on a folder row targets that folder.
 
         func tableView(_ tableView: NSTableView, validateDrop info: NSDraggingInfo, proposedRow row: Int,
                        proposedDropOperation op: NSTableView.DropOperation) -> NSDragOperation {
@@ -737,7 +737,7 @@ struct FileTableView: NSViewRepresentable {
             if op != .on || !items.indices.contains(row) || !items[row].isDirectory {
                 tableView.setDropRow(-1, dropOperation: .on)
             }
-            return dropTarget(row: row, operation: op)?.operation(for: info) ?? []
+            return dropTarget(row: row, operation: op)?.operation(for: info, trackingCursorIn: tableView) ?? []
         }
 
         func tableView(_ tableView: NSTableView, acceptDrop info: NSDraggingInfo, row: Int,
@@ -1114,6 +1114,22 @@ final class QLTableView: PaneTableView {
         commands.responder = self
         return commands
     }()
+
+    override func ignoreModifierKeys(for session: NSDraggingSession) -> Bool {
+        // Let FilePaneDrop handle Command and Option with both operations available.
+        true
+    }
+
+    override func draggingExited(_ sender: NSDraggingInfo?) {
+        FilePaneDragCursor.shared.stop(in: self)
+        if PaneTableView.instancesRespond(to: #selector(NSView.draggingExited(_:))) {
+            super.draggingExited(sender)
+        }
+    }
+
+    override func draggingEnded(_ sender: NSDraggingInfo) {
+        FilePaneDragCursor.shared.stop(in: self)
+    }
 
     override func selectAll(_ sender: Any?) {
         if !fileCommands.perform("selectAll") { super.selectAll(sender) }

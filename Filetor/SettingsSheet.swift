@@ -35,6 +35,7 @@ struct SettingsSheet: View {
     @AppStorage("showSidebar") private var showSidebar = true
     @AppStorage("hiddenSidebarSections") private var hiddenSections = ""
     @AppStorage("showHidden") private var showHidden = false
+    @AppStorage(FilePaneDrop.moveByDefaultKey) private var moveFilesOnDrop = false
     @AppStorage("autoUpdate") private var autoUpdate = true
     @AppStorage("sortDownloads") private var sortDownloads = false
     @State private var sortFolders = DownloadsSorter.folders.map(\.path)
@@ -358,7 +359,10 @@ struct SettingsSheet: View {
                         }
                     }))
                 switchRow("Open with two panes", isOn: $startDual)
-                switchRow("Show hidden files", isOn: $showHidden, last: true)
+                switchRow("Show hidden files", isOn: $showHidden)
+                switchRow("Move files by default on drag and drop",
+                          subtitle: "Applies between Filetor panes and windows. When off, files are copied.",
+                          isOn: $moveFilesOnDrop, last: true)
             }
             group("Updates") {
                 switchRow("Check for updates automatically", isOn: $autoUpdate)

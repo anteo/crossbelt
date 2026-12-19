@@ -109,10 +109,22 @@ struct PaneItemInteraction: NSViewRepresentable {
             context == .withinApplication ? [.copy, .move] : .copy
         }
 
+        func ignoreModifierKeys(for session: NSDraggingSession) -> Bool {
+            true
+        }
+
         override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { draggingUpdated(sender) }
 
         override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
-            fileDrop?.operation(for: sender) ?? []
+            fileDrop?.operation(for: sender, trackingCursorIn: self) ?? []
+        }
+
+        override func draggingExited(_ sender: NSDraggingInfo?) {
+            FilePaneDragCursor.shared.stop(in: self)
+        }
+
+        override func draggingEnded(_ sender: NSDraggingInfo) {
+            FilePaneDragCursor.shared.stop(in: self)
         }
 
         override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
