@@ -21,6 +21,7 @@ final class PaneModel: Identifiable {
     private(set) var navigationGeneration = 0 {
         didSet {
             quickFileFind = nil
+            selectFirstResultWhenAvailable = false
         }
     }
     private var selectedURLs = Set<URL>()
@@ -35,6 +36,7 @@ final class PaneModel: Identifiable {
         get { selectedURLs }
         set {
             quickFileFind = nil
+            selectFirstResultWhenAvailable = false
             selectionRevision &+= 1
             transferSelection = nil
             selectedURLs = newValue
@@ -105,6 +107,16 @@ final class PaneModel: Identifiable {
         SearchHistory.record(currentSearch, kind: .files)
     }
 
+    @ObservationIgnored private var selectFirstResultWhenAvailable = false
+
+    func selectFirstSearchResult() {
+        if let first = visibleFiles().first {
+            revealKeyboardSelection(first.url)
+        } else {
+            selectFirstResultWhenAvailable = searching || tagSearching
+        }
+    }
+
     private func cancelSearchEdit() {
         searchEditTask?.cancel()
         searchEditTask = nil
@@ -137,7 +149,13 @@ final class PaneModel: Identifiable {
         let query = currentSearch
         return query.isEmpty ? nil : query
     }
-    var searchResults: [FileItem] = []
+    var searchResults: [FileItem] = [] {
+        didSet {
+            if selectFirstResultWhenAvailable, !searchResults.isEmpty, fileContent == .search {
+                selectFirstSearchResult()
+            }
+        }
+    }
     var searching = false
     var foldersScanned = 0
     private var searchDirectory: URL?
@@ -145,7 +163,13 @@ final class PaneModel: Identifiable {
     var tagFilter: String?
     /// Set when the list shows a saved search (tagFilter then holds its name).
     var savedSearchID: UUID?
-    var tagResults: [FileItem] = []
+    var tagResults: [FileItem] = [] {
+        didSet {
+            if selectFirstResultWhenAvailable, !tagResults.isEmpty, fileContent == .tags {
+                selectFirstSearchResult()
+            }
+        }
+    }
     var tagSearching = false
     @ObservationIgnored private var tagTask: Task<Void, Never>?
     var title: String { location.title(in: self) }
@@ -172,6 +196,7 @@ final class PaneModel: Identifiable {
     private func filterChanged() {
         guard !updatingSearch else { return }
         quickFileFind = nil
+        selectFirstResultWhenAvailable = false
         let wasInterpreted = usesInterpretedSearch
         if wasInterpreted { searchCriteria = SavedSearch() }
         usesInterpretedSearch = false
@@ -409,6 +434,7 @@ final class PaneModel: Identifiable {
 
     private func resetFileViewState() {
         quickFileFind = nil
+        selectFirstResultWhenAvailable = false
         columns.reset()
         iconSelectionCursor.reset()
         renameSelection = nil
@@ -811,6 +837,7 @@ final class PaneModel: Identifiable {
                     self.selectedURLs.formIntersection(refreshed.map(\.url))
                 }
                 self.tagSearching = false
+                self.selectFirstResultWhenAvailable = false
             }
             return
         }
@@ -842,6 +869,7 @@ final class PaneModel: Identifiable {
                 self.selectedURLs.formIntersection(combined.map(\.url))
             }
             self.tagSearching = false
+            self.selectFirstResultWhenAvailable = false
         }
     }
 
@@ -870,6 +898,7 @@ final class PaneModel: Identifiable {
     }
 
     func stopSearch() {
+        selectFirstResultWhenAvailable = false
         cancelSearchEdit()
         searchTask?.cancel()
         searching = false
@@ -919,6 +948,7 @@ final class PaneModel: Identifiable {
                 self.selectedURLs.formIntersection(refreshed.map(\.url))
             }
             self.searching = false
+            self.selectFirstResultWhenAvailable = false
         }
     }
 

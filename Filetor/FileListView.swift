@@ -226,6 +226,7 @@ struct FilePaneFocusHandler: NSViewRepresentable {
     let isFocused: () -> Bool
     let onTab: () -> Void
     let onEscape: () -> Void
+    let onDown: () -> Void
 
     func makeNSView(context: Context) -> MonitorView { MonitorView() }
 
@@ -234,6 +235,12 @@ struct FilePaneFocusHandler: NSViewRepresentable {
             guard isFocused() else { return false }
             if event.keyCode == 53, event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty {
                 onEscape()
+                return true
+            }
+            if PaneNavigationKey(event) == .down,
+               event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
+               (event.window?.firstResponder as? NSTextView)?.hasMarkedText() != true {
+                onDown()
                 return true
             }
             let command = CommandCatalog["focusActivePane"]

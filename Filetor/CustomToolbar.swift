@@ -485,6 +485,11 @@ struct CustomToolbar: View {
                         onEscape: {
                             clearSearch(in: pane)
                             focusActivePane()
+                        },
+                        onDown: {
+                            pane.confirmSearchText()
+                            pane.selectFirstSearchResult()
+                            focusActivePane()
                         }
                     )
                 }

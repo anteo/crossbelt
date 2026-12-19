@@ -592,10 +592,13 @@ private final class PaneBackgroundRows: NSObject, NSTableViewDataSource, NSTable
 
     var query = SavedSearch(name: "Pictures", folder: root.path, groups: ["images"], recursive: true)
     pane.applySearch(query)
+    pane.selectFirstSearchResult()
     let liveSearchFinished = try await waitForPane { !pane.searching }
     try #require(liveSearchFinished)
     let liveNames = Set(pane.visibleFiles().map(\.name))
     #expect(liveNames == ["first.png", "second.tiff"])
+    let selectedResult = try #require(pane.selectedFiles().first)
+    #expect(pane.selection == [selectedResult.url])
     #expect(pane.displayedSearch?.scopeDescription(relativeTo: root) == "+ subfolders")
 
     pane.showSaved(query)
