@@ -123,16 +123,6 @@
         }
       }
     },
-    "%@ (%lld)": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "new",
-            "value": "%1$@ (%2$lld)"
-          }
-        }
-      }
-    },
     "%@ / %@": {
       "localizations": {
         "en": {
@@ -431,6 +421,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@ на этом Mac"
+          }
+        }
+      }
+    },
+    "%@ right · %@ left · %@ to Trash · %@ skipped": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ вправо · %@ влево · %@ в Корзину · %@ пропустить"
           }
         }
       }
@@ -1283,6 +1284,17 @@
         }
       }
     },
+    "Add missing files": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Добавлять файлы"
+          }
+        }
+      }
+    },
     "AI Search": {
       "extractionState": "manual",
       "localizations": {
@@ -1807,6 +1819,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Авто"
+          }
+        }
+      }
+    },
+    "Available for one-way synchronization between separate folders.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Доступно при односторонней синхронизации непересекающихся папок."
           }
         }
       }
@@ -2911,6 +2934,17 @@
         }
       }
     },
+    "Copy to Left": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Копировать влево"
+          }
+        }
+      }
+    },
     "Copy to Other Pane": {
       "extractionState": "manual",
       "localizations": {
@@ -2929,6 +2963,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Копировать в панель"
+          }
+        }
+      }
+    },
+    "Copy to Right": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Копировать вправо"
           }
         }
       }
@@ -3336,6 +3381,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Настроить панель инструментов"
+          }
+        }
+      }
+    },
+    "Delete orphaned files": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Удалять лишние"
           }
         }
       }
@@ -4066,6 +4122,17 @@
         }
       }
     },
+    "Files to move to Trash: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Будет перемещено в Корзину: %@"
+          }
+        }
+      }
+    },
     "Filetor+": {
       "extractionState": "manual",
       "localizations": {
@@ -4781,6 +4848,17 @@
         }
       }
     },
+    "Hidden files": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Скрытые файлы"
+          }
+        }
+      }
+    },
     "HTTP": {
       "extractionState": "manual",
       "localizations": {
@@ -5221,6 +5299,17 @@
         }
       }
     },
+    "Left Folder": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Левая папка"
+          }
+        }
+      }
+    },
     "Left modified": {
       "extractionState": "manual",
       "localizations": {
@@ -5375,6 +5464,17 @@
         }
       }
     },
+    "Matching files: %lld of %lld": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Совпадений: %lld из %lld"
+          }
+        }
+      }
+    },
     "Max": {
       "extractionState": "manual",
       "localizations": {
@@ -5503,6 +5603,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Переместить"
+          }
+        }
+      }
+    },
+    "Move orphaned files to Trash?": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Переместить лишние файлы в Корзину?"
           }
         }
       }
@@ -7388,6 +7499,17 @@
         }
       }
     },
+    "Right Folder": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Правая папка"
+          }
+        }
+      }
+    },
     "Right modified": {
       "extractionState": "manual",
       "localizations": {
@@ -8748,17 +8870,6 @@
         }
       }
     },
-    "Synchronize…": {
-      "extractionState": "manual",
-      "localizations": {
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Синхронизировать…"
-          }
-        }
-      }
-    },
     "System accent colour": {
       "extractionState": "manual",
       "localizations": {
@@ -9705,6 +9816,17 @@
         }
       }
     },
+    "This file or its counterpart changed after comparison.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Этот файл или его копия изменились после сравнения."
+          }
+        }
+      }
+    },
     "This Folder": {
       "extractionState": "manual",
       "localizations": {
@@ -10196,6 +10318,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Папка без названия"
+          }
+        }
+      }
+    },
+    "Update existing files": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Обновлять файлы"
           }
         }
       }

@@ -7,6 +7,7 @@ import UniformTypeIdentifiers
 struct SyncBatchState {
     var remaining: Int
     var records: [TransferRecord] = []
+    var trashed: [(original: URL, trashed: URL, identity: FileObjectIdentity?)] = []
 }
 
 struct UndoStep {
@@ -941,7 +942,28 @@ final class AppModel {
         }
     }
 
-    nonisolated private static func trashAll(_ urls: Set<URL>, using fileSystems: FileSystems, control: TransferControl) async
+    func trashSyncOrphans(_ orphans: [SyncOrphan], batch: UUID) {
+        let byURL = Dictionary(orphans.map { ($0.item.url, $0) }, uniquingKeysWith: { first, _ in first })
+        let urls = Set(byURL.keys)
+        let job = TransferJob(title: L10n.text("Moving to Trash"))
+        let control = job.control
+        transfers.enqueue(job)
+        Task {
+            let result = await Task.detached(priority: .userInitiated) { [fileSystems] in
+                await Self.trashAll(urls, using: fileSystems, control: control, syncOrphans: byURL)
+            }.value
+            job.wasCancelled = control.cancelled
+            job.isFinished = true
+            recordBatchPart(batch, trashed: result.moved)
+            refreshParents(of: result.removed)
+            if !result.failed.isEmpty { alert = result.failed.joined(separator: "\n") }
+            if job.wasCancelled { try? await Task.sleep(for: .seconds(6)) }
+            transfers.jobs.removeAll { $0.id == job.id }
+        }
+    }
+
+    nonisolated private static func trashAll(_ urls: Set<URL>, using fileSystems: FileSystems, control: TransferControl,
+                                             syncOrphans: [URL: SyncOrphan] = [:]) async
         -> (failed: [String], noTrash: [FileMutationItem], moved: [(original: URL, trashed: URL, identity: FileObjectIdentity?)], removed: Set<URL>) {
         var failed: [String] = []
         var noTrash: [FileMutationItem] = []
@@ -950,8 +972,14 @@ final class AppModel {
         for url in urls {
             guard !control.cancelled else { break }
             let original: FileMutationItem
-            do { original = try await fileSystems.snapshot(url, for: .trash) }
-            catch {
+            do {
+                if let orphan = syncOrphans[url] {
+                    try orphan.verify()
+                    original = orphan.item
+                } else {
+                    original = try await fileSystems.snapshot(url, for: .trash)
+                }
+            } catch {
                 failed.append("\(url.lastPathComponent): \(error.localizedDescription)")
                 continue
             }
@@ -964,7 +992,7 @@ final class AppModel {
                 }
             } catch {
                 // A local volume without Trash can offer permanent deletion after confirmation.
-                if url.isFileURL, (error as? CocoaError)?.code == .featureUnsupported,
+                if syncOrphans[url] == nil, url.isFileURL, (error as? CocoaError)?.code == .featureUnsupported,
                    fileSystems.allows(.delete, at: url) { noTrash.append(original) }
                 else { failed.append("\(url.lastPathComponent): \(error.localizedDescription)") }
             }
@@ -992,7 +1020,7 @@ final class AppModel {
         if !failed.isEmpty { alert = failed.joined(separator: "\n") }
     }
 
-    nonisolated private static func trashUndoWork(_ items: [(original: URL, trashed: URL, identity: FileObjectIdentity?)]) -> FileUndoWork {
+    nonisolated static func trashUndoWork(_ items: [(original: URL, trashed: URL, identity: FileObjectIdentity?)]) -> FileUndoWork {
         FileUndoWork(operations: items.map { entry in
             var item = entry
             return FileUndoWork.Operation(describe: { undoing in

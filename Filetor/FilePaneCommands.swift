@@ -3,7 +3,7 @@ import QuickLookUI
 import SwiftUI
 
 enum PaneCommandRequirement {
-    case none, fileDirectory, localDirectory, localSelection, localDirectories, localSyncDirectories
+    case none, fileDirectory, localDirectory, localSelection, localDirectories
     case directory(FileOperation), destination(FileOperation, local: Bool = false), selection(FileOperation)
     case open, duplicate, archiveOutput(FileOperation), chooseTransfer(move: Bool), transfer(move: Bool)
 
@@ -21,7 +21,6 @@ enum PaneCommandRequirement {
         case .localSelection: !urls.isEmpty && urls.allSatisfy(\.isFileURL)
         case .localDirectories:
             app.filePaneDirectories.map { $0.left.isFileURL && $0.right.isFileURL } ?? false
-        case .localSyncDirectories: app.localSyncDirectories != nil
         case .directory(let operation):
             directory.map { systems.allows(operation, at: $0) } ?? false
         case .destination(let operation, let local):

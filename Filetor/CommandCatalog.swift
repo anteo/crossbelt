@@ -487,8 +487,6 @@ struct AppCommand: Identifiable {
               requirement: .localDirectory, run: { $0.app.findLargeFiles() }),
         .init(id: "compare", title: L10n.text("Compare Folders…"), section: .tools, menu: .tools, group: 3,
               requirement: .localDirectories, run: { $0.app.compareFolders() }),
-        .init(id: "sync", title: L10n.text("Synchronize…"), section: .tools, menu: .tools, group: 3,
-              requirement: .localSyncDirectories, run: { $0.app.synchronize() }),
         .init(id: "touch", title: L10n.text("Touch"), section: .files, toolbar: .init("touch", "clock"),
               requirement: .localSelection, run: { $0.app.touch($0.urls) }),
         .init(id: "airdrop", title: L10n.text("AirDrop"), section: .files, toolbar: .init("airdrop", "airplayaudio"),
