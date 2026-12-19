@@ -10035,17 +10035,6 @@
         }
       }
     },
-    "Turbo": {
-      "extractionState": "manual",
-      "localizations": {
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Турбо"
-          }
-        }
-      }
-    },
     "Two folders have the same name.": {
       "extractionState": "manual",
       "localizations": {

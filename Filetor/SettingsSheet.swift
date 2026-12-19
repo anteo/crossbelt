@@ -63,7 +63,7 @@ struct SettingsSheet: View {
     private static let rainbowSwatch = AnyShapeStyle(
         AngularGradient(colors: [.red, .orange, .yellow, .green, .blue, .purple, .pink, .red], center: .center)
     )
-    static let sizeNames = ["S", "M", "L", "XL", L10n.text("Turbo")]
+    static let sizeNames = ["S", "M", "L", "XL"]
 
     private var s: CGFloat { UIScale.value(textSize) }
 
@@ -407,7 +407,12 @@ struct SettingsSheet: View {
                         if let i = Int(id) { accent.index = i }
                     }
                 }
-                row(L10n.text("Text size"), last: true) { SegmentedChoice(options: Self.sizeNames, selection: $textSize, scale: s) }
+                row(L10n.text("Text size"), last: true) {
+                    SegmentedChoice(options: Self.sizeNames, selection: Binding(
+                        get: { UIScale.clampedIndex(textSize) },
+                        set: { textSize = $0 }
+                    ), scale: s)
+                }
             }
             group(L10n.text("Folders")) {
                 row(L10n.text("Style"), last: !themedFolders) {
