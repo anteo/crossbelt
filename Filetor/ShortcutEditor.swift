@@ -230,7 +230,6 @@ struct ShortcutEditor: View {
                              remove: { remove(at: index, from: command) })
             } else {
                 Text(label.text)
-                    .font(.caption.monospaced())
                     .foregroundStyle(.secondary)
                     .padding(.trailing, ShortcutChip.trailingGap)
             }
@@ -346,7 +345,6 @@ private struct ShortcutChip: View {
         HStack(spacing: 0) {
             Button(action: edit) {
                 Text(text)
-                    .font(.caption.monospaced())
                     .foregroundStyle(isCustom ? Color.blue : Color.primary)
                     .lineLimit(1)
                     .padding(.horizontal, 8)
