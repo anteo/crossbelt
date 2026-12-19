@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import ServiceManagement
 import UniformTypeIdentifiers
@@ -25,7 +26,6 @@ struct SettingsSheet: View {
     let app: AppModel
     @Environment(\.closePanel) private var dismiss
 
-    @AppStorage(AppLanguage.preferenceKey) private var language = AppLanguage.system
     @AppStorage("appearance") private var appearance = 0
     @AppStorage("textSize") private var textSize = 1
     @AppStorage("listIconSize") private var listIconSize = 17.0
@@ -353,16 +353,13 @@ struct SettingsSheet: View {
             EmptyView()
         case .general:
             group {
-                let restartNote = language == AppLanguage.preferenceAtLaunch
-                    ? nil : L10n.text("Changing the language requires restarting Filetor.")
-                row(L10n.text("Language"), restartNote) {
-                    Picker(L10n.text("Language"), selection: $language) {
-                        ForEach(AppLanguage.allCases, id: \.self) { option in
-                            Text(option.title).tag(option)
-                        }
+                row(L10n.text("Language"), AppLanguage.current.title) {
+                    if let settingsURL = URL(string: "x-apple.systempreferences:com.apple.Localization-Settings.extension") {
+                        Button(L10n.text("Change Language in macOS…")) { NSWorkspace.shared.open(settingsURL) }
+                            .buttonStyle(PathsButtonStyle(scale: s))
+                            .help(L10n.text("Choose the language for Filetor+ under Applications."))
+                            .fixedSize()
                     }
-                    .labelsHidden()
-                    .fixedSize()
                 }
                 switchRow(L10n.text("Launch at login"), isOn: Binding(
                     get: { launchAtLogin },

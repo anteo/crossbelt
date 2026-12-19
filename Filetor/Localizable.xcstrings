@@ -2108,6 +2108,17 @@
         }
       }
     },
+    "Change Language in macOS…": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Изменить язык в macOS…"
+          }
+        }
+      }
+    },
     "Change view": {
       "extractionState": "manual",
       "localizations": {
@@ -2126,17 +2137,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Изменить…"
-          }
-        }
-      }
-    },
-    "Changing the language requires restarting Filetor.": {
-      "extractionState": "manual",
-      "localizations": {
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Изменение языка вступит в силу после перезапуска Filetor."
           }
         }
       }
@@ -2269,6 +2269,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Выберите папку для перемещения выбранных объектов"
+          }
+        }
+      }
+    },
+    "Choose the language for Filetor+ under Applications.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Выберите язык Filetor+ в разделе «Программы»."
           }
         }
       }
@@ -8744,17 +8755,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Синхронизировать…"
-          }
-        }
-      }
-    },
-    "System": {
-      "extractionState": "manual",
-      "localizations": {
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Как в системе"
           }
         }
       }
