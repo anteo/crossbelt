@@ -132,28 +132,31 @@ private actor GatedUploadProvider: FileSystemProvider {
 @MainActor func completedDuplicateRespectsTheDestinationSelection(selectionChanged: Bool) async throws {
     let folder = try temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: folder) }
-    let source = folder.appending(path: "document.txt")
-    let other = folder.appending(path: "other.txt")
-    try Data([1]).write(to: source)
-    try Data([2]).write(to: other)
+    let sourceURL = folder.appending(path: "document.txt")
+    let otherURL = folder.appending(path: "other.txt")
+    try Data([1]).write(to: sourceURL)
+    try Data([2]).write(to: otherURL)
 
     let app = AppModel()
     let pane = app.active
     pane.navigate(to: folder)
     try #require(try await waitForPane { pane.items.count == 2 })
+    let source = try #require(pane.items.first { $0.reference.sameLocation(as: sourceURL) }?.url)
+    let other = try #require(pane.items.first { $0.reference.sameLocation(as: otherURL) }?.url)
     pane.selection = [source]
     app.duplicate([source])
     let job = try #require(app.transfers.jobs.first)
     if selectionChanged { pane.selection = [other] }
     try #require(try await waitForPane { job.isFinished })
     let result = try #require(job.files.first?.destination)
-    #expect(result != source)
+    #expect(!FileReference(result).sameLocation(as: source))
 
     let watch = try #require(pane.directoryWatches.first)
     let watcher = Task { await pane.watchDirectory(watch) }
     defer { watcher.cancel() }
-    try #require(try await waitForPane { pane.items.contains { $0.url == result } })
-    #expect(pane.selection == [selectionChanged ? other : result])
+    try #require(try await waitForPane { pane.items.contains { $0.reference.sameLocation(as: result) } })
+    let visibleResult = try #require(pane.items.first { $0.reference.sameLocation(as: result) }?.url)
+    #expect(pane.selection == [selectionChanged ? other : visibleResult])
     #expect(app.active === pane)
 }
 
