@@ -231,11 +231,11 @@ final class PaneModel: Identifiable {
             clearTag()
             load()
         }
-        clearSearchInput()
+        clearSearchInput(resetSubfolders: true)
         restartSearch()
     }
 
-    private func clearSearchInput() {
+    private func clearSearchInput(resetSubfolders: Bool = false) {
         cancelSearchEdit()
         aiTask?.cancel()
         aiAsking = false
@@ -245,6 +245,7 @@ final class PaneModel: Identifiable {
         usesInterpretedSearch = false
         updatingSearch = true
         filter = ""
+        if resetSubfolders, searchSubfolders { searchSubfolders = false }
         updatingSearch = false
     }
     /// 0 = list, 1 = icons, 2 = columns.

@@ -619,9 +619,11 @@ private final class PaneBackgroundRows: NSObject, NSTableViewDataSource, NSTable
     #expect(pane.fileContent == .folder)
     #expect(pane.displayedSearch?.chips == ["Name: first"])
     #expect(pane.displayedSearch?.scopeDescription(relativeTo: root) == nil)
+    pane.searchSubfolders = true
     let clearedSearch = CommandCatalog["clearSearch"].perform(in: context)
     #expect(clearedSearch)
     #expect(pane.currentSearch.isEmpty)
+    #expect(!pane.searchSubfolders)
 }
 
 @Test @MainActor func searchContentsUsesTheTextInsteadOfTheFilename() async throws {
