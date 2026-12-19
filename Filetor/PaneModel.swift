@@ -429,13 +429,21 @@ final class PaneModel: Identifiable {
         guard fileSystems.allows(.list, at: url) else { return }
         showFolder()
         let target = url.isFileURL ? url.standardizedFileURL : url
+        let sameFolder = FileReference(target).sameLocation(as: currentURL)
         if tagFilter != nil {
             clearTag()
-            if target == currentURL { load(selecting: child); return }
+            if sameFolder { load(selecting: child); return }
         }
-        guard target != currentURL else {
-            if searchActive { clearSearch() }
-            if let child { reveal(child) }
+        guard !sameFolder else {
+            if searchActive || (child != nil && canClearSearch) { clearSearch() }
+            if let child {
+                let reference = FileReference(child)
+                if let item = items.first(where: { reference.sameLocation(as: $0.url) }) {
+                    revealNavigationTarget(item.url)
+                } else {
+                    load(selecting: child)
+                }
+            }
             return
         }
         folderLocation.recordNavigation(from: currentURL)
@@ -514,6 +522,17 @@ final class PaneModel: Identifiable {
     private func reveal(_ url: URL) {
         selection = [url]
         enclosingFolderSelection = url
+    }
+
+    private func revealNavigationTarget(_ url: URL) {
+        if viewMode == 1 { iconSelectionCursor.reset(to: url) }
+        if viewMode == 2 {
+            columns.trimBranch(after: 0)
+            columns.activeColumn = 0
+            columns.picked[0] = url
+            columns.selectionCursor.reset(to: url)
+        }
+        reveal(url)
     }
 
     func selectionAfterRemoving(_ urls: Set<URL>) -> ((Set<URL>) -> Void)? {
@@ -648,7 +667,7 @@ final class PaneModel: Identifiable {
                 } else {
                     self.applyListing(listing)
                     if let childReference, let child = listing.items.first(where: { childReference.sameLocation(as: $0.url) }) {
-                        self.reveal(child.url)
+                        self.revealNavigationTarget(child.url)
                     }
                 }
                 self.readingRoot = false

@@ -32,3 +32,37 @@ import Testing
     #expect(child.hasDirectoryPath)
     #expect(FileReference(child).sameLocation(as: folder.appending(path: "Untitled Folder")))
 }
+
+@Test(arguments: [0, 1, 2])
+@MainActor func goingToAFileRevealsItInThePane(mode: Int) async throws {
+    let folder = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let nested = folder.appending(path: "Untitled Folder", directoryHint: .isDirectory)
+    let rootFile = folder.appending(path: "photo.jpeg")
+    let nestedFile = nested.appending(path: "other.jpeg")
+    try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: false)
+    try Data([1]).write(to: rootFile)
+    try Data([2]).write(to: nestedFile)
+
+    let pane = PaneModel(url: folder)
+    pane.viewMode = mode
+    let loaded = try await waitForPane { pane.items.count == 2 }
+    try #require(loaded)
+    if mode == 2 {
+        pane.columns.chain = [nested]
+        pane.columns.activeColumn = 1
+    }
+    pane.filter = "another file"
+    pane.navigate(to: folder, selecting: rootFile)
+
+    let revealed = try #require(pane.folderToReveal)
+    #expect(FileReference(revealed).sameLocation(as: rootFile))
+    #expect(pane.selectedFiles().map(\.url) == [revealed])
+
+    pane.navigate(to: nested, selecting: nestedFile)
+    let navigated = try await waitForPane { pane.folderToReveal != nil }
+    try #require(navigated)
+    let nestedResult = try #require(pane.folderToReveal)
+    #expect(FileReference(nestedResult).sameLocation(as: nestedFile))
+    #expect(pane.selectedFiles().map(\.url) == [nestedResult])
+}
