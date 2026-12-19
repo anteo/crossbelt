@@ -90,6 +90,7 @@ struct CommandContext {
     struct Drop {
         let urls: [URL]
         let directory: URL
+        let pane: PaneModel
     }
 
     let app: AppModel
@@ -129,7 +130,7 @@ struct CommandContext {
     }
 
     func transfer(move: Bool) {
-        if let drop { app.dropTransfer(drop.urls, into: drop.directory, move: move) }
+        if let drop { app.dropTransfer(drop.urls, into: drop.directory, move: move, destinationPane: drop.pane) }
         else if let dropStack { app.transferIntoActivePane(dropStack, move: move) }
         else { app.transfer(urls, move: move, from: pane) }
     }
@@ -289,7 +290,7 @@ struct AppCommand: Identifiable {
         .init(id: "paste", title: "Paste", section: .files, shortcuts: [.init("v", scope: .pane, nonLatinKeyCode: 9)],
               requirement: .destination(.write), run: { c in
             if let directory = c.pane.fileWriteDirectory {
-                c.app.dropTransfer(PaneFilePasteboard.read(from: .general), into: directory, move: false)
+                c.app.dropTransfer(PaneFilePasteboard.read(from: .general), into: directory, move: false, destinationPane: c.pane)
             }
         }),
         .init(id: "search", title: "Find Files…", section: .navigation, shortcuts: [.init("f")], menu: .edit,

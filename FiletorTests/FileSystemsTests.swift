@@ -228,8 +228,10 @@ func temporaryDirectory() throws -> URL {
     let folder = await provider.seed("folder")
     await provider.seed("folder/contents", data: Data([3]))
 
-    try await systems.transfer(original, into: provider.root, move: false)
-    try await systems.transfer(folder, into: provider.root, move: false)
+    let copiedFile = try await systems.transfer(original, into: provider.root, move: false)
+    let copiedFolder = try await systems.transfer(folder, into: provider.root, move: false)
+    #expect(copiedFile?.lastPathComponent == "note 3.txt")
+    #expect(copiedFolder?.lastPathComponent == "folder 2")
 
     let originalData = await provider.contents(original)
     let occupiedData = await provider.contents(occupied)

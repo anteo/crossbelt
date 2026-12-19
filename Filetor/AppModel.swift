@@ -79,7 +79,10 @@ final class PaneGroup {
     init(fileSystems: FileSystems) {
         tabs = [PaneModel(fileSystems: fileSystems)]
     }
-    var selected = 0
+    var selected = 0 {
+        didSet { if selected != oldValue { tabSelectionRevision &+= 1 } }
+    }
+    private(set) var tabSelectionRevision = 0
 
     var current: PaneModel { tabs[min(selected, tabs.count - 1)] }
 
@@ -488,8 +491,12 @@ final class AppModel {
     }
 
     func transferDestination(from pane: PaneModel) -> URL? {
+        transferDestinationPane(from: pane)?.fileWriteDirectory
+    }
+
+    private func transferDestinationPane(from pane: PaneModel) -> PaneModel? {
         guard dual, let index = groups.firstIndex(where: { $0.current === pane }) else { return nil }
-        return groups[1 - index].current.fileWriteDirectory
+        return groups[1 - index].current
     }
 
     func focusOtherPane(from pane: PaneModel) -> Bool {
@@ -1169,12 +1176,26 @@ final class AppModel {
         if !added.isEmpty { dropStack.append(contentsOf: added) }
     }
 
-    func dropTransfer(_ urls: [URL], into dir: URL, move: Bool) {
+    func dropTransfer(_ urls: [URL], into dir: URL, move: Bool, destinationPane: PaneModel? = nil) {
         let items = urls
             .filter { $0 != dir && !(move && $0.deletingLastPathComponent() == dir) }
             .map { (src: $0, dstDir: dir) }
         guard allowsTransfer(items.map(\.src), to: dir, move: move) else { return }
-        transfers.start(items: items, move: move)
+        transfers.start(items: items, move: move, selectResults: transferSelection(to: dir, in: destinationPane ?? active))
+    }
+
+    private func transferSelection(to directory: URL, in preferredPane: PaneModel) -> (([URL]) -> Void)? {
+        let destination = FileReference(directory)
+        let showingDestination = groups.prefix(dual ? 2 : 1).filter {
+            $0.current.fileWriteDirectory.map { destination.sameLocation(as: $0) } ?? false
+        }
+        guard let group = showingDestination.first(where: { $0.current === preferredPane }) ?? showingDestination.first else { return nil }
+        let pane = group.current
+        let revision = group.tabSelectionRevision
+        return pane.selectionAfterTransfer(to: directory) { [weak self, weak group, weak pane] in
+            guard let self, let group, let pane, group.tabSelectionRevision == revision, group.current === pane else { return false }
+            return self.groups.prefix(self.dual ? 2 : 1).contains { $0 === group }
+        }
     }
 
     func allowsTransfer(_ urls: [URL], to directory: URL?, move: Bool) -> Bool {
@@ -1199,8 +1220,8 @@ final class AppModel {
             alert = "Open the second pane to copy or move between panes."
             return
         }
-        guard let dst = transferDestination(from: source ?? active) else { return }
-        dropTransfer(urls.sorted { $0.lastPathComponent < $1.lastPathComponent }, into: dst, move: move)
+        guard let destination = transferDestinationPane(from: source ?? active), let dst = destination.fileWriteDirectory else { return }
+        dropTransfer(urls.sorted { $0.lastPathComponent < $1.lastPathComponent }, into: dst, move: move, destinationPane: destination)
     }
 }
 

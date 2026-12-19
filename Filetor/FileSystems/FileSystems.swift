@@ -468,7 +468,7 @@ nonisolated final class FileSystems: @unchecked Sendable {
 
     private func publishFile(_ staged: URL, from item: FileItem, destination: TransferDestination, using writer: any FileSystemProvider,
                              resolveConflict: (@Sendable (ConflictInfo) async -> ConflictChoice)?,
-                             cancelled: @Sendable () -> Bool, reportBytes: TransferByteReport?) async throws -> Bool {
+                             cancelled: @Sendable () -> Bool, reportBytes: TransferByteReport?) async throws -> URL? {
         var next = destination
         while true {
             guard !cancelled() else { throw CancellationError() }
@@ -476,10 +476,10 @@ nonisolated final class FileSystems: @unchecked Sendable {
             switch next {
             case .create(let target, let duplicate):
                 do {
-                    _ = try await writeTransferTarget(target, duplicating: duplicate, cancelled: cancelled) { output in
+                    let written = try await writeTransferTarget(target, duplicating: duplicate, cancelled: cancelled) { output in
                         try await writer.create(FileReference(output), directory: false, contentsOf: staged, reportBytes: reportBytes)
                     }
-                    return true
+                    return written.url
                 } catch let error as CocoaError where error.code == .fileWriteFileExists && resolveConflict != nil {
                     next = try await chooseDestination(for: item, at: target, using: writer, duplicating: false,
                                                        resolveConflict: resolveConflict)
@@ -489,8 +489,8 @@ nonisolated final class FileSystems: @unchecked Sendable {
                 guard handles(existing.url) else { throw CancellationError() }
                 let written = try await writer.replace(existing, contentsOf: staged, reportBytes: reportBytes)
                 guard written.url == existing.url else { throw CocoaError(.fileWriteUnknown) }
-                return true
-            case .skip: return false
+                return written.url
+            case .skip: return nil
             case .merge: throw CocoaError(.featureUnsupported)
             }
         }
@@ -499,16 +499,18 @@ nonisolated final class FileSystems: @unchecked Sendable {
     /// The local-to-local fast path uses TransferEngine for conflict UI, metadata and undo.
     /// Other providers only need to exchange one staged file at a time.
     @concurrent
+    @discardableResult
     func transfer(_ source: URL, into directory: URL, move: Bool, progress: FileTransferProgress? = nil,
                   resolveConflict: (@Sendable (ConflictInfo) async -> ConflictChoice)? = nil,
-                  cancelled: @Sendable () -> Bool = { false }) async throws {
+                  cancelled: @Sendable () -> Bool = { false }) async throws -> URL? {
         try await transfer(source, into: directory, move: move, plan: nil, progress: progress,
                            resolveConflict: resolveConflict, cancelled: cancelled)
     }
 
+    @discardableResult
     private func transfer(_ source: URL, into directory: URL, move: Bool, plan: TransferPlan?, progress: FileTransferProgress?,
                           resolveConflict: (@Sendable (ConflictInfo) async -> ConflictChoice)?,
-                          cancelled: @Sendable () -> Bool) async throws {
+                          cancelled: @Sendable () -> Bool) async throws -> URL? {
         guard !cancelled() else { throw CancellationError() }
         try Task.checkCancellation()
         let workspace = LocalFileWorkspace.shared
@@ -533,7 +535,7 @@ nonisolated final class FileSystems: @unchecked Sendable {
                                                       resolveConflict: resolveConflict)
         if case .skip = destination {
             if let plan { progress?.adjustSize(-plan.size) }
-            return
+            return nil
         }
         guard !cancelled() else { throw CancellationError() }
         if item.isDirectory {
@@ -545,11 +547,14 @@ nonisolated final class FileSystems: @unchecked Sendable {
             }
             guard let children = folderPlan.children else { throw CocoaError(.fileReadCorruptFile) }
             if case .merge(let existing) = destination {
+                var merged = false
                 for child in children {
-                    try await transfer(child.url, into: existing, move: false, plan: child, progress: progress,
-                                       resolveConflict: resolveConflict, cancelled: cancelled)
+                    if try await transfer(child.url, into: existing, move: false, plan: child, progress: progress,
+                                          resolveConflict: resolveConflict, cancelled: cancelled) != nil {
+                        merged = true
+                    }
                 }
-                return
+                return merged ? existing : nil
             }
             guard case .create(let target, let duplicating) = destination else { throw CocoaError(.featureUnsupported) }
             // On a local destination, publish the complete tree in one rename.
@@ -568,11 +573,13 @@ nonisolated final class FileSystems: @unchecked Sendable {
                 }
                 if stageLocally {
                     try created.verify()
-                    _ = try await writeTransferTarget(target, duplicating: duplicating, cancelled: cancelled) { output in
+                    let published = try await writeTransferTarget(target, duplicating: duplicating, cancelled: cancelled) { output in
                         try FileManager.default.moveItem(at: created.url, to: output)
                         return FileMutationItem(output)
                     }
+                    return published.url
                 }
+                return created.url
             } catch {
                 if stageLocally {
                     if let identity = created.identity { workspace.discard(created.url, expected: identity) }
@@ -581,7 +588,6 @@ nonisolated final class FileSystems: @unchecked Sendable {
                 let message = "\(error.localizedDescription) A partial folder may remain at \(created.url.absoluteString)."
                 throw PartialTransferError(message: message)
             }
-            return
         }
 
         let operation = try workspace.beginExport()
@@ -602,12 +608,12 @@ nonisolated final class FileSystems: @unchecked Sendable {
             let size = try staged.resourceValues(forKeys: [.fileSizeKey]).fileSize
             meter.beginWrite(size: max(0, size.map { Int64($0) } ?? item.size))
         }
-        let copied = try await publishFile(staged, from: item, destination: destination, using: writer, resolveConflict: resolveConflict,
-                                           cancelled: cancelled, reportBytes: reportWrite)
-        guard copied else { return }
+        guard let written = try await publishFile(staged, from: item, destination: destination, using: writer,
+                                                  resolveConflict: resolveConflict, cancelled: cancelled,
+                                                  reportBytes: reportWrite) else { return nil }
         meter?.finish()
         if move {
-            let path = target.isFileURL ? target.path : target.absoluteString
+            let path = written.isFileURL ? written.path : written.absoluteString
             guard !cancelled(), !Task.isCancelled else {
                 throw PartialTransferError(message: "Copied to \(path). The move stopped before removing the source.")
             }
@@ -617,5 +623,6 @@ nonisolated final class FileSystems: @unchecked Sendable {
                 throw PartialTransferError(message: "Copied to \(path). Source deletion could not be confirmed. \(error.localizedDescription)")
             }
         }
+        return written
     }
 }

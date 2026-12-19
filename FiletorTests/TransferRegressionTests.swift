@@ -124,7 +124,37 @@ private actor GatedUploadProvider: FileSystemProvider {
     try #require(finished)
     #expect(job.doneBytes == 8)
     #expect(job.totalBytes == 8)
+    #expect(job.files.first?.destination == destination.appending(path: "document"))
     #expect(try Data(contentsOf: destination.appending(path: "document")) == Data(repeating: 1, count: 8))
+}
+
+@Test(arguments: [false, true])
+@MainActor func completedDuplicateRespectsTheDestinationSelection(selectionChanged: Bool) async throws {
+    let folder = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let source = folder.appending(path: "document.txt")
+    let other = folder.appending(path: "other.txt")
+    try Data([1]).write(to: source)
+    try Data([2]).write(to: other)
+
+    let app = AppModel()
+    let pane = app.active
+    pane.navigate(to: folder)
+    try #require(try await waitForPane { pane.items.count == 2 })
+    pane.selection = [source]
+    app.duplicate([source])
+    let job = try #require(app.transfers.jobs.first)
+    if selectionChanged { pane.selection = [other] }
+    try #require(try await waitForPane { job.isFinished })
+    let result = try #require(job.files.first?.destination)
+    #expect(result != source)
+
+    let watch = try #require(pane.directoryWatches.first)
+    let watcher = Task { await pane.watchDirectory(watch) }
+    defer { watcher.cancel() }
+    try #require(try await waitForPane { pane.items.contains { $0.url == result } })
+    #expect(pane.selection == [selectionChanged ? other : result])
+    #expect(app.active === pane)
 }
 
 @Test @MainActor func stagingALocalFileDoesNotAdvanceTheRemoteUpload() async throws {

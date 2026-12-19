@@ -26,6 +26,7 @@ final class TransferJob: Identifiable {
     @ObservationIgnored var conflict: ConflictChoice?
     @ObservationIgnored var items: [(src: URL, dstDir: URL)] = []
     @ObservationIgnored var worker: Task<[String], Never>?
+    @ObservationIgnored var selectResults: (([URL]) -> Void)?
 
     init(title: String, canCancel: Bool = true) {
         self.title = title
@@ -89,7 +90,8 @@ final class TransferManager {
         }
     }
 
-    func start(items: [(src: URL, dstDir: URL)], move: Bool, conflict: ConflictChoice? = nil, batch: UUID? = nil) {
+    func start(items: [(src: URL, dstDir: URL)], move: Bool, conflict: ConflictChoice? = nil, batch: UUID? = nil,
+               selectResults: (([URL]) -> Void)? = nil) {
         guard !items.isEmpty else { return }
         let verb = move ? "Moving" : "Copying"
         let what = items.count == 1 ? items[0].src.lastPathComponent : "\(items.count) items"
@@ -99,6 +101,7 @@ final class TransferManager {
         job.move = move
         job.conflict = conflict
         job.items = items
+        job.selectResults = selectResults
         enqueue(job, opensDetails: true)
 
         let engine = TransferEngine(fileSystems: fileSystems, move: move, control: job.control, preset: conflict) { [weak self, weak job] info in
@@ -177,6 +180,7 @@ final class TransferManager {
             job.isFinished = true
             var affected = Set(folders)
             if move { affected.formUnion(pairs.map { FileReference($0.src.deletingLastPathComponent()) }) }
+            job.selectResults?(last.files.compactMap(\.destination))
             self?.onFinished?(affected)
             if !engine.records.isEmpty || batch != nil { self?.onCompleted?(move, engine.records, batch) }
             if !failures.isEmpty {
@@ -218,7 +222,7 @@ final class TransferManager {
         guard !again.isEmpty else { return }
         job.files.removeAll { retryIDs.contains($0.id) }
         if job.failedFiles.isEmpty { dismiss(job) }
-        start(items: again, move: job.move, conflict: job.conflict)
+        start(items: again, move: job.move, conflict: job.conflict, selectResults: job.selectResults)
     }
 
     private func askUser(_ info: ConflictInfo, for job: TransferJob) async -> ConflictAnswer {

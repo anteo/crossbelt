@@ -21,10 +21,17 @@ final class PaneModel: Identifiable {
     private(set) var navigationGeneration = 0
     private var selectedURLs = Set<URL>()
     @ObservationIgnored private var selectionRevision = 0
+    private struct TransferSelection {
+        let directory: FileReference
+        let isCurrent: () -> Bool
+        var paths: Set<String>
+    }
+    @ObservationIgnored private var transferSelection: TransferSelection?
     var selection: Set<URL> {
         get { selectedURLs }
         set {
             selectionRevision &+= 1
+            transferSelection = nil
             selectedURLs = newValue
         }
     }
@@ -396,6 +403,7 @@ final class PaneModel: Identifiable {
         columns.reset()
         iconSelectionCursor.reset()
         renameSelection = nil
+        transferSelection = nil
     }
 
     var isFolderLocation: Bool { location === folderLocation }
@@ -533,6 +541,35 @@ final class PaneModel: Identifiable {
             self.reveal(next.url)
             if mode == 1 { self.iconSelectionCursor.reset(to: next.url) }
             if mode == 2 { self.columns.selectionCursor.reset(to: next.url) }
+        }
+    }
+
+    func selectionAfterTransfer(to directory: URL, whileVisible: @escaping () -> Bool) -> (([URL]) -> Void)? {
+        let destination = FileReference(directory)
+        guard let fileWriteDirectory, destination.sameLocation(as: fileWriteDirectory) else { return nil }
+        let revision = selectionRevision
+        let generation = navigationGeneration
+        let mode = viewMode
+        let text = searchText
+        let isCurrent = { [weak self] in
+            guard let self, self.selectionRevision == revision, self.isCurrentFileView(generation, mode: mode),
+                  !self.isRenaming, self.searchText == text, let directory = self.fileWriteDirectory,
+                  destination.sameLocation(as: directory) else { return false }
+            return whileVisible()
+        }
+
+        return { [weak self] urls in
+            guard let self, isCurrent() else { return }
+            let results = urls.map(FileReference.init).filter {
+                destination.sameLocation(as: $0.parentDirectory)
+            }
+            let paths = Set(results.map(\.path))
+            guard !paths.isEmpty else { return }
+            if let pending = self.transferSelection, pending.directory.sameLocation(as: directory), pending.isCurrent() {
+                self.transferSelection?.paths.formUnion(paths)
+            } else {
+                self.transferSelection = TransferSelection(directory: destination, isCurrent: isCurrent, paths: paths)
+            }
         }
     }
 
@@ -950,6 +987,7 @@ final class PaneModel: Identifiable {
                     }
                     if completesRefresh, let revision = watch.revision {
                         completedDirectoryRevisions[watch.slot, default: [:]][directory] = revision.id
+                        applyTransferSelection(for: watch, listing: listing)
                     }
                     firstRead = false
                 }
@@ -977,6 +1015,20 @@ final class PaneModel: Identifiable {
         case .column:
             columns.applyListing(listing, for: request, in: self)
         }
+    }
+
+    private func applyTransferSelection(for watch: DirectoryWatch, listing: FolderListing?) {
+        let activeSlot: DirectoryWatch.Slot = viewMode == 2 && columns.activeColumn > 0 ? .column : .root
+        guard let pending = transferSelection, watch.slot == activeSlot,
+              pending.directory.sameLocation(as: watch.url) else { return }
+        transferSelection = nil
+        guard let listing, listing.error == nil, pending.isCurrent() else { return }
+        let results = visibleFiles(ordered: false).filter { pending.paths.contains($0.reference.path) }
+        guard let first = results.first else { return }
+        selectedURLs = Set(results.map(\.url))
+        enclosingFolderSelection = first.url
+        if viewMode == 1 { iconSelectionCursor.reset(to: first.url) }
+        if viewMode == 2 { columns.selectionCursor.reset(to: first.url) }
     }
 
     /// Shows a folder that was read in the background, keeping the selection and the calculated folder sizes.

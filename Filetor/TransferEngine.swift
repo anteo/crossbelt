@@ -36,6 +36,7 @@ nonisolated struct TransferFile: Identifiable, Equatable, Sendable {
     var sizeIsEstimated = false
     var done: Int64 = 0
     var state: State = .waiting
+    var destination: URL?
     var message: String?
     var failureCanRetry = true
 }
@@ -94,10 +95,12 @@ nonisolated final class TransferControl: @unchecked Sendable {
         if _files.indices.contains(i) { _files[i].state = .active }
         lock.unlock()
     }
-    func finish(_ i: Int, _ state: TransferFile.State, message: String? = nil, failureCanRetry: Bool = true) {
+    func finish(_ i: Int, _ state: TransferFile.State, destination: URL? = nil,
+                message: String? = nil, failureCanRetry: Bool = true) {
         lock.lock()
         if _files.indices.contains(i) {
             _files[i].state = state
+            _files[i].destination = destination
             _files[i].message = message
             _files[i].failureCanRetry = failureCanRetry
             if state == .done { _files[i].done = _files[i].size }
@@ -228,17 +231,18 @@ nonisolated final class TransferEngine: @unchecked Sendable {
                 guard fileSystems.allowsTransfer([item.src], to: item.dstDir, move: move) else {
                     throw CocoaError(.featureUnsupported)
                 }
+                let destination: URL?
                 if item.src.isFileURL && item.dstDir.isFileURL {
-                    try await process(item.src, into: item.dstDir)
+                    destination = try await process(item.src, into: item.dstDir)
                 } else {
                     control.setName(item.src.lastPathComponent)
                     let progress = FileTransferProgress(planFolder: { [control] in control.planFolder($0) },
                                                         adjustSize: { [control] in control.adjustSize($0) },
                                                         advance: { [control] in control.add($0) })
-                    try await fileSystems.transfer(item.src, into: item.dstDir, move: move, progress: progress,
-                                                   resolveConflict: { [self] in await resolve($0) }) { [control] in control.cancelled }
+                    destination = try await fileSystems.transfer(item.src, into: item.dstDir, move: move, progress: progress,
+                                                                 resolveConflict: { [self] in await resolve($0) }) { [control] in control.cancelled }
                 }
-                control.finish(i, .done)
+                control.finish(i, .done, destination: destination)
             } catch is CancellationError {
                 control.cancelled = true
                 control.finish(i, .cancelled)
@@ -273,7 +277,7 @@ nonisolated final class TransferEngine: @unchecked Sendable {
 
     // MARK: Core logic
 
-    private func process(_ src: URL, into dstDir: URL) async throws {
+    private func process(_ src: URL, into dstDir: URL) async throws -> URL? {
         if control.cancelled { throw CancellationError() }
         guard !workspace.isInsideServiceDirectory(src), !workspace.isInsideServiceDirectory(dstDir),
               !move || !workspace.containsPrimaryServiceDirectory(src) else {
@@ -292,7 +296,7 @@ nonisolated final class TransferEngine: @unchecked Sendable {
         var replacing: FileObjectIdentity?
         if src.standardizedFileURL.path == dst.standardizedFileURL.path {
             // Same place: a copy becomes a duplicate, a move does nothing.
-            if move { control.add(size(of: src)); return }
+            if move { control.add(size(of: src)); return nil }
             dst = uniqueURL(for: dst)
         } else if exists(dst) {
             let destinationIdentity = FileObjectIdentity(at: dst)
@@ -301,26 +305,27 @@ nonisolated final class TransferEngine: @unchecked Sendable {
             switch choice {
             case .skip:
                 control.add(size(of: src))
-                return
+                return nil
             case .stop:
                 throw CancellationError()
             case .keepBoth:
                 dst = uniqueURL(for: dst)
             case .merge:
-                try await merge(src, into: dst)
-                return
+                return try await merge(src, into: dst) ? dst : nil
             case .replace:
                 try FileObjectIdentity.require(destinationIdentity, at: dst)
                 replacing = destinationIdentity
             }
         }
         try transferItem(src, to: dst, replacing: replacing)
+        return dst
     }
 
-    private func merge(_ src: URL, into dst: URL) async throws {
+    private func merge(_ src: URL, into dst: URL) async throws -> Bool {
         let children = try fm.contentsOfDirectory(at: src, includingPropertiesForKeys: nil, options: [])
+        var merged = false
         for child in children.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) where !workspace.isServiceDirectory(child) {
-            try await process(child, into: dst)
+            if try await process(child, into: dst) != nil { merged = true }
         }
         if move {
             // Remove the source folder only if everything was moved out of it.
@@ -328,6 +333,7 @@ nonisolated final class TransferEngine: @unchecked Sendable {
                 try? fm.removeItem(at: src)
             }
         }
+        return merged
     }
 
     private func transferItem(_ src: URL, to dst: URL, replacing: FileObjectIdentity?) throws {

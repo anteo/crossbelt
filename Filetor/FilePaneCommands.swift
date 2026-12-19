@@ -264,6 +264,7 @@ enum PaneFilePasteboard {
 
 struct FilePaneDrop {
     let app: AppModel
+    let pane: PaneModel
     let directory: URL
     let isCurrent: () -> Bool
 
@@ -272,6 +273,7 @@ struct FilePaneDrop {
         let explicitDirectory = item.flatMap { $0.isDirectory ? $0.url : nil } ?? column
         guard let target = explicitDirectory ?? pane.fileWriteDirectory else { return nil }
         self.app = app
+        self.pane = pane
         directory = target
         let generation = pane.navigationGeneration
         self.isCurrent = { [weak pane] in
@@ -294,7 +296,7 @@ struct FilePaneDrop {
     func receive(from pasteboard: NSPasteboard, move: Bool) -> Bool {
         let urls = PaneFilePasteboard.read(from: pasteboard)
         guard isCurrent() else { return false }
-        let context = CommandContext(app: app, drop: .init(urls: urls, directory: directory))
+        let context = CommandContext(app: app, drop: .init(urls: urls, directory: directory, pane: pane))
         return CommandCatalog[move ? "moveToPane" : "copyToPane"].perform(in: context)
     }
 }
