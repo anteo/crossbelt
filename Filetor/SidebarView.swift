@@ -33,7 +33,6 @@ struct SidebarView: View {
     /// Order while dragging; a plain @State so moves animate (the saved order follows).
     @State private var liveOrder: [String]?
     @State private var draggingFavorite: URL?
-    @State private var hoveredHeader: String?
     /// The sidebar in window coordinates, to tell whether a drag of a favorite ended outside it.
     @State private var sidebarFrame: CGRect = .zero
 
@@ -442,8 +441,11 @@ struct SidebarView: View {
                 HStack(spacing: 4) {
                     Text(title)
                         .font(.system(size: 11.5 * s, weight: .semibold))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
                     Image(systemName: isCollapsed(title) ? "chevron.right" : "chevron.down")
                         .font(.system(size: 8 * s, weight: .bold))
+                        .fixedSize()
                         .accessibilityHidden(true)
                     Spacer(minLength: 0)
                 }
@@ -452,13 +454,7 @@ struct SidebarView: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(Text(isCollapsed(title) ? "Expand \(title)" : "Collapse \(title)"))
-            if hoveredHeader == title && title != "Locations" {
-                Button("Hide") { setHidden(title, true) }
-                    .buttonStyle(.plain)
-                    .font(.system(size: 11.5 * s))
-                    .modifier(SidebarActionHover())
-                    .help("Hide \(title) from the sidebar. Show it again with a right-click in the sidebar.")
-            }
+            .help(title)
             if let addCommand {
                 let context = CommandContext(app: app)
                 Button { addCommand.perform(in: context) } label: {
@@ -478,7 +474,6 @@ struct SidebarView: View {
         .padding(.horizontal, 8)
         .padding(.bottom, 2 * s)
         .contentShape(Rectangle())
-        .onHover { hoveredHeader = $0 ? title : (hoveredHeader == title ? nil : hoveredHeader) }
 
         if draggable {
             header.onDrag {
