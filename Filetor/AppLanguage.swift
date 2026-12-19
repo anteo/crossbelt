@@ -7,11 +7,13 @@ nonisolated enum AppLanguage: String, CaseIterable {
 
     static let preferenceKey = "interfaceLanguage"
 
-    static let current: AppLanguage = {
+    static let preferenceAtLaunch: AppLanguage = {
         let preference = UserDefaults.standard.string(forKey: preferenceKey)
-        if let preference, let language = AppLanguage(rawValue: preference), language != .system {
-            return language
-        }
+        return preference.flatMap(AppLanguage.init(rawValue:)) ?? .system
+    }()
+
+    static let current: AppLanguage = {
+        if preferenceAtLaunch != .system { return preferenceAtLaunch }
         return Bundle.main.preferredLocalizations.first == AppLanguage.russian.rawValue ? .russian : .english
     }()
 

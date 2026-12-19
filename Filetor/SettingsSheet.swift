@@ -353,7 +353,9 @@ struct SettingsSheet: View {
             EmptyView()
         case .general:
             group {
-                row(L10n.text("Language"), L10n.text("Changing the language requires restarting Filetor.")) {
+                let restartNote = language == AppLanguage.preferenceAtLaunch
+                    ? nil : L10n.text("Changing the language requires restarting Filetor.")
+                row(L10n.text("Language"), restartNote) {
                     Picker(L10n.text("Language"), selection: $language) {
                         ForEach(AppLanguage.allCases, id: \.self) { option in
                             Text(option.title).tag(option)
