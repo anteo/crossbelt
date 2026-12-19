@@ -409,6 +409,12 @@ struct SidebarView: View {
                 .scrollContentBackground(.hidden)
                 .frame(maxHeight: .infinity)
 
+                if app.showsSidebarTransfers {
+                    SidebarTransfers(app: app, scale: s)
+                        .padding(.horizontal, 10)
+                        .padding(.bottom, 8)
+                }
+
                 if app.isDropStackVisible(hiddenSections: hiddenRaw) {
                     dropStack(maximumListHeight: geometry.size.height * 0.45)
                         .padding(.horizontal, 10)

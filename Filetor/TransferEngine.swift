@@ -45,6 +45,7 @@ nonisolated struct TransferSnapshot: Sendable {
     var total: Int64
     var name: String
     var files: [TransferFile]
+    var activeFile: TransferFile?
 }
 
 /// Thread-safe state shared between the background engine and the UI.
@@ -113,7 +114,9 @@ nonisolated final class TransferControl: @unchecked Sendable {
     }
     var snapshot: TransferSnapshot {
         lock.lock(); defer { lock.unlock() }
-        return TransferSnapshot(done: _done, total: _total, name: _name, files: _files)
+        let current = _files.indices.contains(_current) ? _files[_current] : nil
+        let active = current?.state == .active ? current : nil
+        return TransferSnapshot(done: _done, total: _total, name: _name, files: _files, activeFile: active)
     }
 }
 

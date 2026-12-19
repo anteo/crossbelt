@@ -41,9 +41,9 @@ extension AppModel {
     /// Zips the folder into the archive folder, then (when asked) moves the original to the Trash.
     func archiveProject(_ folder: URL, name: String, to destDir: URL, trashOriginal: Bool, expectedBytes: Int64) {
         let dest = FileTools.unique(destDir.appending(path: name))
-        let job = TransferJob(title: "Archiving \(folder.lastPathComponent)")
+        let job = TransferJob(title: "Archiving \(folder.lastPathComponent)", canCancel: false)
         job.currentName = dest.lastPathComponent
-        transfers.jobs.append(job)
+        transfers.enqueue(job)
         Task {
             // The zip grows while it is written; its size against the folder size is a rough progress.
             let progress = Task {

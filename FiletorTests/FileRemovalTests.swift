@@ -102,7 +102,7 @@ private actor GatedRemovalProvider: FileSystemProvider {
         app.trash(Set(urls))
     }
 
-    let displayed = try await waitForPane { !app.transfers.jobs.isEmpty }
+    let displayed = try await waitForPane { app.transfers.hasVisibleActive }
     try #require(displayed)
     let job = try #require(app.transfers.jobs.first)
     for await _ in started.stream {}
@@ -147,7 +147,7 @@ private enum RemovalSelectionScenario: CaseIterable, Sendable {
             app.pendingDelete = nil
             app.confirmDelete(request)
         }
-        let displayed = try await waitForPane { !app.transfers.jobs.isEmpty }
+        let displayed = try await waitForPane { app.transfers.hasVisibleActive }
         try #require(displayed)
         let job = try #require(app.transfers.jobs.first)
         for await _ in started.stream {}

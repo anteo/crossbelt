@@ -267,7 +267,8 @@ struct CustomToolbar: View {
             let detailLeading = geo.frame(in: .global).minX
             let leadingInset = inset + max(0, 72 - detailLeading)
             let toolbarWidth = geo.size.width - leadingInset - inset
-            let transfersWidth = app.transfers.showsIndicator ? buttonWidth + spacing : 0
+            let showsTransfers = app.showsToolbarTransfers
+            let transfersWidth = showsTransfers ? buttonWidth + spacing : 0
             let wideToolbar = toolbarWidth >= 740 * s
             let showsSearchField = wideToolbar
                 || searchRevealed || searchFocused || app.showSearchOptions || !app.active.currentSearch.isEmpty
@@ -327,7 +328,7 @@ struct CustomToolbar: View {
                         }
                         .background(ToolbarMenuAnchor(view: moreMenuAnchor).allowsHitTesting(false))
                     }
-                    if app.transfers.showsIndicator {
+                    if showsTransfers {
                         transferButton
                     }
                 }
@@ -719,23 +720,23 @@ struct CustomToolbar: View {
     }
 
     private var transferButton: some View {
-        let failedOnly = !app.transfers.hasActive
-        let orange = Color(red: 0.976, green: 0.451, blue: 0.086)
+        let hasFailed = app.transfers.hasFailed
         let progress = app.transfers.overall
+        let title = hasFailed ? "Transfer Errors" : "Transfers"
 
         return Button { CommandCatalog["transfers"].perform(in: commandContext) } label: {
-            itemLabel(failedOnly ? "Failed" : "\(Int(progress * 100))%", width: buttonWidth) {
+            itemLabel(hasFailed ? "Failed" : "\(Int(progress * 100))%", width: buttonWidth) {
                 capsule {
                     ZStack {
                         Circle().stroke(Color.primary.opacity(0.18), lineWidth: 1.2 * s)
                         Circle()
-                            .trim(from: 0, to: failedOnly ? 1 : max(0.04, min(1, progress)))
-                            .stroke(failedOnly ? orange : Color.filetor, style: StrokeStyle(lineWidth: 1.6 * s, lineCap: .round))
+                            .trim(from: 0, to: hasFailed ? 1 : max(0.04, min(1, progress)))
+                            .stroke(hasFailed ? Color.orange : Color.filetor, style: StrokeStyle(lineWidth: 1.6 * s, lineCap: .round))
                             .rotationEffect(.degrees(-90))
                             .animation(.linear(duration: 0.25), value: progress)
-                        Image(systemName: failedOnly ? "exclamationmark" : "arrow.left.arrow.right")
-                            .font(.system(size: 8.5 * s, weight: failedOnly ? .semibold : .regular))
-                            .foregroundStyle(failedOnly ? orange : Color.primary.opacity(0.6))
+                        Image(systemName: hasFailed ? "exclamationmark" : "arrow.left.arrow.right")
+                            .font(.system(size: 8.5 * s, weight: hasFailed ? .semibold : .regular))
+                            .foregroundStyle(hasFailed ? Color.orange : Color.primary.opacity(0.6))
                     }
                     .frame(width: 20 * s, height: 20 * s)
                     .frame(width: iconWidth, height: controlHeight)
@@ -743,8 +744,8 @@ struct CustomToolbar: View {
             }
         }
         .buttonStyle(ToolButtonStyle())
-        .accessibilityLabel("Transfers")
-        .help("Transfers")
+        .accessibilityLabel(title)
+        .help(title)
     }
 }
 

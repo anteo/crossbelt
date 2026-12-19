@@ -5,7 +5,9 @@ import Observation
 final class TransferJob: Identifiable {
     let id = UUID()
     let title: String
+    let canCancel: Bool
     let control = TransferControl()
+    fileprivate(set) var showsProgress = false
     var fraction: Double = 0
     var currentName = ""
     var isFinished = false
@@ -15,15 +17,26 @@ final class TransferJob: Identifiable {
     var totalBytes: Int64 = 0
     /// Smoothed bytes per second.
     var speed: Double = 0
+    var activeFile: TransferFile?
+    var activeFileSpeed: Double = 0
     var move = false
+    var isCancelling = false
     /// The user stopped the transfer (or chose Stop in a conflict).
     var wasCancelled = false
     @ObservationIgnored var conflict: ConflictChoice?
     @ObservationIgnored var items: [(src: URL, dstDir: URL)] = []
     @ObservationIgnored var worker: Task<[String], Never>?
 
-    init(title: String) { self.title = title }
+    init(title: String, canCancel: Bool = true) {
+        self.title = title
+        self.canCancel = canCancel
+    }
 
+    var itemCount: Int { items.count }
+    var doneCount: Int { files.filter { $0.state == .done }.count }
+    var hasIncompleteByteTotal: Bool {
+        files.contains { ($0.state == .waiting && $0.size == 0) || ($0.state == .active && $0.sizeIsEstimated) }
+    }
     var failedFiles: [TransferFile] { files.filter { $0.state == .failed } }
     var retryableFailures: [TransferFile] { failedFiles.filter(\.failureCanRetry) }
 }
@@ -48,20 +61,32 @@ final class TransferManager {
 
     init(fileSystems: FileSystems) { self.fileSystems = fileSystems }
 
-    var onStart: (() -> Void)?
+    var onShowDetails: (() -> Void)?
     var onFinished: ((Set<FileReference>) -> Void)?
     var onError: ((String) -> Void)?
     var onCompleted: ((_ move: Bool, _ records: [TransferRecord], _ batch: UUID?) -> Void)?
 
     var pending: ConflictRequest? { queue.first }
-    var hasActive: Bool { jobs.contains { !$0.isFinished } }
+    var visibleJobs: [TransferJob] { jobs.filter(\.showsProgress) }
+    var detailJobs: [TransferJob] { jobs.filter { $0.showsProgress || ($0.isFinished && !$0.failedFiles.isEmpty) } }
+    var hasVisibleActive: Bool { jobs.contains { $0.showsProgress && !$0.isFinished } }
     /// A finished transfer that left failed items stays in the list until it is retried or dismissed.
     var hasFailed: Bool { jobs.contains { $0.isFinished && !$0.failedFiles.isEmpty } }
-    var showsIndicator: Bool { hasActive || hasFailed }
+    var canShowDetails: Bool { hasVisibleActive || hasFailed }
     var overall: Double {
-        let active = jobs.filter { !$0.isFinished }
+        let active = visibleJobs.filter { !$0.isFinished }
         guard !active.isEmpty else { return 0 }
         return active.map(\.fraction).reduce(0, +) / Double(active.count)
+    }
+
+    func enqueue(_ job: TransferJob, opensDetails: Bool = false) {
+        jobs.append(job)
+        Task { [weak self, weak job] in
+            try? await Task.sleep(for: .milliseconds(400))
+            guard !Task.isCancelled, let self, let job, !job.isFinished, self.jobs.contains(where: { $0 === job }) else { return }
+            job.showsProgress = true
+            if opensDetails { self.onShowDetails?() }
+        }
     }
 
     func start(items: [(src: URL, dstDir: URL)], move: Bool, conflict: ConflictChoice? = nil, batch: UUID? = nil) {
@@ -74,8 +99,7 @@ final class TransferManager {
         job.move = move
         job.conflict = conflict
         job.items = items
-        jobs.append(job)
-        onStart?()
+        enqueue(job, opensDetails: true)
 
         let engine = TransferEngine(fileSystems: fileSystems, move: move, control: job.control, preset: conflict) { [weak self, weak job] info in
             guard let self, let job else { return ConflictAnswer(choice: .stop, applyToAll: false) }
@@ -91,6 +115,8 @@ final class TransferManager {
             let poller = Task { @MainActor in
                 var lastDone: Int64 = 0
                 var lastTime = Date()
+                var fileSampleDone: Int64 = 0
+                var fileSampleTime = lastTime
                 while !Task.isCancelled {
                     let s = job.control.snapshot
                     if portable {
@@ -119,6 +145,20 @@ final class TransferManager {
                         lastDone = s.done
                         lastTime = now
                     }
+                    if s.activeFile?.id != job.activeFile?.id {
+                        job.activeFileSpeed = 0
+                        fileSampleDone = s.activeFile?.done ?? 0
+                        fileSampleTime = now
+                    } else if let file = s.activeFile {
+                        let elapsed = now.timeIntervalSince(fileSampleTime)
+                        if elapsed >= 0.5 {
+                            let instant = Double(max(0, file.done - fileSampleDone)) / elapsed
+                            job.activeFileSpeed = job.activeFileSpeed == 0 ? instant : job.activeFileSpeed * 0.7 + instant * 0.3
+                            fileSampleDone = file.done
+                            fileSampleTime = now
+                        }
+                    }
+                    if job.activeFile != s.activeFile { job.activeFile = s.activeFile }
                     try? await Task.sleep(for: .milliseconds(100))
                 }
             }
@@ -130,6 +170,8 @@ final class TransferManager {
             job.doneBytes = last.done
             job.totalBytes = last.total
             job.speed = 0
+            job.activeFile = nil
+            job.activeFileSpeed = 0
             job.fraction = 1
             job.wasCancelled = job.control.cancelled
             job.isFinished = true
@@ -150,6 +192,8 @@ final class TransferManager {
     }
 
     func cancel(_ job: TransferJob) {
+        guard job.canCancel, !job.isFinished, !job.isCancelling else { return }
+        job.isCancelling = true
         job.control.cancelled = true
         job.worker?.cancel()
         if let index = queue.firstIndex(where: { $0.jobID == job.id }) {
@@ -160,6 +204,10 @@ final class TransferManager {
 
     func dismiss(_ job: TransferJob) {
         jobs.removeAll { $0.id == job.id }
+    }
+
+    func dismissFinished() {
+        jobs.removeAll { $0.isFinished }
     }
 
     /// Retry starts a fresh attempt, so keep partial outcomes in the original job.
@@ -245,7 +293,7 @@ struct ConflictSheet: View {
     }
 }
 
-/// The transfer list as a card in the top right corner of the window (under the toolbar indicator).
+/// The detailed transfer list in the top right corner of the window.
 struct TransfersOverlay: View {
     let app: AppModel
     @AppStorage("textSize") private var textSize = 1
@@ -255,30 +303,39 @@ struct TransfersOverlay: View {
         ZStack(alignment: .topTrailing) {
             Color.black.opacity(0.001)
                 .onTapGesture { app.showTransfers = false }
-            TransferList(manager: app.transfers) { app.showTransfers = false }
-            .fixedSize(horizontal: false, vertical: true)
+            TransferList(manager: app.transfers, moveToSidebar: app.moveTransfersToSidebar) { app.showTransfers = false }
             .background(RoundedRectangle(cornerRadius: 8).fill(Color(nsColor: .windowBackgroundColor)))
             .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.primary.opacity(0.15), lineWidth: 0.5))
             .shadow(color: .black.opacity(0.18), radius: 14, y: 5)
             .padding(.top, toolbarHeight + 4)
             .padding(.trailing, 14)
+            .padding(.bottom, 14)
         }
     }
 }
 
 struct TransferList: View {
     let manager: TransferManager
+    let moveToSidebar: () -> Void
     let close: () -> Void
     @AppStorage("textSize") private var textSize = 1
     private var s: CGFloat { UIScale.value(textSize) }
 
     var body: some View {
-        let jobs = manager.jobs.filter { !$0.isFinished } + manager.jobs.filter(\.isFinished)
+        let visible = manager.detailJobs
+        let jobs = visible.filter { !$0.isFinished } + visible.filter(\.isFinished)
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Text("Transfers").font(.system(size: 14 * s, weight: .medium))
                 Spacer(minLength: 8)
-                Text(summary).font(.system(size: 12 * s)).foregroundStyle(.secondary)
+                Text(summary(for: jobs)).font(.system(size: 12 * s)).foregroundStyle(.secondary)
+                if manager.hasFailed {
+                    Button("Dismiss All") { manager.dismissFinished() }
+                        .buttonStyle(.link)
+                        .font(.system(size: 12 * s))
+                        .help("Dismiss finished transfers")
+                }
+                transferIconButton("arrow.down.right.and.arrow.up.left", "Move Transfers to Sidebar", action: moveToSidebar)
                 Button(action: close) { Image(systemName: "xmark").font(.system(size: 10 * s, weight: .semibold)) }
                     .buttonStyle(.plain)
                     .foregroundStyle(.secondary)
@@ -287,24 +344,29 @@ struct TransferList: View {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
-            ForEach(jobs.prefix(5)) { job in
-                Divider()
-                TransferJobView(job: job, manager: manager)
-            }
-            if manager.jobs.count > 5 {
-                Divider()
-                Text("\(manager.jobs.count - 5) more transfers")
-                    .font(.system(size: 12 * s))
-                    .foregroundStyle(.secondary)
-                    .padding(12)
+            ViewThatFits(in: .vertical) {
+                transferRows(jobs)
+                    .fixedSize(horizontal: false, vertical: true)
+                ScrollView {
+                    transferRows(jobs)
+                }
             }
         }
         .frame(width: 380 * s)
     }
 
-    private var summary: String {
-        let active = manager.jobs.filter { !$0.isFinished }.count
-        let failed = manager.jobs.filter { $0.isFinished && !$0.failedFiles.isEmpty }.count
+    private func transferRows(_ jobs: [TransferJob]) -> some View {
+        VStack(spacing: 0) {
+            ForEach(jobs) { job in
+                Divider()
+                TransferJobView(job: job, manager: manager)
+            }
+        }
+    }
+
+    private func summary(for jobs: [TransferJob]) -> String {
+        let active = jobs.filter { !$0.isFinished }.count
+        let failed = jobs.filter { $0.isFinished && !$0.failedFiles.isEmpty }.count
         var parts: [String] = []
         if active > 0 { parts.append("\(active) active") }
         if failed > 0 { parts.append("\(failed) failed") }
@@ -314,6 +376,143 @@ struct TransferList: View {
 
 private func formatBytes(_ n: Int64) -> String {
     ByteCountFormatter.string(fromByteCount: n, countStyle: .file)
+}
+
+private func transferIconButton(_ symbol: String, _ label: String, action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+        Image(systemName: symbol)
+            .font(.system(size: 11, weight: .semibold))
+            .frame(width: 22, height: 22)
+            .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .foregroundStyle(.secondary)
+    .accessibilityLabel(label)
+    .help(label)
+}
+
+struct SidebarTransfers: View {
+    let app: AppModel
+    let scale: CGFloat
+
+    var body: some View {
+        let jobs = app.transfers.visibleJobs
+        let active = jobs.filter { !$0.isFinished }
+        let failures = jobs.filter { $0.isFinished && !$0.failedFiles.isEmpty }.count
+
+        VStack(alignment: .leading, spacing: 5 * scale) {
+            HStack(spacing: 4) {
+                Text("Transfers")
+                    .fontWeight(.semibold)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                Spacer(minLength: 0)
+                transferIconButton("arrow.up.left.and.arrow.down.right", "Expand Transfers", action: app.expandSidebarTransfers)
+            }
+            if !active.isEmpty {
+                overallProgress(active)
+                ForEach(active) { job in
+                    Divider()
+                    currentProgress(job)
+                }
+            }
+            if failures > 0 {
+                Text("\(failures) failed").foregroundStyle(.red)
+            }
+        }
+        .font(.system(size: 11 * scale))
+        .monospacedDigit()
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    private func overallProgress(_ active: [TransferJob]) -> some View {
+        let doneBytes = active.reduce(Int64(0)) { $0 + $1.doneBytes }
+        let totalBytes = active.reduce(Int64(0)) { $0 + $1.totalBytes }
+        let itemCount = active.reduce(0) { $0 + $1.itemCount }
+        let doneCount = active.reduce(0) { $0 + $1.doneCount }
+        let hasByteTotal = totalBytes > 0 && active.allSatisfy {
+            $0.totalBytes > 0 && !$0.hasIncompleteByteTotal && $0.activeFile?.size != 0
+        }
+        let fraction: Double? = if hasByteTotal {
+            min(1, Double(doneBytes) / Double(totalBytes))
+        } else if itemCount == 0 {
+            app.transfers.overall
+        } else {
+            nil
+        }
+
+        return VStack(alignment: .leading, spacing: 4 * scale) {
+            HStack(spacing: 4) {
+                if itemCount > 0 {
+                    Text(active.count > 1
+                         ? "\(doneCount) / \(itemCount) items · \(active.count) active"
+                         : "\(doneCount) / \(itemCount) items")
+                } else {
+                    Text("\(active.count) active")
+                }
+                Spacer(minLength: 0)
+                if let fraction {
+                    Text(fraction.formatted(.percent.precision(.fractionLength(0))))
+                } else {
+                    ProgressView().controlSize(.mini)
+                }
+            }
+            if let fraction {
+                ThinBar(value: fraction)
+                    .accessibilityLabel("Overall transfer progress")
+                    .accessibilityValue(fraction.formatted(.percent))
+            }
+            if hasByteTotal {
+                Text("\(formatBytes(doneBytes)) / \(formatBytes(totalBytes))")
+            } else if doneBytes > 0 {
+                Text("\(formatBytes(doneBytes)) transferred")
+            }
+        }
+        .foregroundStyle(.secondary)
+        .lineLimit(1)
+        .minimumScaleFactor(0.75)
+    }
+
+    private func currentProgress(_ job: TransferJob) -> some View {
+        VStack(alignment: .leading, spacing: 4 * scale) {
+            let name = job.activeFile?.name ?? (job.itemCount == 0 && !job.currentName.isEmpty ? job.currentName : job.title)
+            HStack(spacing: 4) {
+                Text(job.isCancelling ? "Cancelling…" : name)
+                    .fontWeight(.medium)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help(name == job.title ? name : "\(job.title)\n\(name)")
+                Spacer(minLength: 0)
+                if job.canCancel {
+                    transferIconButton("xmark", "Cancel Transfer") { app.transfers.cancel(job) }
+                        .accessibilityHint(job.title)
+                        .disabled(job.isCancelling)
+                }
+            }
+            if let file = job.activeFile {
+                let hasSize = file.size > 0 && !file.sizeIsEstimated
+                if hasSize {
+                    let fraction = Double(file.done) / Double(file.size)
+                    ThinBar(value: fraction, height: 3)
+                        .accessibilityLabel("Current item progress")
+                        .accessibilityValue(fraction.formatted(.percent))
+                }
+                HStack(spacing: 4) {
+                    Text(hasSize ? "\(formatBytes(file.done)) / \(formatBytes(file.size))" : formatBytes(file.done))
+                    Spacer(minLength: 0)
+                    if job.activeFileSpeed > 1 {
+                        Text("\(formatBytes(Int64(job.activeFileSpeed)))/s")
+                    }
+                }
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+            }
+        }
+    }
 }
 
 private struct ThinBar: View {
@@ -342,7 +541,7 @@ private struct TransferJobView: View {
     private var isCancelledOnly: Bool { job.isFinished && job.wasCancelled && failed == 0 }
 
     private var failed: Int { job.failedFiles.count }
-    private var doneCount: Int { job.files.filter { $0.state == .done }.count }
+    private var doneCount: Int { job.doneCount }
 
     /// Failed, running, the last two finished and the next three waiting items, in their own order.
     private var visibleFiles: [TransferFile] {
@@ -359,7 +558,7 @@ private struct TransferJobView: View {
     }
 
     private var timeLeft: String {
-        guard job.speed > 1, job.totalBytes > job.doneBytes, !hasIncompleteByteTotal else { return "" }
+        guard job.speed > 1, job.totalBytes > job.doneBytes, !job.hasIncompleteByteTotal else { return "" }
         let seconds = Double(job.totalBytes - job.doneBytes) / job.speed
         if seconds < 60 { return "<1 min" }
         let minutes = Int((seconds / 60).rounded())
@@ -387,11 +586,12 @@ private struct TransferJobView: View {
                             .foregroundStyle(.secondary)
                             .help("Dismiss")
                     }
-                } else {
+                } else if job.canCancel {
                     Button { manager.cancel(job) } label: { Image(systemName: "xmark") }
                         .buttonStyle(.plain)
                         .foregroundStyle(.secondary)
                         .help("Cancel")
+                        .disabled(job.isCancelling)
                 }
             }
             if !job.isFinished {
@@ -459,14 +659,8 @@ private struct TransferJobView: View {
         }
         guard job.totalBytes > 0 else { return job.files.count == 1 ? "Preparing…" : files }
         let done = job.doneBytes > 0 ? formatBytes(job.doneBytes) : "0 B"
-        let bytes = hasIncompleteByteTotal ? "\(done) transferred" : "\(done) of \(formatBytes(job.totalBytes))"
+        let bytes = job.hasIncompleteByteTotal ? "\(done) transferred" : "\(done) of \(formatBytes(job.totalBytes))"
         return job.files.count == 1 ? bytes : "\(files) · \(bytes)"
-    }
-
-    private var hasIncompleteByteTotal: Bool {
-        job.files.contains { file in
-            (file.state == .waiting && file.size == 0) || (file.state == .active && file.sizeIsEstimated)
-        }
     }
 }
 

@@ -612,8 +612,11 @@ extension AppModel {
     }
 
     func runOptimize(_ urls: [URL], options: OptimizeOptions) {
-        let job = TransferJob(title: urls.count == 1 ? "Optimizing \(urls[0].lastPathComponent)" : "Optimizing \(urls.count) images")
-        transfers.jobs.append(job)
+        let job = TransferJob(
+            title: urls.count == 1 ? "Optimizing \(urls[0].lastPathComponent)" : "Optimizing \(urls.count) images",
+            canCancel: false
+        )
+        transfers.enqueue(job)
         Task {
             var done: [OptimizedItem] = []
             var errors: [String] = []

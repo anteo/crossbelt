@@ -159,8 +159,35 @@ final class AppModel {
         didSet { if showGoTo != oldValue { goToSession = UUID() } }
     }
     @ObservationIgnored private(set) var goToSession = UUID()
-    /// The list of running and failed transfers, opened from the toolbar indicator.
+    /// The detailed list of running and failed transfers.
     var showTransfers = false
+    private var prefersSidebarTransfers = UserDefaults.standard.bool(forKey: "transfersInSidebar")
+
+    var showsSidebarTransfers: Bool {
+        guard !showTransfers, sidebarVisibility != .detailOnly else { return false }
+        let jobs = transfers.visibleJobs
+        if prefersSidebarTransfers { return jobs.contains { !$0.isFinished || !$0.failedFiles.isEmpty } }
+        // Trash, archives and other background actions report progress without opening the detailed window.
+        return jobs.contains { $0.itemCount == 0 && !$0.isFinished }
+    }
+
+    var showsToolbarTransfers: Bool {
+        transfers.hasFailed || (transfers.hasVisibleActive && !showTransfers && !showsSidebarTransfers)
+    }
+
+    func moveTransfersToSidebar() {
+        prefersSidebarTransfers = true
+        UserDefaults.standard.set(true, forKey: "transfersInSidebar")
+        sidebarVisibility = .all
+        showTransfers = false
+    }
+
+    func expandSidebarTransfers() {
+        prefersSidebarTransfers = false
+        UserDefaults.standard.set(false, forKey: "transfersInSidebar")
+        showTransfers = true
+    }
+
     func openGoTo() {
         showPalette = false
         showSearchOptions = false
@@ -358,7 +385,10 @@ final class AppModel {
         self.fileSystems = fileSystems
         groups = [PaneGroup(fileSystems: fileSystems), PaneGroup(fileSystems: fileSystems)]
         transfers = TransferManager(fileSystems: fileSystems)
-        transfers.onStart = { [weak self] in self?.showTransfers = true }
+        transfers.onShowDetails = { [weak self] in
+            guard let self, !self.prefersSidebarTransfers else { return }
+            self.showTransfers = true
+        }
         transfers.onFinished = { [weak self] folders in self?.refresh(in: folders) }
         transfers.onError = { [weak self] message in self?.alert = message }
         transfers.onCompleted = { [weak self] move, records, batch in self?.recordTransferUndo(move: move, records: records, batch: batch) }
@@ -887,18 +917,13 @@ final class AppModel {
         }
         let updateSelection = pane?.selectionAfterRemoving(urls)
         // Off the main thread: on a network disk trashItem can take a while before it fails, which showed the spinning wheel.
-        // The toolbar progress ring only shows up when it takes longer than a moment, so quick trashing causes no flicker.
         let job = TransferJob(title: "Moving to Trash")
         let control = job.control
+        transfers.enqueue(job)
         Task {
-            let shower = Task {
-                try? await Task.sleep(for: .milliseconds(400))
-                if !Task.isCancelled { transfers.jobs.append(job) }
-            }
             let r = await Task.detached(priority: .userInitiated) { [fileSystems] in
                 await Self.trashAll(urls, using: fileSystems, control: control)
             }.value
-            shower.cancel()
             job.wasCancelled = control.cancelled
             job.isFinished = true
             finishTrash(failed: r.failed, noTrash: job.wasCancelled ? [] : r.noTrash, moved: r.moved,
@@ -1014,7 +1039,7 @@ final class AppModel {
         guard let request = confirmed ?? pendingDelete, !request.items.isEmpty else { return }
         let items = request.items
         pendingDelete = nil
-        // Runs in the background and shows in the toolbar progress ring like a copy.
+        // Runs in the background and reports progress like a copy.
         let job = TransferJob(title: items.count == 1 ? "Deleting \(items[0].url.lastPathComponent)" : "Deleting \(items.count) items")
         let worker = Task {
             var failed: [String] = []
@@ -1035,7 +1060,7 @@ final class AppModel {
             return failed
         }
         job.worker = worker
-        transfers.jobs.append(job)
+        transfers.enqueue(job)
         Task {
             let failed = await worker.value
             job.worker = nil

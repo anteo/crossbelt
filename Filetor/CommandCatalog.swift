@@ -338,7 +338,7 @@ struct AppCommand: Identifiable {
               toolbar: .init("info", "info.circle"), state: { $0.app.showInfo },
               displayTitle: { $0.app.showInfo ? "Hide Info Panel" : "Show Info Panel" }, run: { $0.app.showInfo.toggle() }),
         .init(id: "transfers", title: "Transfers", section: .view, menu: .view, group: 1,
-              isEnabled: { $0.app.transfers.showsIndicator }, state: { $0.app.showTransfers }, run: { $0.app.showTransfers.toggle() }),
+              isEnabled: { $0.app.transfers.canShowDetails }, state: { $0.app.showTransfers }, run: { $0.app.showTransfers.toggle() }),
         .init(id: "reload", title: "Reload", section: .view, shortcuts: [.init("r", [.command, .option])], menu: .view, group: 2,
               toolbar: .init("reload", "arrow.clockwise"), run: { $0.app.reloadActivePane() }),
         .init(id: "sortBy", title: "Sort by", section: .view, menu: .view, group: 2, inPalette: false,

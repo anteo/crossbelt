@@ -101,9 +101,14 @@ private actor GatedUploadProvider: FileSystemProvider {
 
     app.transfers.start(items: [(src: source, dstDir: destination)], move: false)
     let job = try #require(app.transfers.jobs.first)
-    #expect(app.showTransfers)
-    app.showTransfers = false
+    #expect(!job.showsProgress)
+    #expect(!app.showTransfers && !app.showsSidebarTransfers && !app.showsToolbarTransfers)
     for await _ in started.stream {}
+
+    let displayed = try await waitForPane { job.showsProgress }
+    try #require(displayed)
+    #expect(app.showTransfers || app.showsSidebarTransfers || app.showsToolbarTransfers)
+    app.showTransfers = false
 
     let reported = try await waitForPane { job.doneBytes > 0 }
     try #require(reported)
