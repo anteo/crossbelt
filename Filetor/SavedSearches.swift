@@ -565,8 +565,9 @@ struct SavedSearchSheet: View {
                     .accessibilityValue(Text(folderTitle(draft.folder)))
                     .help(draft.folder.isEmpty ? L10n.text("This Mac") : draft.folder)
                     if !draft.folder.isEmpty {
-                        Toggle(L10n.text("Include subfolders"), isOn: Binding(get: { draft.includesSubfolders }, set: { draft.recursive = $0 }))
+                        Toggle(L10n.text("Subfolders"), isOn: Binding(get: { draft.includesSubfolders }, set: { draft.recursive = $0 }))
                             .fixedSize(horizontal: true, vertical: false)
+                            .accessibilityLabel(L10n.text("Include subfolders"))
                     }
                     SearchContentsToggle(searchContents: $draft.searchContents)
                 }

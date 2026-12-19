@@ -207,7 +207,7 @@ struct AppCommand: Identifiable {
         .init(id: "newFile", title: L10n.text("New File"), section: .files, shortcuts: [.init("n", [.command, .shift, .option])],
               menu: .file, toolbar: .init("newFile", "doc.badge.plus"), requirement: .destination(.createFile), run: { $0.app.newFile() }),
         .init(id: "projectFolder", title: L10n.text("New Project Folder…"), section: .files, menu: .file,
-              toolbar: .init("projectFolder", "folder.badge.gearshape", title: L10n.text("New Project Folder")),
+              toolbar: .init("projectFolder", "folder.badge.gearshape", title: L10n.text("Project Folder")),
               requirement: .destination(.createDirectory, local: true), run: { $0.app.openProjectFolder() }),
         .init(id: "newTab", title: L10n.text("New Tab"), section: .window, shortcuts: [.init("t")], menu: .file,
               toolbar: .init("newTab", "plus"), run: { $0.app.newTab(in: $0.pane) }),
@@ -312,7 +312,7 @@ struct AppCommand: Identifiable {
         .init(id: "duplicate", title: L10n.text("Duplicate"), section: .files, shortcuts: [.init("d")], menu: .edit, group: 1,
               toolbar: .init("duplicate", "plus.square.on.square"), requirement: .duplicate, run: { $0.app.duplicate($0.urls) }),
         .init(id: "trash", title: L10n.text("Move to Trash"), section: .files, shortcuts: [.init(.delete)], menu: .edit, group: 2,
-              toolbar: .init("trash", "trash"), isEnabled: { c in
+              toolbar: .init("trash", "trash", title: L10n.text("Trash")), isEnabled: { c in
             PaneCommandRequirement.selection(.trash).allows(c.app, in: c.pane, items: c.selection) ||
                 c.pane.fileSystems.canDeleteWithoutTrash(c.urls)
         }, displayTitle: { c in
@@ -330,7 +330,8 @@ struct AppCommand: Identifiable {
               toolbar: .init("dual", "rectangle.split.2x1"), state: { $0.app.dual },
               displayTitle: { $0.app.dual ? L10n.text("Show One Pane") : L10n.text("Show Two Panes") }, run: { $0.app.dual.toggle() }),
         .init(id: "swap", title: L10n.text("Swap Panes"), section: .view, menu: .view, group: 1,
-              toolbar: .init("swap", "arrow.left.arrow.right"), isEnabled: { $0.app.dual }, run: { $0.app.swapPanes() }),
+              toolbar: .init("swap", "arrow.left.arrow.right", title: L10n.text("Swap Panes (toolbar)")),
+              isEnabled: { $0.app.dual }, run: { $0.app.swapPanes() }),
         .init(id: "sidebar", title: L10n.text("Sidebar"), section: .view, menu: .view, group: 1,
               state: { $0.app.sidebarVisibility != .detailOnly },
               displayTitle: { $0.app.sidebarVisibility == .detailOnly ? L10n.text("Show Sidebar") : L10n.text("Hide Sidebar") }, run: {

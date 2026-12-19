@@ -308,7 +308,9 @@ struct SettingsSheet: View {
                             .font(.system(size: 13 * s))
                             .foregroundStyle(on ? Color.white : Color.filetor)
                             .frame(width: 20)
-                        Text(p.title).foregroundStyle(on ? Color.white : Color.primary)
+                        Text(p == .shortcuts ? L10n.text("Shortcuts (settings sidebar)") : p.title)
+                            .lineLimit(1)
+                            .foregroundStyle(on ? Color.white : Color.primary)
                         Spacer(minLength: 0)
                     }
                     .padding(.horizontal, 10)
@@ -317,6 +319,7 @@ struct SettingsSheet: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(p.title)
             }
             Spacer(minLength: 0)
         }

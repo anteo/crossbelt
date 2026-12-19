@@ -358,7 +358,7 @@ struct CustomToolbar: View {
 
     private var sidebarButton: some View {
         let command = CommandCatalog["sidebar"]
-        return toolbarButton(command.title, symbol: "sidebar.left", tip: command.title(in: commandContext),
+        return toolbarButton(L10n.text("Sidebar (toolbar)"), symbol: "sidebar.left", tip: command.title(in: commandContext),
                              isOn: command.state?(commandContext) == true) {
             command.perform(in: commandContext)
         }

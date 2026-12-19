@@ -265,6 +265,33 @@ struct ConflictSheet: View {
         }
     }
 
+    private var applyToAllToggle: some View {
+        Toggle(L10n.text("Apply to all"), isOn: $applyToAll)
+            .fixedSize(horizontal: true, vertical: false)
+    }
+
+    private var stopButton: some View {
+        Button(L10n.text("Stop")) { manager.answer(request, choice: .stop, applyToAll: false) }
+            .keyboardShortcut(.cancelAction)
+            .fixedSize(horizontal: true, vertical: false)
+    }
+
+    private var conflictActions: some View {
+        let info = request.info
+        return HStack {
+            Button(L10n.text("Skip")) { manager.answer(request, choice: .skip, applyToAll: applyToAll) }
+            Button(L10n.text("Keep Both")) { manager.answer(request, choice: .keepBoth, applyToAll: applyToAll) }
+            if info.srcIsDir && info.dstIsDir {
+                Button(L10n.text("Merge")) { manager.answer(request, choice: .merge, applyToAll: applyToAll) }
+            }
+            if info.canReplace {
+                Button(L10n.text("Replace")) { manager.answer(request, choice: .replace, applyToAll: applyToAll) }
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+        .fixedSize(horizontal: true, vertical: false)
+    }
+
     var body: some View {
         let i = request.info
         VStack(alignment: .leading, spacing: 12) {
@@ -282,25 +309,25 @@ struct ConflictSheet: View {
             }
 
             Divider()
-            HStack {
-                Button(L10n.text("Stop")) { manager.answer(request, choice: .stop, applyToAll: false) }
-                    .keyboardShortcut(.cancelAction)
-                Toggle(L10n.text("Apply to all"), isOn: $applyToAll)
-                    .fixedSize(horizontal: true, vertical: false)
-                Spacer(minLength: 12)
-                Button(L10n.text("Skip")) { manager.answer(request, choice: .skip, applyToAll: applyToAll) }
-                Button(L10n.text("Keep Both")) { manager.answer(request, choice: .keepBoth, applyToAll: applyToAll) }
-                if i.srcIsDir && i.dstIsDir {
-                    Button(L10n.text("Merge")) { manager.answer(request, choice: .merge, applyToAll: applyToAll) }
+            ViewThatFits(in: .horizontal) {
+                HStack {
+                    stopButton
+                    applyToAllToggle
+                    Spacer(minLength: 12)
+                    conflictActions
                 }
-                if i.canReplace {
-                    Button(L10n.text("Replace")) { manager.answer(request, choice: .replace, applyToAll: applyToAll) }
-                        .keyboardShortcut(.defaultAction)
+                VStack(alignment: .leading, spacing: 10) {
+                    applyToAllToggle
+                    HStack {
+                        stopButton
+                        Spacer(minLength: 12)
+                        conflictActions
+                    }
                 }
             }
         }
         .padding(20)
-        .frame(width: 520)
+        .frame(width: 600)
         .interactiveDismissDisabled()
     }
 }

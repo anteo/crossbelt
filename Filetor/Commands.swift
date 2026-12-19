@@ -397,7 +397,7 @@ struct SyncContent: View {
             path.frame(maxWidth: .infinity, alignment: .leading)
             ls.frame(width: 70 * s, alignment: .trailing)
             ld.frame(width: 110 * s, alignment: .leading)
-            act.frame(width: 64 * s)
+            act.frame(width: 88 * s)
             rs.frame(width: 70 * s, alignment: .trailing)
             rd.frame(width: 110 * s, alignment: .leading)
         }

@@ -1696,7 +1696,7 @@
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Применить ко всем"
+            "value": "Для всех"
           }
         }
       }
@@ -1828,7 +1828,7 @@
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Назад и вперёд"
+            "value": "Назад/вперёд"
           }
         }
       }
@@ -2763,7 +2763,7 @@
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Преобразование изображений (%@)"
+            "value": "Конвертация изображений (%@)"
           }
         }
       }
@@ -6739,6 +6739,17 @@
         }
       }
     },
+    "Project Folder": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Папка проекта"
+          }
+        }
+      }
+    },
     "Protocol": {
       "extractionState": "manual",
       "localizations": {
@@ -8103,6 +8114,23 @@
         }
       }
     },
+    "Shortcuts (settings sidebar)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shortcuts"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сочетания"
+          }
+        }
+      }
+    },
     "Shortcuts for %@": {
       "extractionState": "manual",
       "localizations": {
@@ -8286,6 +8314,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Боковая панель"
+          }
+        }
+      }
+    },
+    "Sidebar (toolbar)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sidebar"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Боковая"
           }
         }
       }
@@ -8598,6 +8643,17 @@
         }
       }
     },
+    "Subfolders": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Подпапки"
+          }
+        }
+      }
+    },
     "Suggested Searches": {
       "extractionState": "manual",
       "localizations": {
@@ -8616,6 +8672,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Поменять панели местами"
+          }
+        }
+      }
+    },
+    "Swap Panes (toolbar)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Swap Panes"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Обмен"
           }
         }
       }
