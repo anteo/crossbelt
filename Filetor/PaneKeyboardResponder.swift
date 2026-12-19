@@ -51,6 +51,12 @@ struct PaneKeyboardResponder: NSViewRepresentable {
             return true
         }
 
+        override func resignFirstResponder() -> Bool {
+            guard super.resignFirstResponder() else { return false }
+            fileCommands.clearQuickFind()
+            return true
+        }
+
         override func keyDown(with event: NSEvent) {
             if paneFocus.handleShortcut(event) { return }
             if fileCommands.handleKey(event) { return }

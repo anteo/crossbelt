@@ -530,6 +530,7 @@ final class AppModel {
     }
 
     func focusContent(of pane: PaneModel) {
+        if pane.quickFileFind != nil { pane.quickFileFind = nil }
         activate(pane)
         if canFocusContent(of: pane) { pane.contentFocusRequest += 1 }
     }

@@ -85,6 +85,26 @@ struct FileListView: View {
                 }
             }
         }
+        .overlay(alignment: .bottomTrailing) {
+            if let find = pane.quickFileFind {
+                HStack(spacing: 4) {
+                    Image(systemName: "magnifyingglass")
+                        .foregroundStyle(.secondary)
+                        .accessibilityLabel("Quick search")
+                    Text(find.text).lineLimit(1).truncationMode(.head)
+                    Text("(\(find.matches.count) found)")
+                        .foregroundStyle(.secondary)
+                        .fixedSize()
+                }
+                .accessibilityElement(children: .combine)
+                .font(.system(size: 12 * scale))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+                .padding(8)
+                .allowsHitTesting(false)
+            }
+        }
     }
 
     @ViewBuilder

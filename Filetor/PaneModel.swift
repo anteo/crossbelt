@@ -18,7 +18,11 @@ final class PaneModel: Identifiable {
     var errorMessage: String? { folder.error }
     var isAwaitingFolder: Bool { folder.signature == nil && folder.error == nil }
     var isOpening: Bool { isAwaitingFolder && folder.showsProgress }
-    private(set) var navigationGeneration = 0
+    private(set) var navigationGeneration = 0 {
+        didSet {
+            quickFileFind = nil
+        }
+    }
     private var selectedURLs = Set<URL>()
     @ObservationIgnored private var selectionRevision = 0
     private struct TransferSelection {
@@ -30,6 +34,7 @@ final class PaneModel: Identifiable {
     var selection: Set<URL> {
         get { selectedURLs }
         set {
+            quickFileFind = nil
             selectionRevision &+= 1
             transferSelection = nil
             selectedURLs = newValue
@@ -166,6 +171,7 @@ final class PaneModel: Identifiable {
 
     private func filterChanged() {
         guard !updatingSearch else { return }
+        quickFileFind = nil
         let wasInterpreted = usesInterpretedSearch
         if wasInterpreted { searchCriteria = SavedSearch() }
         usesInterpretedSearch = false
@@ -252,6 +258,7 @@ final class PaneModel: Identifiable {
     var viewMode = 0 {
         didSet { if viewMode != oldValue { resetFileViewState() } }
     }
+    var quickFileFind: QuickFileFind?
     var browsingDirectory: URL { viewMode == 2 ? columns.directory(at: currentURL) : currentURL }
 
     var fileDirectory: URL? {
@@ -401,6 +408,7 @@ final class PaneModel: Identifiable {
     }
 
     private func resetFileViewState() {
+        quickFileFind = nil
         columns.reset()
         iconSelectionCursor.reset()
         renameSelection = nil
@@ -525,15 +533,25 @@ final class PaneModel: Identifiable {
         enclosingFolderSelection = url
     }
 
-    private func revealNavigationTarget(_ url: URL) {
+    func revealKeyboardSelection(_ url: URL) {
         if viewMode == 1 { iconSelectionCursor.reset(to: url) }
         if viewMode == 2 {
-            columns.trimBranch(after: 0)
-            columns.activeColumn = 0
-            columns.picked[0] = url
+            if fileContent == .folder {
+                let column = columns.activeColumn
+                if columns.picked[column] != url { columns.trimBranch(after: column) }
+                columns.picked[column] = url
+            }
             columns.selectionCursor.reset(to: url)
         }
         reveal(url)
+    }
+
+    private func revealNavigationTarget(_ url: URL) {
+        if viewMode == 2 {
+            columns.trimBranch(after: 0)
+            columns.activeColumn = 0
+        }
+        revealKeyboardSelection(url)
     }
 
     func selectionAfterRemoving(_ urls: Set<URL>) -> ((Set<URL>) -> Void)? {

@@ -47,7 +47,27 @@ enum PaneCommandRequirement {
 @MainActor protocol FilePaneCommandTarget {
     var app: AppModel { get }
     var pane: PaneModel { get }
+    var keyboardItems: [FileItem] { get }
     func setFileSelection(_ urls: Set<URL>)
+}
+
+extension FilePaneCommandTarget {
+    var keyboardItems: [FileItem] { pane.visibleFiles() }
+}
+
+struct QuickFileFind {
+    let text: String
+    let matches: [URL]
+    let typedAt: TimeInterval
+
+    init(text: String, items: [FileItem], typedAt: TimeInterval) {
+        self.text = text
+        self.typedAt = typedAt
+        let prefixes = items.filter {
+            $0.name.range(of: text, options: [.anchored, .caseInsensitive, .diacriticInsensitive]) != nil
+        }
+        matches = (prefixes.isEmpty ? items.filter { SavedSearch.contains(text, in: $0.name) } : prefixes).map(\.url)
+    }
 }
 
 @MainActor
@@ -96,9 +116,71 @@ final class FilePaneCommands: NSObject, QLPreviewPanelDataSource, QLPreviewPanel
     }
 
     func handleKey(_ event: NSEvent) -> Bool {
+        if let target = target?(), target.app.canFocusContent(of: target.pane),
+           handleQuickFindKey(event, target: target) { return true }
         guard let command = CommandCatalog.command(for: event, scope: .pane),
               !command.isPaneFocusCommand else { return false }
         return perform(command.id)
+    }
+
+    func clearQuickFind() {
+        if let pane = target?()?.pane, pane.quickFileFind != nil { pane.quickFileFind = nil }
+    }
+
+    private func handleQuickFindKey(_ event: NSEvent, target: any FilePaneCommandTarget) -> Bool {
+        let pane = target.pane
+        guard pane.fileContent == .folder, pane.currentSearch.isEmpty, pane.searchText.isEmpty, !pane.isRenaming,
+              event.modifierFlags.intersection([.command, .option, .control]).isEmpty else {
+            clearQuickFind()
+            return false
+        }
+        let current = pane.quickFileFind
+        if let current, !event.modifierFlags.contains(.shift) {
+            switch event.keyCode {
+            case 53:
+                pane.quickFileFind = nil
+                return true
+            case 36, 76:
+                pane.quickFileFind = nil
+                if pane.selection.contains(where: current.matches.contains) { perform("open") }
+                return true
+            case 51:
+                let shortened = String(current.text.dropLast())
+                updateQuickFind(shortened, typedAt: event.timestamp, target: target)
+                return true
+            case 125, 126:
+                let index = current.matches.firstIndex(where: pane.selection.contains)
+                let movement = PaneNavigationKey.Movement.offset(event.keyCode == 125 ? 1 : -1)
+                if let next = movement.destination(from: index, count: current.matches.count) {
+                    pane.revealKeyboardSelection(current.matches[next])
+                    pane.quickFileFind = current
+                }
+                return true
+            default:
+                break
+            }
+        }
+
+        // A pause starts a new prefix on the next typed character. The last match remains available to open.
+        let prefix = current.flatMap { event.timestamp - $0.typedAt <= 1.2 ? $0.text : nil } ?? ""
+        guard let characters = event.characters, !characters.isEmpty,
+              !prefix.isEmpty || !characters.trimmingCharacters(in: .whitespaces).isEmpty,
+              characters.unicodeScalars.allSatisfy({
+                  !CharacterSet.controlCharacters.contains($0) && $0.properties.generalCategory != .privateUse
+              }) else {
+            clearQuickFind()
+            return false
+        }
+        updateQuickFind(prefix + characters, typedAt: event.timestamp, target: target)
+        return true
+    }
+
+    private func updateQuickFind(_ text: String, typedAt: TimeInterval, target: any FilePaneCommandTarget) {
+        let pane = target.pane
+        guard !text.isEmpty else { pane.quickFileFind = nil; return }
+        let result = QuickFileFind(text: text, items: target.keyboardItems, typedAt: typedAt)
+        if let first = result.matches.first { pane.revealKeyboardSelection(first) }
+        pane.quickFileFind = result
     }
 
     func canSendSelection(as type: NSPasteboard.PasteboardType?, returnType: NSPasteboard.PasteboardType?) -> Bool {

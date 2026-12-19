@@ -626,6 +626,19 @@ private final class PaneBackgroundRows: NSObject, NSTableViewDataSource, NSTable
     #expect(!pane.searchSubfolders)
 }
 
+@Test @MainActor func quickFileFindPrefersPrefixesAndFallsBackToNameFragments() {
+    let root = URL(filePath: "/tmp", directoryHint: .isDirectory)
+    let names = ["Trip photos", "Phở Recipes", "Phone Notes"]
+    let files = names.map { name in
+        FileItem(reference: FileReference(root.appending(path: name)), isDirectory: false)
+    }
+
+    let prefix = QuickFileFind(text: "pho", items: files, typedAt: 0)
+    #expect(prefix.matches == [files[1].url, files[2].url])
+    let fragment = QuickFileFind(text: "notes", items: files, typedAt: 0)
+    #expect(fragment.matches == [files[2].url])
+}
+
 @Test @MainActor func searchContentsUsesTheTextInsteadOfTheFilename() async throws {
     let root = try temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: root) }

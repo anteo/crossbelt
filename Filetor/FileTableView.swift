@@ -303,6 +303,7 @@ struct FileTableView: NSViewRepresentable {
 
         var app: AppModel { parent.app }
         var pane: PaneModel { parent.pane }
+        var keyboardItems: [FileItem] { items }
         var isCurrent: Bool { pane.isCurrentFileView(parent.navigationGeneration, mode: 0) }
 
         func setFileSelection(_ urls: Set<URL>) { pane.selection = urls }
@@ -1129,6 +1130,17 @@ final class QLTableView: PaneTableView {
 
     override func draggingEnded(_ sender: NSDraggingInfo) {
         FilePaneDragCursor.shared.stop(in: self)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        fileCommands.clearQuickFind()
+        super.mouseDown(with: event)
+    }
+
+    override func resignFirstResponder() -> Bool {
+        guard super.resignFirstResponder() else { return false }
+        fileCommands.clearQuickFind()
+        return true
     }
 
     override func selectAll(_ sender: Any?) {
