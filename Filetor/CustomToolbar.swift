@@ -468,7 +468,7 @@ struct CustomToolbar: View {
         })
         let placeholder = pane.currentSearch.searchContents == true
             ? "Search file contents"
-            : (aiEnabled ? "Filter or ask AI" : "Filter selected pane")
+            : (aiEnabled ? "Search or ask AI" : "Search")
 
         return HStack(spacing: 4 * s) {
             TextField(placeholder, text: query)
