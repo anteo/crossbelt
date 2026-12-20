@@ -9,11 +9,10 @@ import libwebp
 
 /// Helpers that run outside the main actor (archives, folder sizes).
 nonisolated enum FileTools {
-    static func run(_ exe: String, _ args: [String], cwd: URL? = nil) -> String? {
+    static func run(_ exe: String, _ args: [String]) -> String? {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: exe)
         p.arguments = args
-        p.currentDirectoryURL = cwd
         let pipe = Pipe()
         p.standardError = pipe
         p.standardOutput = FileHandle.nullDevice
@@ -44,59 +43,9 @@ nonisolated enum FileTools {
         return candidate
     }
 
-    static func compress(_ urls: [URL], in dir: URL) -> String? {
-        guard let first = urls.first else { return nil }
-        if urls.count == 1 {
-            let dest = unique(dir.appending(path: first.lastPathComponent + ".zip"))
-            return run("/usr/bin/ditto", ["-c", "-k", "--sequesterRsrc", "--keepParent", first.path, dest.path])
-        }
-        let dest = unique(dir.appending(path: "Archive.zip"))
-        return run("/usr/bin/zip", ["-r", "-y", dest.path] + urls.map(\.lastPathComponent), cwd: dir)
-    }
-
-    static let archiveExtensions: Set<String> = ["zip", "tar", "gz", "tgz", "bz2", "tbz", "tbz2", "xz", "txz"]
-
-    static func isArchive(_ url: URL) -> Bool {
-        archiveExtensions.contains(url.pathExtension.lowercased())
-    }
-
-    static func decompress(_ urls: [URL], in dir: URL) -> String? {
-        let urls = urls.filter(isArchive)
-        if urls.isEmpty { return L10n.text("Select one or more archives (zip, tar, gz, bz2, xz).") }
-        var errors: [String] = []
-        for url in urls {
-            let dest = unique(dir.appending(path: url.deletingPathExtension().lastPathComponent))
-            do { try FileManager.default.createDirectory(at: dest, withIntermediateDirectories: false) }
-            catch { errors.append("\(url.lastPathComponent): \(error.localizedDescription)"); continue }
-            let err: String?
-            if url.pathExtension.lowercased() == "zip" {
-                err = run("/usr/bin/ditto", ["-x", "-k", url.path, dest.path])
-            } else {
-                err = run("/usr/bin/tar", ["-xf", url.path, "-C", dest.path])
-            }
-            if let err { errors.append("\(url.lastPathComponent): \(err)") }
-        }
-        return errors.isEmpty ? nil : errors.joined(separator: "\n")
-    }
-
-    // MARK: Images (through the built-in sips tool)
-
     static func isImage(_ url: URL) -> Bool {
         guard let type = UTType(filenameExtension: url.pathExtension) else { return false }
         return type.conforms(to: .image)
-    }
-
-    /// Rotates images in place (90 = right, 270 = left), like Finder.
-    static func rotate(_ urls: [URL], degrees: Int) -> String? {
-        let images = urls.filter(isImage)
-        if images.isEmpty { return L10n.text("Select one or more image files.") }
-        var errors: [String] = []
-        for url in images {
-            if let err = run("/usr/bin/sips", ["-r", String(degrees), url.path]) {
-                errors.append("\(url.lastPathComponent): \(err)")
-            }
-        }
-        return errors.isEmpty ? nil : errors.joined(separator: "\n")
     }
 
     #if canImport(libwebp)

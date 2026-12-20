@@ -8692,17 +8692,6 @@
         }
       }
     },
-    "Select one or more archives (zip, tar, gz, bz2, xz)." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Выберите архивы (zip, tar, gz, bz2, xz)."
-          }
-        }
-      }
-    },
     "Select one or more image files." : {
       "extractionState" : "manual",
       "localizations" : {

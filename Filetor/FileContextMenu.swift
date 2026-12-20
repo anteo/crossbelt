@@ -24,8 +24,8 @@ enum FileContextMenu {
             addGroup([tags(in: context)], to: menu)
         }
 
-        addGroup(actions(["compress", "decompress", "archiveProject"], in: context), to: menu)
-        addGroup(actions(["rotateLeft", "rotateRight", "optimize", "stripMeta"], in: context), to: menu)
+        addGroup(actions(["archiveProject"], in: context), to: menu)
+        addGroup(actions(["optimize", "stripMeta"], in: context), to: menu)
 
         addGroup(actions(["copyPath", "touch", "getInfo", "calculateFolderSizes"], in: context)
                  + [share(in: context)].compactMap { $0 }

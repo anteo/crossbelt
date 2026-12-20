@@ -195,18 +195,12 @@ final class ExternalToolStore {
 }
 
 extension ExternalTool {
+    private var filePreset: ExternalFileToolPreset? {
+        kind == .script ? ExternalFileToolPreset(rawValue: id.uuidString) : nil
+    }
+
     func canRun(in context: CommandContext) -> Bool {
-        guard isConfigured, context.dropStack == nil else { return false }
-        let items = context.items
-        let extensions = allowedExtensions
-        let mimeTypes = allowedMIMETypes
-        if !extensions.isEmpty || !mimeTypes.isEmpty {
-            guard !items.isEmpty, !items.contains(where: \.isDirectory) else { return false }
-            let selectedExtensions = Set(items.map { $0.url.pathExtension.lowercased() })
-            guard selectedExtensions.allSatisfy({ extensionName in
-                extensions.contains(extensionName) || Self.matchesMIMEType(of: extensionName, against: mimeTypes)
-            }) else { return false }
-        }
+        guard let items = runnableItems(in: context) else { return false }
         switch kind {
         case .application:
             return !items.isEmpty && items.allSatisfy {
@@ -215,6 +209,28 @@ extension ExternalTool {
         case .script:
             return scriptRuns(in: context, items: items) != nil
         }
+    }
+
+    private func runnableItems(in context: CommandContext) -> [FileItem]? {
+        guard isConfigured, context.dropStack == nil else { return nil }
+        let items = context.items
+        let preset = filePreset
+        if let preset {
+            guard items.allSatisfy({ $0.url.isFileURL }),
+                  preset.requirement.allows(context.app, in: context.pane, items: items) else { return nil }
+        }
+
+        let extensions = allowedExtensions
+        let mimeTypes = allowedMIMETypes
+        guard !extensions.isEmpty || !mimeTypes.isEmpty else { return items }
+        let files = items.filter { !$0.isDirectory }
+        let matchingExtensions = Set(files.map { $0.url.pathExtension.lowercased() }).filter {
+            extensions.contains($0) || Self.matchesMIMEType(of: $0, against: mimeTypes)
+        }
+        let matches = files.filter { matchingExtensions.contains($0.url.pathExtension.lowercased()) }
+        // The migrated tools can act on the matching files within a mixed selection.
+        guard !matches.isEmpty, preset != nil || matches.count == items.count else { return nil }
+        return matches
     }
 
     private static func matchesMIMEType(of extensionName: String, against filters: Set<String>) -> Bool {
@@ -228,8 +244,8 @@ extension ExternalTool {
     }
 
     func run(in context: CommandContext) {
+        guard let items = runnableItems(in: context) else { return }
         let app = context.app
-        let items = context.items
         if kind == .application, let application {
             Task {
                 do {
@@ -248,6 +264,7 @@ extension ExternalTool {
         } else if let execution = scriptRuns(in: context, items: items, helpers: ExternalToolStore.shared.scriptHelpers) {
             Task {
                 let result = await Task.detached(priority: .userInitiated) { execution.run() }.value
+                if filePreset != nil { app.refresh() }
                 if showOutput || result.failed {
                     app.externalToolOutputs.append(ExternalToolOutput(title: name, text: result.text))
                 }

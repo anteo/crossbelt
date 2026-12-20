@@ -462,19 +462,10 @@ struct AppCommand: Identifiable {
             let removed = Set(c.dropStack ?? [])
             c.app.dropStack.removeAll { removed.contains($0) }
         }),
-        .init(id: "compress", title: L10n.text("Compress"), section: .tools, menu: .tools, group: 1,
-              toolbar: .init("compress", "arrow.down.right.and.arrow.up.left"), requirement: .archiveOutput(.createFile), run: { $0.app.compress($0.urls) }),
-        .init(id: "decompress", title: L10n.text("Decompress"), section: .tools, menu: .tools, group: 1,
-              toolbar: .init("decompress", "arrow.up.left.and.arrow.down.right"), requirement: .archiveOutput(.createDirectory),
-              isEnabled: { $0.urls.contains(where: FileTools.isArchive) }, run: { $0.app.decompress($0.urls) }),
         .init(id: "archiveProject", title: L10n.text("Archive Project…"), section: .tools, menu: .tools, group: 1,
               requirement: .localSelection, isEnabled: { $0.items.count == 1 && $0.items.first?.isDirectory == true }, run: {
             $0.app.archiveFolder = $0.items.first?.url
         }),
-        .init(id: "rotateLeft", title: L10n.text("Rotate Left"), section: .tools, menu: .tools, group: 2,
-              requirement: .localSelection, isEnabled: image, run: { $0.app.rotateImages($0.urls, degrees: 270) }),
-        .init(id: "rotateRight", title: L10n.text("Rotate Right"), section: .tools, menu: .tools, group: 2,
-              requirement: .localSelection, isEnabled: image, run: { $0.app.rotateImages($0.urls, degrees: 90) }),
         .init(id: "optimize", title: L10n.text("Optimize Images…"), section: .tools, menu: .tools, group: 2,
               toolbar: .init("optimize", "photo", title: L10n.text("Optimize")), requirement: .localSelection,
               isEnabled: image, run: { $0.app.optimizeImages($0.urls) }),

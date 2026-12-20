@@ -199,3 +199,83 @@ import UniformTypeIdentifiers
     renamed.script = versionThree.script
     #expect(nextLaunch.items == [renamed, edited, added])
 }
+
+@Test @MainActor func legacyPresetsKeepDeletedToolsAndRecognizeUneditedScripts() throws {
+    let suite = "ExternalToolTests.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+
+    var untouched = ExternalFileToolPreset.rotateLeft.preset.tool
+    untouched.script = #"/usr/bin/sips -r 270 "$1" >/dev/null"#
+    untouched.name = "My rotation"
+    var edited = ExternalFileToolPreset.rotateRight.preset.tool
+    edited.script = "print my-rotation"
+    try defaults.set(JSONEncoder().encode([edited, untouched]), forKey: "externalTools.v1")
+    defaults.set(true, forKey: "externalTools.fileToolPresetsAdded")
+
+    var revised = ExternalFileToolPreset.rotateLeft.preset.tool
+    revised.script = "print revised"
+    let store = ExternalToolStore(defaults: defaults)
+    store.preparePresets([
+        ExternalToolPreset(tool: revised, revision: 2),
+        ExternalToolPreset(tool: ExternalFileToolPreset.rotateRight.preset.tool, revision: 2),
+        ExternalFileToolPreset.decompress.preset,
+    ])
+    untouched.script = revised.script
+    #expect(store.items == [edited, untouched])
+    #expect(ExternalToolStore(defaults: defaults).items == [edited, untouched])
+}
+
+@Test @MainActor func archivePresetsHandleBatchNamesAndExistingFolders() throws {
+    let directory = try temporaryDirectory()
+    let files = FileManager.default
+    defer { try? files.removeItem(at: directory) }
+    let names = ["- leading dash.txt", "two words.txt"]
+    let contents = Data("original".utf8)
+    let inputs = try names.map { name in
+        let url = directory.appending(path: name)
+        try contents.write(to: url)
+        return ExternalScript.Argument.value(url.path)
+    }
+    let existingArchive = directory.appending(path: "Archive.zip")
+    try contents.write(to: existingArchive)
+    let compressed = ExternalScript(directory: directory, body: ExternalFileToolPreset.compress.preset.script.text,
+                                    arguments: [inputs], helpers: ExternalToolStore.defaultScriptHelpers).run()
+    try #require(!compressed.failed, "\(compressed.text)")
+    #expect(try Data(contentsOf: existingArchive) == contents)
+
+    let archive = directory.appending(path: "Archive 2.zip")
+    let existingFolder = directory.appending(path: "Archive 2", directoryHint: .isDirectory)
+    try files.createDirectory(at: existingFolder, withIntermediateDirectories: false)
+    let decompressed = ExternalScript(directory: directory, body: ExternalFileToolPreset.decompress.preset.script.text,
+                                      arguments: [[.value(archive.path)]]).run()
+    try #require(!decompressed.failed, "\(decompressed.text)")
+    #expect(try files.contentsOfDirectory(atPath: existingFolder.path).isEmpty)
+    let extracted = directory.appending(path: "Archive 2 2", directoryHint: .isDirectory)
+    for name in names {
+        #expect(try Data(contentsOf: extracted.appending(path: name)) == contents)
+    }
+}
+
+@Test @MainActor func decompressUnwrapsMatchingRootFolder() throws {
+    let directory = try temporaryDirectory()
+    let files = FileManager.default
+    defer { try? files.removeItem(at: directory) }
+    let source = directory.appending(path: "source/refs", directoryHint: .isDirectory)
+    try files.createDirectory(at: source, withIntermediateDirectories: true)
+    let contents = Data("original".utf8)
+    try contents.write(to: source.appending(path: ".hidden"))
+    let compressed = ExternalScript(directory: directory, body: ExternalFileToolPreset.compress.preset.script.text,
+                                    arguments: [[.value(source.path)]], helpers: ExternalToolStore.defaultScriptHelpers).run()
+    try #require(!compressed.failed, "\(compressed.text)")
+
+    let archive = directory.appending(path: "refs.zip")
+    for folderName in ["refs", "refs 2"] {
+        let decompressed = ExternalScript(directory: directory, body: ExternalFileToolPreset.decompress.preset.script.text,
+                                          arguments: [[.value(archive.path)]]).run()
+        try #require(!decompressed.failed, "\(decompressed.text)")
+        let folder = directory.appending(path: folderName, directoryHint: .isDirectory)
+        #expect(try files.contentsOfDirectory(atPath: folder.path) == [".hidden"])
+        #expect(try Data(contentsOf: folder.appending(path: ".hidden")) == contents)
+    }
+}

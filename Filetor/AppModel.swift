@@ -737,26 +737,6 @@ final class AppModel {
         NSSharingService(named: .sendViaAirDrop)?.perform(withItems: Array(urls))
     }
 
-    func compress(_ urls: Set<URL>) {
-        guard let dir = active.fileWriteDirectory, dir.isFileURL, urls.allSatisfy(\.isFileURL) else { return }
-        let list = urls.sorted { $0.lastPathComponent < $1.lastPathComponent }
-        Task {
-            let err = await Task.detached { FileTools.compress(list, in: dir) }.value
-            refresh(in: [FileReference(dir)])
-            if let err { alert = err }
-        }
-    }
-
-    func decompress(_ urls: Set<URL>) {
-        guard let dir = active.fileWriteDirectory, dir.isFileURL, urls.allSatisfy(\.isFileURL) else { return }
-        let list = urls.sorted { $0.lastPathComponent < $1.lastPathComponent }
-        Task {
-            let err = await Task.detached { FileTools.decompress(list, in: dir) }.value
-            refresh(in: [FileReference(dir)])
-            if let err { alert = err }
-        }
-    }
-
     /// Opens Finder's Get Info window for the selection through the system "Show Info in Finder" service.
     func getInfo(_ urls: Set<URL>) {
         guard !urls.isEmpty, urls.allSatisfy(\.isFileURL) else { return }
@@ -765,16 +745,6 @@ final class AppModel {
         pb.writeObjects(urls.sorted { $0.path < $1.path } as [NSURL])
         if !NSPerformService("Finder/Show Info", pb) {
             alert = L10n.text("Could not open Get Info in Finder.")
-        }
-    }
-
-    func rotateImages(_ urls: Set<URL>, degrees: Int) {
-        guard urls.allSatisfy({ $0.isFileURL && fileSystems.allows(.write, at: $0) }) else { return }
-        let list = urls.sorted { $0.lastPathComponent < $1.lastPathComponent }
-        Task {
-            let err = await Task.detached { FileTools.rotate(list, degrees: degrees) }.value
-            refresh()
-            if let err { alert = err }
         }
     }
 

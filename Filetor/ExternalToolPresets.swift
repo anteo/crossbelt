@@ -30,7 +30,7 @@ struct ExternalToolPreset {
                                     kind: .script, script: script, mimeTypes: "image/*", runPerFile: true)
             return Self(tool: tool, revision: revision)
         }
-        return conversions
+        return conversions + ExternalFileToolPreset.allCases.map(\.preset)
     }
 
     private static func imageConversionScript(format: String, suffix: String) -> String {
@@ -41,6 +41,101 @@ struct ExternalToolPreset {
         filetor_save_output "$temp_file" "${input:r}.\#(suffix)"
         """#
     }
+}
+
+enum ExternalFileToolPreset: String, CaseIterable {
+    case rotateLeft = "0FA6788F-8350-4EC3-9C48-545930124E8A"
+    case rotateRight = "6817F969-787C-41F4-A9C1-C8B8DD8FDC3D"
+    case compress = "76EE832A-7B69-4C5F-813E-93931760EF2C"
+    case decompress = "1385CA52-3FF6-4448-A4AF-A02DDF1EAC20"
+
+    var id: UUID { UUID(uuidString: rawValue)! }
+
+    var requirement: PaneCommandRequirement {
+        switch self {
+        case .rotateLeft, .rotateRight: .selection(.write)
+        case .compress: .archiveOutput(.createFile)
+        case .decompress: .archiveOutput(.createDirectory)
+        }
+    }
+
+    var preset: ExternalToolPreset {
+        switch self {
+        case .rotateLeft, .rotateRight:
+            let name = self == .rotateLeft ? L10n.text("Rotate Left") : L10n.text("Rotate Right")
+            let degrees = self == .rotateLeft ? 270 : 90
+            let tool = ExternalTool(id: id, name: name, kind: .script,
+                                    script: #"/usr/bin/sips -r \#(degrees) "$1" >/dev/null"#,
+                                    mimeTypes: "image/*", runPerFile: true)
+            return ExternalToolPreset(tool: tool, revision: 1)
+        case .compress:
+            let tool = ExternalTool(id: id, name: L10n.text("Compress"), kind: .script, script: Self.compressScript)
+            return ExternalToolPreset(tool: tool, revision: 1)
+        case .decompress:
+            let tool = ExternalTool(id: id, name: L10n.text("Decompress"), kind: .script, script: Self.decompressScript,
+                                    extensions: "zip tar gz tgz bz2 tbz tbz2 xz txz", runPerFile: true)
+            return ExternalToolPreset(tool: tool, revision: 3)
+        }
+    }
+
+    private static let compressScript = #"""
+    archive=$(filetor_temp_path zip) || exit 1
+    if (( $# == 1 )); then
+        name="${1:t}.zip"
+        /usr/bin/ditto -c -k --sequesterRsrc --keepParent "$1" "$archive" || exit 1
+    else
+        name=Archive.zip
+        sources=()
+        for input in "$@"; do
+            if [[ ! "${input:h}" -ef . ]]; then
+                print -ru2 -- "Not in the active folder: $input"
+                exit 1
+            fi
+            sources+=("./${input:t}")
+        done
+        /usr/bin/zip -qry "$archive" -- "${sources[@]}" || exit 1
+    fi
+    filetor_save_output "$archive" "$PWD/$name"
+    """#
+
+    private static let decompressScript = #"""
+        # Extract on the destination volume so publishing the contents doesn't copy the data again.
+        staging=$(/usr/bin/mktemp -d "$PWD/.filetor-unpack.XXXXXXXX") || exit 1
+        trap '/bin/rm -rf -- "$staging"' EXIT
+        /usr/bin/tar -xf "$1" --mac-metadata -C "$staging" || exit 1
+
+        name="${1:t:r}"
+        if [[ -z "$name" || "$name" == . || "$name" == .. ]]; then name="${1:t}"; fi
+        base="$name"
+        suffix=''
+        if [[ "$name" == ?*.* ]]; then
+            base="${name:r}"
+            suffix=".${name:e}"
+        fi
+
+        number=1
+        destination="$PWD/$name"
+        while ! /bin/mkdir -- "$destination" 2>/dev/null; do
+            if [[ ! -e "$destination" && ! -L "$destination" ]]; then
+                print -ru2 -- "Could not create folder: $destination"
+                exit 1
+            fi
+            (( number += 1 ))
+            destination="$PWD/$base $number$suffix"
+        done
+
+        contents=("$staging"/*(DN))
+        if (( ${#contents} == 1 )); then
+            root="${contents[1]}"
+            if [[ "${root:t}" == "$name" && -d "$root" && ! -L "$root" ]]; then
+                contents=("$root"/*(DN))
+            fi
+        fi
+        if (( ${#contents} )); then
+            /bin/mv -n -- "${contents[@]}" "$destination/" || exit 1
+        fi
+        print -r -- "$destination"
+        """#
 }
 
 enum LegacyExternalToolPresets {
