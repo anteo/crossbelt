@@ -103,17 +103,6 @@
         }
       }
     },
-    "any extension" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "любое расширение"
-          }
-        }
-      }
-    },
     "Application" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -286,6 +275,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Скрипт завершился без вывода."
+          }
+        }
+      }
+    },
+    "Open In %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Открыть в %@"
           }
         }
       }

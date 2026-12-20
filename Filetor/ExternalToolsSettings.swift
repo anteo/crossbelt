@@ -219,11 +219,13 @@ private struct ExternalToolsTable: NSViewRepresentable {
                     .help(L10n.text("Drag to reorder"))
                     .accessibilityLabel(L10n.text("Drag to reorder"))
             case "name":
+                let application = tool.kind == .application ? tool.application : nil
+                let actionTitle = application.map { L10n.format("Open In %@", $0.deletingPathExtension().lastPathComponent) }
+                    ?? tool.kind.title
                 HStack(spacing: parent.iconSpacing) {
                     Group {
-                        if tool.kind == .application, let url = tool.application,
-                           FileManager.default.fileExists(atPath: url.path) {
-                            Image(nsImage: NSWorkspace.shared.icon(forFile: url.path)).resizable().scaledToFit()
+                        if let application, FileManager.default.fileExists(atPath: application.path) {
+                            Image(nsImage: NSWorkspace.shared.icon(forFile: application.path)).resizable().scaledToFit()
                         } else {
                             Image(systemName: tool.kind.symbol).foregroundStyle(Color.filetor)
                         }
@@ -233,7 +235,10 @@ private struct ExternalToolsTable: NSViewRepresentable {
 
                     VStack(alignment: .leading, spacing: 2 * parent.scale) {
                         Text(tool.name).help(tool.name)
-                        Text(tool.kind.title).font(.system(size: 11 * parent.scale)).foregroundStyle(.secondary)
+                        Text(actionTitle)
+                            .font(.system(size: 11 * parent.scale))
+                            .foregroundStyle(.secondary)
+                            .help(actionTitle)
                     }
                     .lineLimit(1)
                 }
@@ -242,7 +247,7 @@ private struct ExternalToolsTable: NSViewRepresentable {
                 .font(.system(size: 13 * parent.scale))
             case "fileTypes":
                 let filters = tool.allowedExtensions.sorted() + tool.allowedMIMETypes.sorted()
-                let label = filters.isEmpty ? L10n.text("any extension") : filters.joined(separator: ", ")
+                let label = filters.isEmpty ? "*" : filters.joined(separator: ", ")
                 Text(label)
                     .font(.system(size: 13 * parent.scale))
                     .foregroundStyle(.secondary)
