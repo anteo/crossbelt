@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Check for and install updates from **Settings → General**. You can enable automatic downloads and installation when you quit Filetor+.
+- Keep both folder headers aligned by showing both tab bars when either pane has multiple tabs.
 
 ## 1.1.0
 

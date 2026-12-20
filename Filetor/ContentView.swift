@@ -188,12 +188,13 @@ struct ContentView: View {
 struct PaneContainer: View {
     let app: AppModel
     let index: Int
+    let showsTabStrip: Bool
 
     var body: some View {
         let group = app.groups[index]
         let pane = group.current
         VStack(alignment: .leading, spacing: 0) {
-            if group.tabs.count > 1 { TabStrip(app: app, group: group) }
+            if showsTabStrip { TabStrip(app: app, group: group) }
             FileListView(
                 pane: pane,
                 app: app,
@@ -281,6 +282,7 @@ private struct PaneTab: View {
     @State private var dropTargeted = false
 
     private var selected: Bool { group.current === tab }
+    private var canClose: Bool { group.tabs.count > 1 }
     private var closeCommand: AppCommand { CommandCatalog["closeTab"] }
     private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 5 * scale) }
 
@@ -297,13 +299,15 @@ private struct PaneTab: View {
             .font(.system(size: 12 * scale))
             .foregroundStyle(selected ? Color.primary : Color.secondary)
             .padding(.leading, 8 * scale)
-            .padding(.trailing, 28 * scale)
+            .padding(.trailing, (canClose ? 28 : 8) * scale)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])
-        .accessibilityAction(named: Text(closeCommand.title)) { close() }
+        .accessibilityActions {
+            if canClose { Button(closeCommand.title, action: close) }
+        }
         .background(selected ? Color.filetor.opacity(0.12) : Color.primary.opacity(hovered ? 0.09 : 0.05), in: shape)
         .overlay {
             shape.strokeBorder(Color.filetor.opacity(dropTargeted ? 1 : 0), lineWidth: 1.5)
@@ -312,7 +316,7 @@ private struct PaneTab: View {
         .help(tab.title)
         .draggable(PaneTabDrag(id: tab.id))
         .overlay(alignment: .trailing) {
-            if hovered {
+            if hovered && canClose {
                 Button(action: close) {
                     Image(systemName: "xmark")
                         .font(.system(size: 9 * scale, weight: .semibold))
@@ -360,6 +364,7 @@ struct DualPaneView: View {
     }
 
     var body: some View {
+        let showsTabStrip = app.groups.prefix(app.dual ? 2 : 1).contains { $0.tabs.count > 1 }
         GeometryReader { geo in
             if app.dual {
                 let dividerWidth = min(handleWidth, geo.size.width)
@@ -367,7 +372,7 @@ struct DualPaneView: View {
                 let minRatio = minPaneWidth / max(usableWidth, 2 * minPaneWidth)
                 let leftWidth = usableWidth * min(max(ratio, minRatio), 1 - minRatio)
                 HStack(spacing: 0) {
-                    PaneContainer(app: app, index: 0)
+                    PaneContainer(app: app, index: 0, showsTabStrip: showsTabStrip)
                         .frame(width: leftWidth)
                     Rectangle()
                         .fill(Color.clear)
@@ -390,12 +395,12 @@ struct DualPaneView: View {
                                 }
                         )
                         .onTapGesture(count: 2) { ratio = 0.5 }
-                    PaneContainer(app: app, index: 1)
+                    PaneContainer(app: app, index: 1, showsTabStrip: showsTabStrip)
                         .frame(width: usableWidth - leftWidth)
                 }
                 .coordinateSpace(name: "dualSplit")
             } else {
-                PaneContainer(app: app, index: 0)
+                PaneContainer(app: app, index: 0, showsTabStrip: showsTabStrip)
             }
         }
         .onAppear {
