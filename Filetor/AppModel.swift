@@ -748,16 +748,6 @@ final class AppModel {
         }
     }
 
-    func stripMetadata(_ urls: Set<URL>) {
-        guard urls.allSatisfy({ $0.isFileURL && fileSystems.allows(.write, at: $0) }) else { return }
-        let list = urls.sorted { $0.lastPathComponent < $1.lastPathComponent }
-        Task {
-            let err = await Task.detached { FileTools.stripMetadata(list) }.value
-            refresh()
-            if let err { alert = err }
-        }
-    }
-
     func setHidden(_ value: Bool) {
         for g in groups {
             for t in g.tabs {

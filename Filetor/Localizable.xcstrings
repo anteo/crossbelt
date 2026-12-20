@@ -1045,28 +1045,6 @@
     "%@:" : {
       "shouldTranslate" : false
     },
-    "%@: Could not read the image." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@: не удалось прочитать изображение."
-          }
-        }
-      }
-    },
-    "%@: Could not write the clean copy." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@: не удалось записать копию без метаданных."
-          }
-        }
-      }
-    },
     "%@. The zip is checked before the original is moved." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -4538,6 +4516,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Остальное сортируется по типу"
+          }
+        }
+      }
+    },
+    "ExifTool is missing. To install, run brew install exiftool." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ExifTool не установлен. Для установки выполните brew install exiftool."
           }
         }
       }

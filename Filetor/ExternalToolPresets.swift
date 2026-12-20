@@ -48,12 +48,13 @@ enum ExternalFileToolPreset: String, CaseIterable {
     case rotateRight = "6817F969-787C-41F4-A9C1-C8B8DD8FDC3D"
     case compress = "76EE832A-7B69-4C5F-813E-93931760EF2C"
     case decompress = "1385CA52-3FF6-4448-A4AF-A02DDF1EAC20"
+    case stripMetadata = "79144A3E-350C-4BD6-9715-63F88E01B22C"
 
     var id: UUID { UUID(uuidString: rawValue)! }
 
     var requirement: PaneCommandRequirement {
         switch self {
-        case .rotateLeft, .rotateRight: .selection(.write)
+        case .rotateLeft, .rotateRight, .stripMetadata: .selection(.write)
         case .compress: .archiveOutput(.createFile)
         case .decompress: .archiveOutput(.createDirectory)
         }
@@ -75,7 +76,30 @@ enum ExternalFileToolPreset: String, CaseIterable {
             let tool = ExternalTool(id: id, name: L10n.text("Decompress"), kind: .script, script: Self.decompressScript,
                                     extensions: "zip tar gz tgz bz2 tbz tbz2 xz txz", runPerFile: true)
             return ExternalToolPreset(tool: tool, revision: 3)
+        case .stripMetadata:
+            let tool = ExternalTool(id: id, name: L10n.text("Strip Metadata"), kind: .script,
+                                    script: Self.stripMetadataScript, mimeTypes: "image/*", runPerFile: true)
+            return ExternalToolPreset(tool: tool, revision: 1)
         }
+    }
+
+    private static var stripMetadataScript: String {
+        let missingTool = L10n.text("ExifTool is missing. To install, run brew install exiftool.")
+            .replacingOccurrences(of: "'", with: "'\\''")
+        return #"""
+        PATH="$PATH:/opt/homebrew/bin:/usr/local/bin:/opt/local/bin"
+        if ! command -v exiftool >/dev/null; then
+            print -ru2 -- '\#(missingTool)'
+            exit 127
+        fi
+
+        input="$1"
+        extension="${input:e}"
+        temp_file=$(filetor_temp_path "$extension") || exit 1
+        command exiftool -q -EXIF:all= -GPS:all= -IPTC:all= -XMP:all= \
+            -tagsFromFile @ -IFD0:Orientation -ColorSpaceTags -o "$temp_file" "$input" || exit 1
+        filetor_save_output "$temp_file" "${input:r}-clean${extension:+.$extension}"
+        """#
     }
 
     private static let compressScript = #"""

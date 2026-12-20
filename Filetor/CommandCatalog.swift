@@ -469,8 +469,6 @@ struct AppCommand: Identifiable {
         .init(id: "optimize", title: L10n.text("Optimize Images…"), section: .tools, menu: .tools, group: 2,
               toolbar: .init("optimize", "photo", title: L10n.text("Optimize")), requirement: .localSelection,
               isEnabled: image, run: { $0.app.optimizeImages($0.urls) }),
-        .init(id: "stripMeta", title: L10n.text("Strip Metadata"), section: .tools, menu: .tools, group: 2,
-              toolbar: .init("stripMeta", "eraser"), requirement: .localSelection, isEnabled: image, run: { $0.app.stripMetadata($0.urls) }),
         .init(id: "dupes", title: L10n.text("Find Duplicates…"), section: .tools, menu: .tools, group: 3,
               requirement: .localDirectory, run: { $0.app.findDuplicates() }),
         .init(id: "compare", title: L10n.text("Compare Folders…"), section: .tools, menu: .tools, group: 3,

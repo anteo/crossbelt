@@ -82,55 +82,6 @@ nonisolated enum FileTools {
     }
     #endif
 
-    /// Writes a copy without EXIF, GPS, IPTC and XMP next to each image ("name-clean"). The original stays untouched.
-    /// The orientation is kept, otherwise a rotated photo would show sideways.
-    static func stripMetadata(_ urls: [URL]) -> String? {
-        let images = urls.filter(isImage)
-        if images.isEmpty { return L10n.text("Select one or more image files.") }
-        var errors: [String] = []
-        for url in images {
-            guard let src = CGImageSourceCreateWithURL(url as CFURL, nil), let type = CGImageSourceGetType(src) else {
-                errors.append(L10n.format("%@: Could not read the image.", "\(url.lastPathComponent)"))
-                continue
-            }
-            let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any]
-            let orientation = (props?[kCGImagePropertyOrientation] as? NSNumber)?.intValue ?? 1
-            let ext = url.pathExtension
-            let name = url.deletingPathExtension().lastPathComponent + "-clean" + (ext.isEmpty ? "" : "." + ext)
-            let dest = unique(url.deletingLastPathComponent().appending(path: name))
-
-            let metadata = CGImageMetadataCreateMutable()
-            if orientation != 1 {
-                CGImageMetadataSetValueMatchingImageProperty(metadata, kCGImagePropertyTIFFDictionary,
-                                                             kCGImagePropertyTIFFOrientation, NSNumber(value: orientation))
-            }
-            var ok = false
-            if let out = CGImageDestinationCreateWithURL(dest as CFURL, type, 1, nil) {
-                let options: [CFString: Any] = [
-                    kCGImageDestinationMetadata: metadata,
-                    kCGImageDestinationMergeMetadata: false,
-                    kCGImageMetadataShouldExcludeGPS: true,
-                ]
-                // Copies the image data as it is, without recompressing.
-                ok = CGImageDestinationCopyImageSource(out, src, options as CFDictionary, nil)
-            }
-            if !ok {
-                // Formats that cannot be copied are written again from the pixels.
-                try? FileManager.default.removeItem(at: dest)
-                if let image = CGImageSourceCreateImageAtIndex(src, 0, nil),
-                   let out = CGImageDestinationCreateWithURL(dest as CFURL, type, 1, nil) {
-                    CGImageDestinationAddImage(out, image, [kCGImagePropertyOrientation: orientation] as CFDictionary)
-                    ok = CGImageDestinationFinalize(out)
-                }
-            }
-            if !ok {
-                try? FileManager.default.removeItem(at: dest)
-                errors.append(L10n.format("%@: Could not write the clean copy.", "\(url.lastPathComponent)"))
-            }
-        }
-        return errors.isEmpty ? nil : errors.joined(separator: "\n")
-    }
-
     static func size(of url: URL) -> Int64 {
         let v = try? url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey, .fileSizeKey])
         guard v?.isDirectory == true && v?.isSymbolicLink != true else { return Int64(v?.fileSize ?? 0) }
