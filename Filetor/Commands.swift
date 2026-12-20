@@ -1,35 +1,17 @@
 import SwiftUI
 import AppKit
-import CryptoKit
-
-// MARK: - Report model (Find Duplicates)
-
-nonisolated struct ReportRow: Identifiable, Sendable {
-    let id = UUID()
-    var text: String
-    var url: URL?
-    var trashable = false
-}
-
-nonisolated struct ReportSection: Identifiable, Sendable {
-    let id = UUID()
-    var title: String
-    var rows: [ReportRow]
-}
-
-nonisolated struct Report: Sendable {
-    var title: String
-    var summary: String
-    var sections: [ReportSection]
-}
 
 // MARK: - Folder analysis (runs off the main thread)
+
+nonisolated struct FolderScanScope: Equatable, Sendable {
+    var includesSubfolders = true
+    var includesHidden = false
+}
 
 nonisolated enum FolderAnalysis {
     struct Entry { let url: URL; let size: Int64; let date: Date }
 
-    private static func scan(_ root: URL, scope: SyncScope = .init(),
-                             tolerateErrors: Bool = false) throws -> [String: Entry] {
+    static func scan(_ root: URL, scope: FolderScanScope, tolerateErrors: Bool = false) throws -> [String: Entry] {
         var entries: [String: Entry] = [:]
         let keys: Set<URLResourceKey> = [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey]
         var options: FileManager.DirectoryEnumerationOptions = [.skipsPackageDescendants]
@@ -60,49 +42,6 @@ nonisolated enum FolderAnalysis {
         if let scanError { throw scanError }
         return entries
     }
-
-    static func hash(_ url: URL) -> String? {
-        guard let f = try? FileHandle(forReadingFrom: url) else { return nil }
-        defer { try? f.close() }
-        var h = SHA256()
-        while true {
-            guard let d = try? f.read(upToCount: 1 << 20), !d.isEmpty else { break }
-            h.update(data: d)
-        }
-        return h.finalize().map { String(format: "%02x", $0) }.joined()
-    }
-
-    static func duplicates(_ root: URL) -> Report {
-        let files = (try? scan(root, tolerateErrors: true)) ?? [:]
-        var bySize: [Int64: [String]] = [:]
-        for (rel, e) in files where e.size > 0 { bySize[e.size, default: []].append(rel) }
-
-        var sections: [ReportSection] = []
-        var wasted: Int64 = 0
-        for (size, rels) in bySize where rels.count > 1 {
-            var byHash: [String: [String]] = [:]
-            for rel in rels {
-                if let h = hash(files[rel]!.url) { byHash[h, default: []].append(rel) }
-            }
-            for (_, group) in byHash where group.count > 1 {
-                let sorted = group.sorted()
-                wasted += size * Int64(sorted.count - 1)
-                let sizeText = ByteCountFormatter.string(fromByteCount: size, countStyle: .file)
-                sections.append(ReportSection(
-                    title: L10n.format("%@ · %@ · %@ copies", "\(URL(filePath: sorted[0]).lastPathComponent)", "\(sizeText)", "\(sorted.count)"),
-                    rows: sorted.map { ReportRow(text: $0, url: files[$0]!.url, trashable: true) }))
-            }
-        }
-        sections.sort { $0.title < $1.title }
-        let name = root.lastPathComponent.isEmpty ? "/" : root.lastPathComponent
-        if sections.isEmpty {
-            return Report(title: L10n.text("Find Duplicates"), summary: L10n.format("No duplicate files found in %@.", "\(name)"), sections: [])
-        }
-        let w = ByteCountFormatter.string(fromByteCount: wasted, countStyle: .file)
-        return Report(title: L10n.text("Find Duplicates"),
-                      summary: L10n.format("%@ groups of identical files in %@. Removing the extra copies frees %@.", "\(sections.count)", "\(name)", "\(w)"),
-                      sections: sections)
-    }
 }
 
 // MARK: - Commands
@@ -130,87 +69,9 @@ extension AppModel {
         guard !urls.isEmpty, urls.allSatisfy(\.isFileURL) else { return }
         NSWorkspace.shared.open(Array(urls), withApplicationAt: appURL, configuration: NSWorkspace.OpenConfiguration())
     }
-
-    func findDuplicates() {
-        guard let root = active.fileDirectory, root.isFileURL else { return }
-        report = Report(title: L10n.text("Find Duplicates"), summary: L10n.text("Scanning…"), sections: [])
-        Task {
-            let result = await Task.detached { FolderAnalysis.duplicates(root) }.value
-            if report != nil { report = result }
-        }
-    }
-
-    func trashFromReport(_ row: ReportRow) {
-        guard let url = row.url else { return }
-        trash([url])
-        guard var r = report else { return }
-        for i in r.sections.indices { r.sections[i].rows.removeAll { $0.id == row.id } }
-        r.sections.removeAll { $0.rows.count < 2 && $0.title.contains("copies") }
-        report = r
-    }
-}
-
-// MARK: - Result panel
-
-struct ReportPanel: View {
-    let app: AppModel
-    @Environment(\.closePanel) private var close
-    @AppStorage("textSize") private var textSize = 1
-    private var s: CGFloat { UIScale.value(textSize) }
-
-    var body: some View {
-        let report = app.report
-        VStack(alignment: .leading, spacing: 14) {
-            Text(report?.title ?? "").font(.system(size: 22 * s))
-            Text(report?.summary ?? "").foregroundStyle(.secondary)
-            if let sections = report?.sections, !sections.isEmpty {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 14 * s) {
-                        ForEach(sections) { section in
-                            VStack(alignment: .leading, spacing: 4 * s) {
-                                Text(section.title).fontWeight(.semibold)
-                                ForEach(section.rows) { row in
-                                    HStack(spacing: 8) {
-                                        Text(row.text).lineLimit(1).truncationMode(.middle)
-                                        Spacer(minLength: 8)
-                                        if let url = row.url {
-                                            Button(L10n.text("Show")) { app.active.navigate(to: url.deletingLastPathComponent()); close() }
-                                                .buttonStyle(.plain).foregroundStyle(Color.filetor)
-                                            if row.trashable {
-                                                Button(L10n.text("Trash")) { app.trashFromReport(row) }
-                                                    .buttonStyle(.plain).foregroundStyle(Color.filetor)
-                                            }
-                                        }
-                                    }
-                                    .font(.system(size: 12.5 * s))
-                                }
-                            }
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .frame(height: 380 * s)
-            }
-            HStack {
-                Spacer()
-                Button(L10n.text("Done")) { close() }
-                    .buttonStyle(PathsButtonStyle(scale: s, prominent: true))
-                    .keyboardShortcut(.defaultAction)
-                    .background { Button("") { close() }.keyboardShortcut(.cancelAction).opacity(0).frame(width: 0, height: 0) }
-            }
-        }
-        .font(.system(size: 13 * s))
-        .padding(28)
-        .frame(width: 640 * s)
-    }
 }
 
 // MARK: - Synchronize
-
-nonisolated struct SyncScope: Equatable, Sendable {
-    var includesSubfolders = true
-    var includesHidden = false
-}
 
 nonisolated enum SyncAction: Hashable, Sendable {
     case toRight, toLeft, trash, skip
@@ -277,7 +138,7 @@ nonisolated struct SyncRow: Identifiable, Sendable {
 
 nonisolated extension FolderAnalysis {
     @concurrent
-    static func compare(_ leftRoot: URL, _ rightRoot: URL, scope: SyncScope) async throws -> (rows: [SyncRow], same: Int) {
+    static func compare(_ leftRoot: URL, _ rightRoot: URL, scope: FolderScanScope) async throws -> (rows: [SyncRow], same: Int) {
         let left = try scan(leftRoot, scope: scope)
         let right = try scan(rightRoot, scope: scope)
         var same = 0
@@ -307,7 +168,7 @@ final class SyncSession {
     let rightRoot: URL
     let canSynchronize: Bool
     private let foldersOverlap: Bool
-    var scope = SyncScope()
+    var scope = FolderScanScope()
     var direction = SyncDirection.both {
         didSet {
             if direction == .both { trashOrphans = false }
@@ -318,7 +179,7 @@ final class SyncSession {
     var trashOrphans = false
     var rows: [SyncRow] = []
     var same = 0
-    var loadedScope: SyncScope?
+    var loadedScope: FolderScanScope?
     var error: String?
     var loading: Bool { loadedScope != scope }
     var canTrashOrphans: Bool { canSynchronize && direction != .both && !foldersOverlap }
@@ -386,7 +247,7 @@ extension AppModel {
         sync = SyncSession(left: left, right: right, canSynchronize: localSyncDirectories != nil && differentFolders)
     }
 
-    func loadComparison(_ session: SyncSession, scope: SyncScope) async {
+    func loadComparison(_ session: SyncSession, scope: FolderScanScope) async {
         session.loadedScope = nil
         session.error = nil
         do {

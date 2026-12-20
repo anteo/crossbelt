@@ -175,8 +175,8 @@ struct ContentView: View {
         .floatingPanel(isPresented: $model.showFolderAccess) {
             FolderAccessPrompt()
         }
-        .floatingPanel(isPresented: Binding(get: { model.report != nil }, set: { if !$0 { model.report = nil } })) {
-            ReportPanel(app: app)
+        .floatingPanel(isPresented: Binding(get: { model.duplicateSearch != nil }, set: { if !$0 { model.duplicateSearch = nil } })) {
+            if let search = model.duplicateSearch { DuplicateSearchPanel(app: app, search: search) }
         }
         .floatingPanel(isPresented: Binding(get: { model.spacePreview != nil }, set: { if !$0 { model.spacePreview = nil } })) {
             if let url = model.spacePreview { SpacePreviewPanel(app: app, url: url).id(url) }

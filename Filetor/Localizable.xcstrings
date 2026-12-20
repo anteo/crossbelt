@@ -276,17 +276,6 @@
         }
       }
     },
-    "%@ groups of identical files in %@. Removing the extra copies frees %@.": {
-      "extractionState": "manual",
-      "localizations": {
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Групп одинаковых файлов: %@. Папка: %@. Удаление лишних копий освободит %@."
-          }
-        }
-      }
-    },
     "%@ h %@ m": {
       "extractionState": "manual",
       "localizations": {
@@ -1610,6 +1599,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Выполняется другое подключение."
+          }
+        }
+      }
+    },
+    "Another duplicate removal is in progress.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Уже выполняется перемещение других дубликатов в Корзину."
           }
         }
       }
@@ -3836,6 +3836,17 @@
         }
       }
     },
+    "Duplicate groups: %lld": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Групп дубликатов: %lld"
+          }
+        }
+      }
+    },
     "Edit Connection": {
       "extractionState": "manual",
       "localizations": {
@@ -5189,6 +5200,17 @@
         }
       }
     },
+    "Keep Copy": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Оставить копию"
+          }
+        }
+      }
+    },
     "Keep Folders on Top": {
       "extractionState": "manual",
       "localizations": {
@@ -5464,6 +5486,28 @@
         }
       }
     },
+    "Mark for Trash": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Отметить для Корзины"
+          }
+        }
+      }
+    },
+    "Marked: %lld · Up to %@ to free": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Отмечено: %lld · Можно освободить до %@"
+          }
+        }
+      }
+    },
     "Match": {
       "extractionState": "manual",
       "localizations": {
@@ -5614,6 +5658,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Переместить"
+          }
+        }
+      }
+    },
+    "Move marked copies to Trash?": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Переместить отмеченные копии в Корзину?"
           }
         }
       }
@@ -6142,6 +6197,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Серверы не найдены."
+          }
+        }
+      }
+    },
+    "No unchanged copy remains in this group.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "В этой группе нет копии, которая осталась без изменений."
           }
         }
       }

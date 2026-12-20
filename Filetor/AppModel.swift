@@ -264,8 +264,7 @@ final class AppModel {
     var archiveFolder: URL?
     /// Images in the Convert dialog.
     var convertURLs: Set<URL>?
-    /// Result of Find Duplicates or Compare Folders.
-    var report: Report?
+    var duplicateSearch: DuplicateSearch?
     /// Space on a folder or archive: list of what is inside.
     var spacePreview: URL?
     var showFolderAccess = false
@@ -921,6 +920,12 @@ final class AppModel {
             if fileSystems.canDeleteWithoutTrash(urls) { deleteImmediately(urls, in: pane) }
             return
         }
+        enqueueTrash(urls, in: pane)
+    }
+
+    func enqueueTrash(_ urls: Set<URL>, in pane: PaneModel? = nil,
+                      verifiedItem: (@Sendable (URL) throws -> FileMutationItem)? = nil,
+                      completion: ((Set<URL>) -> Void)? = nil) {
         let updateSelection = pane?.selectionAfterRemoving(urls)
         // Off the main thread: on a network disk trashItem can take a while before it fails, which showed the spinning wheel.
         let job = TransferJob(title: L10n.text("Moving to Trash"))
@@ -928,12 +933,13 @@ final class AppModel {
         transfers.enqueue(job)
         Task {
             let r = await Task.detached(priority: .userInitiated) { [fileSystems] in
-                await Self.trashAll(urls, using: fileSystems, control: control)
+                await Self.trashAll(urls, using: fileSystems, control: control, verifiedItem: verifiedItem)
             }.value
             job.wasCancelled = control.cancelled
             job.isFinished = true
             finishTrash(failed: r.failed, noTrash: job.wasCancelled ? [] : r.noTrash, moved: r.moved,
                         removed: r.removed, updateSelection: updateSelection)
+            completion?(r.removed)
             refreshParents(of: urls)
             if job.wasCancelled { try? await Task.sleep(for: .seconds(6)) }
             transfers.jobs.removeAll { $0.id == job.id }
@@ -948,7 +954,11 @@ final class AppModel {
         transfers.enqueue(job)
         Task {
             let result = await Task.detached(priority: .userInitiated) { [fileSystems] in
-                await Self.trashAll(urls, using: fileSystems, control: control, syncOrphans: byURL)
+                await Self.trashAll(urls, using: fileSystems, control: control) { url in
+                    guard let orphan = byURL[url] else { throw CocoaError(.fileReadNoSuchFile) }
+                    try orphan.verify()
+                    return orphan.item
+                }
             }.value
             job.wasCancelled = control.cancelled
             job.isFinished = true
@@ -961,7 +971,7 @@ final class AppModel {
     }
 
     nonisolated private static func trashAll(_ urls: Set<URL>, using fileSystems: FileSystems, control: TransferControl,
-                                             syncOrphans: [URL: SyncOrphan] = [:]) async
+                                             verifiedItem: (@Sendable (URL) throws -> FileMutationItem)? = nil) async
         -> (failed: [String], noTrash: [FileMutationItem], moved: [(original: URL, trashed: URL, identity: FileObjectIdentity?)], removed: Set<URL>) {
         var failed: [String] = []
         var noTrash: [FileMutationItem] = []
@@ -971,9 +981,8 @@ final class AppModel {
             guard !control.cancelled else { break }
             let original: FileMutationItem
             do {
-                if let orphan = syncOrphans[url] {
-                    try orphan.verify()
-                    original = orphan.item
+                if let verifiedItem {
+                    original = try verifiedItem(url)
                 } else {
                     original = try await fileSystems.snapshot(url, for: .trash)
                 }
@@ -990,7 +999,7 @@ final class AppModel {
                 }
             } catch {
                 // A local volume without Trash can offer permanent deletion after confirmation.
-                if syncOrphans[url] == nil, url.isFileURL, (error as? CocoaError)?.code == .featureUnsupported,
+                if verifiedItem == nil, url.isFileURL, (error as? CocoaError)?.code == .featureUnsupported,
                    fileSystems.allows(.delete, at: url) { noTrash.append(original) }
                 else { failed.append("\(url.lastPathComponent): \(error.localizedDescription)") }
             }
