@@ -4,7 +4,9 @@ import ServiceManagement
 import UniformTypeIdentifiers
 
 enum SettingsPage: String, CaseIterable, Identifiable {
-    case general = "General", shortcuts = "Shortcuts", externalTools = "External Tools", appearance = "Appearance", rows = "Rows", window = "Window", sorting = "Sorting", folderAccess = "Folder Access", ai = "AI Search", about = "About"
+    case general = "General", appearance = "Appearance", rows = "Rows", window = "Window"
+    case shortcuts = "Shortcuts", externalTools = "External Tools", sorting = "Sorting"
+    case folderAccess = "Folder Access", ai = "AI Search", about = "About"
     var id: String { rawValue }
     var title: String { L10n.text(rawValue) }
     var symbol: String {
