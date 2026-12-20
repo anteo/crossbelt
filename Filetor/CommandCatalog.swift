@@ -442,9 +442,9 @@ struct AppCommand: Identifiable {
     ]
 
     private static let toolCommands: [AppCommand] = [
-        .init(id: "copyTo", title: L10n.text("Copy to…"), section: .files, menu: .tools,
+        .init(id: "copyTo", title: L10n.text("Copy to…"), section: .files, menu: .tools, group: 1,
               requirement: .chooseTransfer(move: false), run: { $0.app.chooseFolderAndTransfer($0.urls, move: false) }),
-        .init(id: "moveTo", title: L10n.text("Move to…"), section: .files, menu: .tools,
+        .init(id: "moveTo", title: L10n.text("Move to…"), section: .files, menu: .tools, group: 1,
               requirement: .chooseTransfer(move: true), run: { $0.app.chooseFolderAndTransfer($0.urls, move: true) }),
         .init(id: "copyToPane", title: L10n.text("Copy to Pane"), section: .files, shortcuts: [.init(.f5, [])], menu: .tools,
               toolbar: .init("copy", "doc.on.doc", title: L10n.text("Copy")), isEnabled: { $0.canTransfer(move: false) },
@@ -466,12 +466,12 @@ struct AppCommand: Identifiable {
               requirement: .localSelection, isEnabled: { $0.items.count == 1 && $0.items.first?.isDirectory == true }, run: {
             $0.app.archiveFolder = $0.items.first?.url
         }),
-        .init(id: "optimize", title: L10n.text("Optimize Images…"), section: .tools, menu: .tools, group: 2,
+        .init(id: "optimize", title: L10n.text("Optimize Images…"), section: .tools, menu: .tools, group: 1,
               toolbar: .init("optimize", "photo", title: L10n.text("Optimize")), requirement: .localSelection,
               isEnabled: image, run: { $0.app.optimizeImages($0.urls) }),
-        .init(id: "dupes", title: L10n.text("Find Duplicates…"), section: .tools, menu: .tools, group: 3,
+        .init(id: "dupes", title: L10n.text("Find Duplicates…"), section: .tools, menu: .tools, group: 1,
               requirement: .localDirectory, run: { $0.app.findDuplicates() }),
-        .init(id: "compare", title: L10n.text("Compare Folders…"), section: .tools, menu: .tools, group: 3,
+        .init(id: "compare", title: L10n.text("Compare Folders…"), section: .tools, menu: .tools, group: 1,
               requirement: .localDirectories, run: { $0.app.compareFolders() }),
         .init(id: "touch", title: L10n.text("Touch"), section: .files, toolbar: .init("touch", "clock"),
               requirement: .localSelection, run: { $0.app.touch($0.urls) }),
