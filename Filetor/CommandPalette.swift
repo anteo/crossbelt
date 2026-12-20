@@ -133,6 +133,7 @@ struct CommandPalette: View {
     private func row(_ result: Result, selected: Bool) -> some View {
         let cmd = result.cmd
         let enabled = result.enabled
+        let selectionColor = enabled ? Color.filetor.opacity(0.14) : Color.primary.opacity(0.10)
         return HStack(spacing: 0) {
             Text(result.title)
                 .font(.system(size: 14 * s))
@@ -154,7 +155,7 @@ struct CommandPalette: View {
         }
         .padding(.horizontal, 18)
         .frame(height: 38 * s)
-        .background(RoundedRectangle(cornerRadius: 8).fill(selected && enabled ? Color.filetor.opacity(0.14) : Color.clear))
+        .background(RoundedRectangle(cornerRadius: 8).fill(selected ? selectionColor : .clear))
         .padding(.horizontal, 8)
         .contentShape(Rectangle())
     }
