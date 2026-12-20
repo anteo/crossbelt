@@ -1801,6 +1801,17 @@
         }
       }
     },
+    "Ascending": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "По возрастанию"
+          }
+        }
+      }
+    },
     "Asking AI…": {
       "extractionState": "manual",
       "localizations": {
@@ -3392,6 +3403,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Удалять лишние"
+          }
+        }
+      }
+    },
+    "Descending": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "По убыванию"
           }
         }
       }
@@ -5244,17 +5266,6 @@
         }
       }
     },
-    "Large Files…": {
-      "extractionState": "manual",
-      "localizations": {
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Большие файлы…"
-          }
-        }
-      }
-    },
     "Last %@ days": {
       "extractionState": "manual",
       "localizations": {
@@ -6036,17 +6047,6 @@
         }
       }
     },
-    "No files found in %@.": {
-      "extractionState": "manual",
-      "localizations": {
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "В «%@» нет файлов."
-          }
-        }
-      }
-    },
     "No folders. Only the project folder is created.": {
       "extractionState": "manual",
       "localizations": {
@@ -6681,6 +6681,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Общий ход передачи"
+          }
+        }
+      }
+    },
+    "Pane Order": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Как в панели"
           }
         }
       }
@@ -7642,6 +7653,17 @@
         }
       }
     },
+    "Sort Direction": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Направление сортировки"
+          }
+        }
+      }
+    },
     "SSH Key": {
       "extractionState": "manual",
       "localizations": {
@@ -7847,17 +7869,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Копии сохраняются рядом с оригиналами."
-          }
-        }
-      }
-    },
-    "Scanning %@…": {
-      "extractionState": "manual",
-      "localizations": {
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Сканирование «%@»…"
           }
         }
       }
@@ -8998,17 +9009,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Размер текста"
-          }
-        }
-      }
-    },
-    "The %@ largest files in %@, %@ together.": {
-      "extractionState": "manual",
-      "localizations": {
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Самые большие файлы (%@) в «%@». Общий размер: %@."
           }
         }
       }

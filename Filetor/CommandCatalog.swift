@@ -483,8 +483,6 @@ struct AppCommand: Identifiable {
               toolbar: .init("stripMeta", "eraser"), requirement: .localSelection, isEnabled: image, run: { $0.app.stripMetadata($0.urls) }),
         .init(id: "dupes", title: L10n.text("Find Duplicates…"), section: .tools, menu: .tools, group: 3,
               requirement: .localDirectory, run: { $0.app.findDuplicates() }),
-        .init(id: "largeFiles", title: L10n.text("Large Files…"), section: .tools, menu: .tools, group: 3,
-              requirement: .localDirectory, run: { $0.app.findLargeFiles() }),
         .init(id: "compare", title: L10n.text("Compare Folders…"), section: .tools, menu: .tools, group: 3,
               requirement: .localDirectories, run: { $0.app.compareFolders() }),
         .init(id: "touch", title: L10n.text("Touch"), section: .files, toolbar: .init("touch", "clock"),

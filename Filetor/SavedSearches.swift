@@ -7,7 +7,8 @@ import UniformTypeIdentifiers
 nonisolated enum SearchGroup {
     static let all: [(key: String, title: String)] = [
         ("images", L10n.text("Images")), ("design", L10n.text("Design")), ("pdf", "PDF"),
-        ("documents", L10n.text("Documents")), ("video", L10n.text("Video")), ("folders", L10n.text("Folders")),
+        ("documents", L10n.text("Documents")), ("video", L10n.text("Video")),
+        ("files", L10n.text("Files")), ("folders", L10n.text("Folders")),
     ]
     static let designExtensions = ["psd", "psb", "ai", "eps", "svg", "fig", "sketch", "indd", "xd"]
     static let documentExtensions = ["doc", "docx", "pages", "txt", "rtf", "odt", "xls", "xlsx", "numbers", "csv",
@@ -23,6 +24,7 @@ nonisolated enum SearchGroup {
         case "images": return "kMDItemContentTypeTree == \"public.image\"c"
         case "pdf": return "kMDItemContentType == \"com.adobe.pdf\"c"
         case "video": return "kMDItemContentTypeTree == \"public.movie\"c"
+        case "files": return "kMDItemContentTypeTree != \"public.directory\"c"
         case "folders": return "kMDItemContentType == \"public.folder\"c"
         case "design": return extensionClauses(designExtensions)
         case "documents": return extensionClauses(documentExtensions)
@@ -34,6 +36,7 @@ nonisolated enum SearchGroup {
         if key == "folders" { return item.isDirectory && !item.isPackage }
         guard !item.isDirectory else { return false }
         switch key {
+        case "files": return true
         case "images": return UTType(filenameExtension: ext)?.conforms(to: .image) == true
         case "pdf": return UTType(filenameExtension: ext)?.conforms(to: .pdf) == true
         case "video": return UTType(filenameExtension: ext)?.conforms(to: .movie) == true
@@ -45,10 +48,17 @@ nonisolated enum SearchGroup {
 }
 
 /// File search conditions. The name and ID also let the same query be kept in the sidebar.
+nonisolated struct SearchSort: Codable, Hashable, Sendable {
+    let column: String
+    var ascending: Bool
+}
+
 nonisolated struct SavedSearch: Codable, Identifiable, Hashable {
+    static let folderResultLimit = 5000
+
     var id = UUID()
     var name = ""
-    /// Folder to search in; empty means the whole Mac.
+    /// An absolute scope for an active or recorded query.
     var folder = ""
     /// Text from the search field. By default it is matched against the file name.
     var nameContains = ""
@@ -67,6 +77,8 @@ nonisolated struct SavedSearch: Codable, Identifiable, Hashable {
     var modifiedBefore: Date?
     var minBytes: Int64?
     var maxBytes: Int64?
+    var usesCurrentFolder: Bool?
+    var sort: SearchSort?
 
     var selectedTags: [String] {
         get { tags ?? [tag ?? ""].filter { !$0.isEmpty } }
@@ -77,10 +89,22 @@ nonisolated struct SavedSearch: Codable, Identifiable, Hashable {
     }
 
     var includesSubfolders: Bool { recursive ?? true }
+    var searchesWholeMac: Bool { folder.isEmpty && usesCurrentFolder != true }
+
+    func resolved(in directory: URL?) -> SavedSearch? {
+        guard usesCurrentFolder == true else { return self }
+        guard let directory, directory.isFileURL else { return nil }
+        var query = self
+        query.folder = directory.path
+        query.usesCurrentFolder = nil
+        return query
+    }
+
     var textTerm: String { nameContains.trimmingCharacters(in: .whitespacesAndNewlines) }
     var matchesContents: Bool { searchContents == true && !textTerm.isEmpty }
     func scopeDescription(relativeTo directory: URL) -> String? {
-        if folder.isEmpty { return L10n.text("This Mac") }
+        if searchesWholeMac { return L10n.text("This Mac") }
+        if usesCurrentFolder == true { return includesSubfolders ? L10n.text("+ subfolders") : nil }
         let url = URL(fileURLWithPath: folder, isDirectory: true)
         if FileReference(url).sameLocation(as: directory) {
             return includesSubfolders ? L10n.text("+ subfolders") : nil
@@ -173,7 +197,7 @@ extension SavedSearch {
         return AsyncStream { continuation in
             let worker = Task.detached(priority: .userInitiated) {
                 defer { continuation.finish() }
-                guard !isEmpty else { return }
+                guard !isEmpty, usesCurrentFolder != true else { return }
                 if folder.isEmpty {
                     try? await Task.sleep(for: .milliseconds(150))
                     guard !Task.isCancelled else { return }
@@ -214,6 +238,7 @@ extension SavedSearch {
         guard let entries = FileManager.default.enumerator(at: root, includingPropertiesForKeys: keys, options: options) else { return }
         let matcher = FileSearchMatcher(self, tagNames: tagNames)
         let contentTerm = matchesContents ? textTerm : ""
+        let ranksBySize = sort == SearchSort(column: "size", ascending: false)
         var batch: [FileItem] = []
         var folders = 0
         var found = 0
@@ -229,15 +254,28 @@ extension SavedSearch {
                 if parent.hasPrefix(prefix) { item.folder = String(parent.dropFirst(prefix.count)) }
                 batch.append(item)
                 found += 1
-                if found >= 5000 { break }
+                if ranksBySize {
+                    if batch.count == Self.folderResultLimit * 2 { Self.keepLargestFiles(&batch) }
+                } else if found >= Self.folderResultLimit {
+                    break
+                }
             }
             if clock.now >= nextBatch {
-                continuation.yield(FileSearchBatch(items: batch, folders: folders))
-                batch = []
+                continuation.yield(FileSearchBatch(items: ranksBySize ? [] : batch, folders: folders))
+                if !ranksBySize { batch = [] }
                 nextBatch = clock.now + .milliseconds(150)
             }
         }
+        guard !Task.isCancelled else { return }
+        if ranksBySize { Self.keepLargestFiles(&batch) }
         continuation.yield(FileSearchBatch(items: batch, folders: folders))
+    }
+
+    /// Limit memory use while ranking across the entire folder.
+    nonisolated private static func keepLargestFiles(_ files: inout [FileItem]) {
+        guard files.count > folderResultLimit else { return }
+        files.sort { $0.size > $1.size }
+        files.removeLast(files.count - folderResultLimit)
     }
 }
 
@@ -388,18 +426,42 @@ enum SpotlightSearch {
 
 @Observable
 final class SavedSearchStore {
-    static let shared = SavedSearchStore()
+    static let shared = SavedSearchStore(defaults: .standard, shortcuts: .shared)
     private static let key = "savedSearches.v1"
+    private static let largeFilesAddedKey = "savedSearches.largeFilesAdded"
 
+    private let defaults: UserDefaults
+    private let shortcuts: ShortcutPreferences
     private(set) var items: [SavedSearch]
 
-    private init() {
-        if let data = UserDefaults.standard.data(forKey: Self.key),
+    init(defaults: UserDefaults, shortcuts: ShortcutPreferences) {
+        self.defaults = defaults
+        self.shortcuts = shortcuts
+        if let data = defaults.data(forKey: Self.key),
            let saved = try? JSONDecoder().decode([SavedSearch].self, from: data) {
             items = saved
         } else {
             items = []
         }
+    }
+
+    func addLargeFilesSearchOnce() {
+        guard !defaults.bool(forKey: Self.largeFilesAddedKey) else { return }
+        let search = SavedSearch(name: L10n.text("Large Files"), groups: ["files"], recursive: true,
+                                 usesCurrentFolder: true, sort: SearchSort(column: "size", ascending: false))
+        let alreadyAdded = items.contains { item in
+            var candidate = search
+            candidate.id = item.id
+            return item == candidate
+        }
+        if !alreadyAdded {
+            items.append(search)
+            guard persist() else {
+                items.removeLast()
+                return
+            }
+        }
+        defaults.set(true, forKey: Self.largeFilesAddedKey)
     }
 
     func item(_ id: UUID) -> SavedSearch? { items.first { $0.id == id } }
@@ -413,20 +475,18 @@ final class SavedSearchStore {
         guard let search = item(id) else { return }
         items.removeAll { $0.id == id }
         persist()
-        ShortcutPreferences.shared.set([], for: CommandCatalog.savedSearch(search))
+        shortcuts.set([], for: CommandCatalog.savedSearch(search))
     }
 
-    private func persist() {
-        if let data = try? JSONEncoder().encode(items) { UserDefaults.standard.set(data, forKey: Self.key) }
+    @discardableResult
+    private func persist() -> Bool {
+        guard let data = try? JSONEncoder().encode(items) else { return false }
+        defaults.set(data, forKey: Self.key)
+        return true
     }
 }
 
 // MARK: - Dialog
-
-private struct FolderChoice: Hashable {
-    let title: String
-    let path: String
-}
 
 /// Buttons side by side at their own width; a button that does not fit moves to the next row.
 private struct ChipFlow: Layout {
@@ -506,37 +566,11 @@ struct SavedSearchSheet: View {
 
     private var s: CGFloat { UIScale.value(textSize) }
     private var isEditing: Bool { SavedSearchStore.shared.item(draft.id) != nil }
-    private var previewQuery: SavedSearch {
-        var query = draft
+    private var previewQuery: SavedSearch? {
+        guard var query = draft.resolved(in: app.active.searchScopeDirectory) else { return nil }
         query.name = ""
+        query.sort = nil
         return query
-    }
-
-    private var folderChoices: [FolderChoice] {
-        var out = [FolderChoice(title: folderTitle(""), path: "")]
-        var seen: Set<String> = [""]
-        for p in [draft.folder] + app.favorites.urls.filter(\.isFileURL).map(\.path) where !p.isEmpty && !seen.contains(p) {
-            seen.insert(p)
-            out.append(FolderChoice(title: folderTitle(p), path: p))
-        }
-        return out
-    }
-
-    private func folderTitle(_ path: String) -> String {
-        if path.isEmpty { return L10n.text("This Mac") }
-        return path == "/" ? "Macintosh HD" : URL(fileURLWithPath: path).lastPathComponent
-    }
-
-    private func chooseFolder() {
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        panel.allowsMultipleSelection = false
-        panel.prompt = L10n.text("Choose")
-        let start = draft.folder.isEmpty ? app.active.fileDirectory : URL(fileURLWithPath: draft.folder, isDirectory: true)
-        if let start, start.isFileURL { panel.directoryURL = start }
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        draft.folder = url.path
     }
 
     var body: some View {
@@ -546,32 +580,7 @@ struct SavedSearchSheet: View {
             SearchFilterRow(L10n.text("Name"), scale: s) {
                 TextField(draft.suggestedName, text: $draft.name).textFieldStyle(PathsTextFieldStyle(scale: s))
             }
-            SearchFilterRow(L10n.text("Search in"), scale: s) {
-                HStack(spacing: 12 * s) {
-                    Menu {
-                        Picker(L10n.text("Search in"), selection: $draft.folder) {
-                            ForEach(folderChoices, id: \.self) { Text($0.title).tag($0.path) }
-                        }
-                        .pickerStyle(.inline)
-                        .labelsHidden()
-                        Divider()
-                        Button(L10n.text("Choose Folder…"), action: chooseFolder)
-                    } label: {
-                        Text(folderTitle(draft.folder)).lineLimit(1)
-                    }
-                    .tint(Color.primary)
-                    .frame(maxWidth: 210 * s, alignment: .leading)
-                    .accessibilityLabel(L10n.text("Search in"))
-                    .accessibilityValue(Text(folderTitle(draft.folder)))
-                    .help(draft.folder.isEmpty ? L10n.text("This Mac") : draft.folder)
-                    if !draft.folder.isEmpty {
-                        Toggle(L10n.text("Subfolders"), isOn: Binding(get: { draft.includesSubfolders }, set: { draft.recursive = $0 }))
-                            .fixedSize(horizontal: true, vertical: false)
-                            .accessibilityLabel(L10n.text("Include subfolders"))
-                    }
-                    SearchContentsToggle(searchContents: $draft.searchContents)
-                }
-            }
+            SearchScopeFields(draft: $draft, scale: s)
             SearchFilterRow(draft.searchContents == true ? L10n.text("Contents contain") : L10n.text("Name contains"), scale: s) {
                 TextField("", text: $draft.nameContains).textFieldStyle(PathsTextFieldStyle(scale: s))
             }
@@ -596,15 +605,14 @@ struct SavedSearchSheet: View {
                 }
                 .buttonStyle(PathsButtonStyle(scale: s, prominent: true))
                 .keyboardShortcut(.defaultAction)
-                .disabled(draft.isEmpty)
+                .disabled(draft.isEmpty || previewQuery == nil)
             }
         }
         .font(.system(size: 13 * s))
         .padding(28)
         .frame(width: 560 * s)
         .task(id: previewQuery) {
-            let query = previewQuery
-            guard !query.isEmpty else { count = ""; return }
+            guard let query = previewQuery, !query.isEmpty else { count = ""; return }
             count = L10n.text("Searching…")
             try? await Task.sleep(for: .milliseconds(450))
             if Task.isCancelled { return }
@@ -614,7 +622,7 @@ struct SavedSearchSheet: View {
                 matches += batch.items.count
             }
             if Task.isCancelled { return }
-            let limit = query.folder.isEmpty ? 3000 : 5000
+            let limit = query.folder.isEmpty ? 3000 : SavedSearch.folderResultLimit
             count = matches >= limit ? L10n.format("%@+ items found now", "\(limit)") : L10n.count("%lld items found now", matches)
         }
     }
@@ -652,6 +660,41 @@ private struct SearchContentsToggle: View {
     }
 }
 
+private struct SearchScopeFields: View {
+    @Binding var draft: SavedSearch
+    let scale: CGFloat
+
+    var body: some View {
+        SearchFilterRow(L10n.text("Search in"), scale: scale) {
+            HStack(spacing: 12 * scale) {
+                Picker(L10n.text("Search in"), selection: Binding(
+                    get: { draft.searchesWholeMac },
+                    set: { wholeMac in
+                        draft.folder = ""
+                        draft.usesCurrentFolder = wholeMac ? nil : true
+                    }
+                )) {
+                    Text(L10n.text("This Folder")).tag(false)
+                    Text(L10n.text("This Mac")).tag(true)
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
+                .tint(Color.primary)
+                .fixedSize()
+                .help(draft.folder.isEmpty ? L10n.text(draft.searchesWholeMac ? "This Mac" : "This Folder") : draft.folder)
+                Toggle(L10n.text("Subfolders"), isOn: Binding(
+                    get: { !draft.searchesWholeMac && draft.includesSubfolders },
+                    set: { draft.recursive = $0 }
+                ))
+                .fixedSize(horizontal: true, vertical: false)
+                .disabled(draft.searchesWholeMac)
+                .accessibilityLabel(L10n.text("Include subfolders"))
+                SearchContentsToggle(searchContents: $draft.searchContents)
+            }
+        }
+    }
+}
+
 private struct SearchFilterFields: View {
     private enum PeriodBound {
         case from, through
@@ -663,6 +706,39 @@ private struct SearchFilterFields: View {
     let s: CGFloat
     @State private var editingBound: PeriodBound?
     private static let dayValues = [0, 7, 30, 365]
+
+    private var sortControls: some View {
+        let fields: [(id: String, title: String)] = [("name", L10n.text("Name")), ("folder", L10n.text("Folder"))]
+            + FileTableView.Coordinator.optionalColumns
+        return SearchFilterRow(L10n.text("Sort by"), scale: s) {
+            HStack(spacing: 8 * s) {
+                Picker(L10n.text("Sort by"), selection: Binding(
+                    get: { draft.sort?.column ?? "" },
+                    set: { column in
+                        draft.sort = column.isEmpty ? nil : SearchSort(column: column, ascending: column != "size")
+                    }
+                )) {
+                    Text(L10n.text("Pane Order")).tag("")
+                    ForEach(fields, id: \.id) { field in Text(field.title).tag(field.id) }
+                }
+                .labelsHidden()
+                .fixedSize()
+                if draft.sort != nil {
+                    Picker(L10n.text("Sort Direction"), selection: Binding(
+                        get: { draft.sort?.ascending ?? true },
+                        set: { draft.sort?.ascending = $0 }
+                    )) {
+                        Text(L10n.text("Ascending")).tag(true)
+                        Text(L10n.text("Descending")).tag(false)
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                }
+            }
+            .pickerStyle(.menu)
+            .tint(Color.primary)
+        }
+    }
 
     private func groupBinding(_ key: String) -> Binding<Bool> {
         Binding(
@@ -733,6 +809,7 @@ private struct SearchFilterFields: View {
                     }
                 }
             }
+            sortControls
         }
     }
 
@@ -912,45 +989,12 @@ struct SearchOptionsPopover: View {
         _draft = State(initialValue: pane.displayedSearch ?? pane.currentSearch)
     }
 
-    private var scope: Binding<Int> {
-        Binding(
-            get: { draft.folder.isEmpty ? 2 : (draft.includesSubfolders ? 1 : 0) },
-            set: { choice in
-                if choice == 2 { draft.folder = "" }
-                else if draft.folder.isEmpty { draft.folder = (pane.fileDirectory ?? pane.browsingDirectory).path }
-                draft.recursive = choice == 1
-            }
-        )
-    }
-
-    private var scopeFolderName: String? {
-        let directory = draft.folder.isEmpty
-            ? pane.fileDirectory ?? pane.browsingDirectory
-            : URL(fileURLWithPath: draft.folder, isDirectory: true)
-        guard !FileReference(directory).sameLocation(as: pane.browsingDirectory) else { return nil }
-        return directory.path == "/" ? "/" : directory.lastPathComponent
-    }
-
     var body: some View {
         let _ = historyVersion
         let suggestions = SearchHistory.suggestions(includeAI: showsAI)
-        let folderName = scopeFolderName
         VStack(alignment: .leading, spacing: 12) {
             Text(L10n.text("Search Options")).font(.headline)
-            SearchFilterRow(L10n.text("Search in"), scale: scale) {
-                HStack(spacing: 12 * scale) {
-                    Picker(L10n.text("Search in"), selection: scope) {
-                        Text(folderName ?? L10n.text("This Folder")).tag(0)
-                        Text(folderName.map { "\($0) + subfolders" } ?? L10n.text("Folder and Subfolders")).tag(1)
-                        Text(L10n.text("This Mac")).tag(2)
-                    }
-                    .labelsHidden()
-                    .pickerStyle(.menu)
-                    .tint(Color.primary)
-                    .lineLimit(1)
-                    SearchContentsToggle(searchContents: $draft.searchContents)
-                }
-            }
+            SearchScopeFields(draft: $draft, scale: scale)
             SearchFilterFields(draft: $draft, s: scale)
                 .id(draft.id)
             if let firstSuggestion = suggestions.first {
@@ -980,6 +1024,10 @@ struct SearchOptionsPopover: View {
                     var query = draft
                     query.id = UUID()
                     query.name = ""
+                    if !query.searchesWholeMac {
+                        query.folder = ""
+                        query.usesCurrentFolder = true
+                    }
                     close()
                     app.savedSearchDialog = query
                 }

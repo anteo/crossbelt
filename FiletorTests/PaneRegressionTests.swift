@@ -629,6 +629,75 @@ private final class PaneBackgroundRows: NSObject, NSTableViewDataSource, NSTable
     #expect(!pane.searchSubfolders)
 }
 
+@Test @MainActor func largeFilesSearchIsSeededOnceForExistingUsers() throws {
+    let suite = "LargeFilesSearchTests.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let shortcuts = ShortcutPreferences(defaults: defaults)
+    let existing = SavedSearch(name: "Pictures", groups: ["images"])
+    let firstStore = SavedSearchStore(defaults: defaults, shortcuts: shortcuts)
+    firstStore.save(existing)
+    firstStore.addLargeFilesSearchOnce()
+
+    let restored = SavedSearchStore(defaults: defaults, shortcuts: shortcuts)
+    restored.addLargeFilesSearchOnce()
+    #expect(restored.items.count == 2)
+    #expect(restored.items.first == existing)
+    var preset = try #require(restored.items.last)
+    #expect(preset.name == L10n.text("Large Files"))
+    #expect(preset.usesCurrentFolder == true)
+    #expect(preset.includesSubfolders)
+    #expect(preset.groups == ["files"])
+    #expect(preset.sort == SearchSort(column: "size", ascending: false))
+
+    preset.name = "My large files"
+    restored.save(preset)
+    restored.remove(preset.id)
+    let afterRemoval = SavedSearchStore(defaults: defaults, shortcuts: shortcuts)
+    afterRemoval.addLargeFilesSearchOnce()
+    #expect(afterRemoval.items == [existing])
+}
+
+@Test @MainActor func largeFilesSearchRanksAcrossTheCurrentFolder() async throws {
+    let root = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let fm = FileManager.default
+    let first = root.appending(path: "First", directoryHint: .isDirectory)
+    let second = root.appending(path: "Second", directoryHint: .isDirectory)
+    let nested = second.appending(path: "Nested", directoryHint: .isDirectory)
+    try fm.createDirectory(at: first, withIntermediateDirectories: false)
+    try fm.createDirectory(at: nested, withIntermediateDirectories: true)
+    for index in 0...SavedSearch.folderResultLimit {
+        try Data().write(to: first.appending(path: "\(index).dat"))
+    }
+    let enumerator = try #require(fm.enumerator(at: first, includingPropertiesForKeys: FileItem.keys,
+                                                options: [.skipsHiddenFiles, .skipsPackageDescendants]))
+    let last = try #require(enumerator.allObjects.last as? URL)
+    try Data(repeating: 1, count: 2_048).write(to: last)
+    try Data(repeating: 1, count: 512).write(to: nested.appending(path: "nested.dat"))
+    try Data().write(to: second.appending(path: "small.dat"))
+
+    let pane = PaneModel(url: first)
+    let defaultSort = pane.sortOrder
+    let search = SavedSearch(name: "Large Files", groups: ["files"], recursive: true,
+                             usesCurrentFolder: true, sort: SearchSort(column: "size", ascending: false))
+    pane.showSaved(search)
+    let firstFinished = try await waitForPane { !pane.tagSearching }
+    try #require(firstFinished)
+    let results = pane.visibleFiles()
+    #expect(results.count == SavedSearch.folderResultLimit)
+    #expect(results.first?.name == last.lastPathComponent)
+    #expect(results.first?.size == 2_048)
+
+    pane.navigate(to: second)
+    pane.showSaved(search)
+    let secondFinished = try await waitForPane { !pane.tagSearching }
+    try #require(secondFinished)
+    #expect(pane.visibleFiles().map(\.name) == ["nested.dat", "small.dat"])
+    pane.clearTag()
+    #expect(pane.sortOrder == defaultSort)
+}
+
 @Test @MainActor func quickFileFindPrefersPrefixesAndFallsBackToNameFragments() {
     let root = URL(filePath: "/tmp", directoryHint: .isDirectory)
     let names = ["Trip photos", "Phở Recipes", "Phone Notes"]

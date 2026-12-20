@@ -88,7 +88,8 @@ extension CommandCatalog {
     static func savedSearch(_ search: SavedSearch) -> AppCommand {
         let id = search.id
         let store = SavedSearchStore.shared
-        let scope = search.folder.isEmpty ? L10n.text("This Mac") : (search.folder as NSString).abbreviatingWithTildeInPath
+        let scope = search.usesCurrentFolder == true ? L10n.text("This Folder")
+            : search.searchesWholeMac ? L10n.text("This Mac") : (search.folder as NSString).abbreviatingWithTildeInPath
         return AppCommand(id: "savedSearch:" + id.uuidString, title: search.name, section: .navigation, menu: .go,
                           isEnabled: { _ in store.item(id) != nil }, shortcutDetail: scope, run: { context in
             guard let current = store.item(id) else { return }

@@ -181,9 +181,6 @@ struct ContentView: View {
         .floatingPanel(isPresented: Binding(get: { model.spacePreview != nil }, set: { if !$0 { model.spacePreview = nil } })) {
             if let url = model.spacePreview { SpacePreviewPanel(app: app, url: url).id(url) }
         }
-        .floatingPanel(isPresented: Binding(get: { model.largeFiles != nil }, set: { if !$0 { model.largeFiles = nil } })) {
-            LargeFilesPanel(app: app)
-        }
         .floatingPanel(isPresented: Binding(get: { model.sync != nil }, set: { if !$0 { model.sync = nil } })) {
             SyncPanel(app: app)
         }

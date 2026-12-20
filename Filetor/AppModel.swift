@@ -266,8 +266,6 @@ final class AppModel {
     var convertURLs: Set<URL>?
     /// Result of Find Duplicates or Compare Folders.
     var report: Report?
-    /// Large Files panel.
-    var largeFiles: LargeFiles?
     /// Space on a folder or archive: list of what is inside.
     var spacePreview: URL?
     var showFolderAccess = false
@@ -669,8 +667,8 @@ final class AppModel {
     }
 
     func openNewSavedSearch() {
-        guard let directory = active.fileDirectory, directory.isFileURL else { return }
-        savedSearchDialog = SavedSearch(folder: directory.path)
+        guard active.searchScopeDirectory != nil else { return }
+        savedSearchDialog = SavedSearch(usesCurrentFolder: true)
     }
 
     func newFile() { createItem(folder: false) }

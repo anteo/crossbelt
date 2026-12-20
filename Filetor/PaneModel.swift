@@ -54,11 +54,32 @@ final class PaneModel: Identifiable {
         return enclosingFolderSelection
     }
     /// Kept between launches: the sort stays as the user last set it, in every pane and tab.
-    var sortOrder: [KeyPathComparator<FileItem>] = PaneModel.savedSortOrder() {
+    private var folderSortOrder: [KeyPathComparator<FileItem>] = PaneModel.savedSortOrder() {
         didSet {
-            guard let first = sortOrder.first else { return }
+            guard let first = folderSortOrder.first else { return }
             UserDefaults.standard.set(FileTableView.Coordinator.key(for: first), forKey: "sortKey")
             UserDefaults.standard.set(first.order == .forward, forKey: "sortAscending")
+        }
+    }
+
+    private var resultSort: SearchSort? {
+        if savedSearchID != nil { return savedSearchSort }
+        return tagFilter == nil && !currentSearch.isEmpty ? searchCriteria.sort : nil
+    }
+
+    var sortOrder: [KeyPathComparator<FileItem>] {
+        get {
+            guard let sort = resultSort else { return folderSortOrder }
+            return [FileTableView.Coordinator.comparator(for: sort.column, ascending: sort.ascending)]
+        }
+        set {
+            guard resultSort != nil, let first = newValue.first else {
+                folderSortOrder = newValue
+                return
+            }
+            let sort = SearchSort(column: FileTableView.Coordinator.key(for: first), ascending: first.order == .forward)
+            if savedSearchID != nil { savedSearchSort = sort }
+            else { searchCriteria.sort = sort }
         }
     }
 
@@ -144,7 +165,10 @@ final class PaneModel: Identifiable {
     }
 
     var displayedSearch: SavedSearch? {
-        if let savedSearchID { return SavedSearchStore.shared.item(savedSearchID) }
+        if let savedSearchID, var query = SavedSearchStore.shared.item(savedSearchID) {
+            query.sort = savedSearchSort
+            return query
+        }
         guard tagFilter == nil else { return nil }
         let query = currentSearch
         return query.isEmpty ? nil : query
@@ -163,6 +187,8 @@ final class PaneModel: Identifiable {
     var tagFilter: String?
     /// Set when the list shows a saved search (tagFilter then holds its name).
     var savedSearchID: UUID?
+    private var savedSearchRoot: URL?
+    private var savedSearchSort: SearchSort?
     var tagResults: [FileItem] = [] {
         didSet {
             if selectFirstResultWhenAvailable, !tagResults.isEmpty, fileContent == .tags {
@@ -237,8 +263,8 @@ final class PaneModel: Identifiable {
         restartSearch()
     }
 
-    func applySearch(_ query: SavedSearch, aiPrompt: String? = nil) {
-        guard supportsRecursiveSearch else { return }
+    func applySearch(_ search: SavedSearch, aiPrompt: String? = nil) {
+        guard supportsRecursiveSearch, let query = search.resolved(in: searchScopeDirectory) else { return }
         let root = searchDirectory ?? browsingDirectory
         if tagFilter != nil { clearTag() }
         clearSearchInput()
@@ -293,6 +319,11 @@ final class PaneModel: Identifiable {
         case .search: return searchDirectory ?? browsingDirectory
         case .tags: return currentURL
         }
+    }
+
+    var searchScopeDirectory: URL? {
+        guard let directory = savedSearchRoot ?? fileDirectory, directory.isFileURL else { return nil }
+        return directory
     }
 
     /// Search and tag results display entries without choosing a destination for writes.
@@ -771,18 +802,22 @@ final class PaneModel: Identifiable {
     }
 
     func showSaved(_ search: SavedSearch) {
+        let root = searchScopeDirectory
+        guard let resolved = search.resolved(in: root) else { return }
         showFolder()
         stopSearch()
         searchDirectory = nil
         navigationGeneration += 1
         resetFileViewState()
         savedSearchID = search.id
+        savedSearchRoot = root
+        savedSearchSort = search.sort
         tagScanCandidate = nil
         tagFilter = search.name
         tagResults = []
         selection.removeAll()
         clearSearchInput()
-        startTagQuery(saved: search)
+        startTagQuery(saved: resolved)
     }
 
     func showTag(_ name: String) {
@@ -793,6 +828,8 @@ final class PaneModel: Identifiable {
         navigationGeneration += 1
         resetFileViewState()
         savedSearchID = nil
+        savedSearchRoot = nil
+        savedSearchSort = nil
         tagScanCandidate = directory.isFileURL ? directory : nil
         tagFilter = name
         tagResults = []
@@ -810,6 +847,8 @@ final class PaneModel: Identifiable {
         tagScanCandidate = nil
         tagFilter = nil
         savedSearchID = nil
+        savedSearchRoot = nil
+        savedSearchSort = nil
         tagResults = []
         tagSearching = false
     }
@@ -823,7 +862,11 @@ final class PaneModel: Identifiable {
         tagSearching = true
         let generation = navigationGeneration
         if let saved = saved ?? savedSearchID.flatMap({ SavedSearchStore.shared.item($0) }) {
-            let stream = saved.results(showHidden: showHidden)
+            guard let query = saved.resolved(in: savedSearchRoot) else {
+                tagSearching = false
+                return
+            }
+            let stream = query.results(showHidden: showHidden)
             tagTask = Task { [weak self] in
                 var refreshed: [FileItem] = []
                 for await batch in stream {
