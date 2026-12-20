@@ -1,5 +1,5 @@
 {
-  "originHash" : "cd2b8c4fdc626d678d807860ded516e9fb24ebed7aa1a14dd9d7c9ac175f0d13",
+  "originHash" : "836311963d1dc072a9895ccf8b492fc97c4b29591ac3bfea5d225e2a3901b48d",
   "pins" : [
     {
       "identity" : "bigint",
@@ -17,6 +17,15 @@
       "state" : {
         "revision" : "ae8562f895de06ccb86fdb1cbb65fd99c8976e12",
         "version" : "0.12.1"
+      }
+    },
+    {
+      "identity" : "highlightswift",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/appstefan/HighlightSwift.git",
+      "state" : {
+        "revision" : "af38c32bf2625e96e10c2dd5fbc105984e61a2e5",
+        "version" : "1.2.0"
       }
     },
     {

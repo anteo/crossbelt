@@ -1,4 +1,5 @@
 import AppKit
+import HighlightSwift
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -6,6 +7,7 @@ struct ExternalToolsSettings: View {
     let toolbar: ToolbarModel
     let scale: CGFloat
     var store = ExternalToolStore.shared
+    @Environment(\.closePanel) private var closePanel
     @State private var editing: ExternalTool?
     @State private var showScriptHelpers = false
 
@@ -45,6 +47,9 @@ struct ExternalToolsSettings: View {
                         .buttonStyle(PathsButtonStyle(scale: scale))
                 }
             }
+            .background {
+                Button("") { closePanel() }.keyboardShortcut(.cancelAction).opacity(0).frame(width: 0, height: 0)
+            }
         }
     }
 
@@ -64,11 +69,12 @@ private struct ScriptHelpersEditor: View {
             Text(L10n.text("Script Helpers")).fontWeight(.semibold)
             Text(L10n.text("Shared functions available to every external script."))
                 .font(.system(size: 11 * scale)).foregroundStyle(.secondary)
-            ExternalScriptField(text: $draft, scale: scale, title: L10n.text("Script Helpers"))
+            ExternalScriptField(text: $draft, scale: scale, title: L10n.text("Script Helpers"), cancel: cancel)
             HStack(spacing: 10 * scale) {
                 Spacer()
                 Button(L10n.text("Cancel"), action: cancel)
                     .buttonStyle(PathsButtonStyle(scale: scale))
+                    .keyboardShortcut(.cancelAction)
                 Button(L10n.text("Save")) { finish(draft) }
                     .buttonStyle(PathsButtonStyle(scale: scale, prominent: true))
             }
@@ -360,8 +366,9 @@ struct ExternalToolEditor: View {
             HStack(spacing: 10 * scale) {
                 Toggle(L10n.text("Use for Edit"), isOn: $tool.useForEdit)
                 Spacer(minLength: 0)
-                Button(L10n.text("Cancel")) { finish(nil) }
+                Button(L10n.text("Cancel"), action: cancel)
                     .buttonStyle(PathsButtonStyle(scale: scale))
+                    .keyboardShortcut(.cancelAction)
                     .fixedSize()
                 Button(L10n.text("Save")) {
                     tool.name = tool.name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -378,6 +385,8 @@ struct ExternalToolEditor: View {
         Binding(get: { tool.mimeTypes ?? "" }, set: { tool.mimeTypes = $0.isEmpty ? nil : $0 })
     }
 
+    private func cancel() { finish(nil) }
+
     private func field(_ title: String, alignment: VerticalAlignment = .center,
                        @ViewBuilder content: () -> some View) -> some View {
         HStack(alignment: alignment, spacing: 8 * scale) {
@@ -390,7 +399,7 @@ struct ExternalToolEditor: View {
     private var scriptEditor: some View {
         VStack(alignment: .leading, spacing: 8 * scale) {
             Text(L10n.text("Script")).fontWeight(.semibold)
-            ExternalScriptField(text: $tool.script, scale: scale, title: L10n.text("Script"))
+            ExternalScriptField(text: $tool.script, scale: scale, title: L10n.text("Script"), cancel: cancel)
 
             HStack {
                 Text(L10n.text("Arguments")).fontWeight(.semibold)
@@ -500,28 +509,181 @@ private struct ExternalScriptField: View {
     @Binding var text: String
     let scale: CGFloat
     let title: String
+    let cancel: () -> Void
 
     var body: some View {
-        // Include the line after a trailing newline so the editor can show the caret there.
-        Text(verbatim: text + "\u{200B}")
-            .fixedSize(horizontal: false, vertical: true)
-            .hidden()
-            .accessibilityHidden(true)
-            .padding(.horizontal, 12 * scale)
-            .padding(.vertical, 10 * scale)
-            .frame(maxWidth: .infinity, minHeight: 74 * scale, alignment: .topLeading)
-            .overlay {
-                TextEditor(text: $text)
-                    .scrollDisabled(true)
-                    .scrollIndicators(.hidden)
-                    .padding(4 * scale)
-                    .accessibilityLabel(title)
-            }
-            .font(.system(size: 12 * scale, design: .monospaced))
+        editor(minimumHeight: 74 * scale)
             .overlay {
                 RoundedRectangle(cornerRadius: 6)
                     .strokeBorder(Color.primary.opacity(0.15))
                     .allowsHitTesting(false)
             }
+    }
+
+    private func editor(minimumHeight: CGFloat) -> some View {
+        ScriptTextView(source: text, scale: scale, title: title, minimumHeight: minimumHeight,
+                       change: { text = $0 }, cancel: cancel)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+    }
+}
+
+private struct ScriptTextView: NSViewRepresentable {
+    let source: String
+    let scale: CGFloat
+    let title: String
+    let minimumHeight: CGFloat
+    let change: (String) -> Void
+    let cancel: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(change: change) }
+
+    func makeNSView(context: Context) -> TextView {
+        let view = TextView(usingTextLayoutManager: false)
+        view.drawsBackground = false
+        view.isRichText = false
+        view.allowsUndo = true
+        view.smartInsertDeleteEnabled = false
+        view.isAutomaticLinkDetectionEnabled = false
+        view.isAutomaticQuoteSubstitutionEnabled = false
+        view.isAutomaticDashSubstitutionEnabled = false
+        view.isAutomaticSpellingCorrectionEnabled = false
+        view.isAutomaticTextReplacementEnabled = false
+        view.isContinuousSpellCheckingEnabled = false
+        view.isHorizontallyResizable = false
+        view.isVerticallyResizable = false
+        view.textContainer?.widthTracksTextView = true
+        view.textContainer?.heightTracksTextView = false
+        view.textContainer?.lineFragmentPadding = 0
+        view.setAccessibilityLabel(title)
+        view.delegate = context.coordinator
+        return view
+    }
+
+    func updateNSView(_ view: TextView, context: Context) {
+        context.coordinator.change = change
+        view.cancel = cancel
+        let font = NSFont.monospacedSystemFont(ofSize: 12 * scale, weight: .regular)
+        let inset = NSSize(width: 8 * scale, height: 6 * scale)
+        if view.font != font { view.font = font }
+        if view.textContainerInset != inset { view.textContainerInset = inset }
+        if !view.string.utf16.elementsEqual(source.utf16) { view.string = source }
+        context.coordinator.updateHighlight(in: view, source: source, colorScheme: context.environment.colorScheme)
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView view: TextView, context: Context) -> CGSize? {
+        guard let width = proposal.width, width.isFinite, width > 0,
+              let container = view.textContainer, let layout = view.layoutManager else { return nil }
+        let inset = view.textContainerInset
+        container.size = CGSize(width: max(1, width - 2 * inset.width), height: .greatestFiniteMagnitude)
+        layout.ensureLayout(for: container)
+        // The extra line fragment holds the caret after a trailing newline.
+        let textHeight = max(layout.usedRect(for: container).maxY, layout.extraLineFragmentUsedRect.maxY)
+        return CGSize(width: width, height: max(minimumHeight, ceil(textHeight + 2 * inset.height)))
+    }
+
+    static func dismantleNSView(_ view: TextView, coordinator: Coordinator) {
+        view.delegate = nil
+        coordinator.highlightTask?.cancel()
+    }
+
+    final class TextView: NSTextView {
+        var cancel: () -> Void = {}
+
+        override func insertNewline(_ sender: Any?) {
+            let selection = selectedRange()
+            let source = string as NSString
+            guard let prefix = editableLinePrefix(in: source, before: selection.location) else {
+                super.insertNewline(sender)
+                return
+            }
+
+            let indent = leadingIndent(in: source.substring(with: prefix))
+            if indent.isEmpty {
+                super.insertNewline(sender)
+            } else {
+                insertText("\n\(indent)", replacementRange: selection)
+            }
+        }
+
+        override func deleteBackward(_ sender: Any?) {
+            let selection = selectedRange()
+            let source = string as NSString
+            guard selection.length == 0, let prefix = editableLinePrefix(in: source, before: selection.location),
+                  prefix.length > 0 else {
+                super.deleteBackward(sender)
+                return
+            }
+            let indent = source.substring(with: prefix)
+            guard leadingIndent(in: indent).endIndex == indent.endIndex else {
+                super.deleteBackward(sender)
+                return
+            }
+
+            var previousIndentLength = 0
+            let precedingLines = NSRange(location: 0, length: prefix.location)
+            source.enumerateSubstrings(in: precedingLines, options: [.byLines, .reverse]) { line, _, _, stop in
+                guard let line else { return }
+                let previousIndent = self.leadingIndent(in: line)
+                guard previousIndent.endIndex != line.endIndex, previousIndent.utf16.count < prefix.length,
+                      indent.hasPrefix(previousIndent) else { return }
+                previousIndentLength = previousIndent.utf16.count
+                stop.pointee = true
+            }
+            let removedIndent = NSRange(location: prefix.location + previousIndentLength,
+                                        length: prefix.length - previousIndentLength)
+            insertText("", replacementRange: removedIndent)
+        }
+
+        private func editableLinePrefix(in source: NSString, before location: Int) -> NSRange? {
+            guard !hasMarkedText(), selectedRanges.count == 1, location <= source.length else { return nil }
+            let lineStart = source.lineRange(for: NSRange(location: location, length: 0)).location
+            return NSRange(location: lineStart, length: location - lineStart)
+        }
+
+        private func leadingIndent(in line: String) -> Substring {
+            line.prefix { $0 == " " || $0 == "\t" }
+        }
+
+        override func cancelOperation(_ sender: Any?) { cancel() }
+    }
+
+    final class Coordinator: NSObject, NSTextViewDelegate {
+        private static let highlighter = Highlight()
+        private var requestedSource: String?
+        private var requestedScheme: ColorScheme?
+        var highlightTask: Task<Void, Never>?
+        var change: (String) -> Void
+
+        init(change: @escaping (String) -> Void) { self.change = change }
+
+        func textDidChange(_ notification: Notification) {
+            if let view = notification.object as? NSTextView { change(view.string) }
+        }
+
+        func updateHighlight(in view: NSTextView, source: String, colorScheme: ColorScheme) {
+            if requestedScheme == colorScheme, let requestedSource,
+               requestedSource.utf16.elementsEqual(source.utf16) { return }
+            requestedSource = source
+            requestedScheme = colorScheme
+            highlightTask?.cancel()
+            guard !source.isEmpty else { return }
+
+            let colors: HighlightColors = colorScheme == .dark ? .dark(.xcode) : .light(.xcode)
+            highlightTask = Task { [weak view] in
+                try? await Task.sleep(for: .milliseconds(120))
+                guard !Task.isCancelled else { return }
+                let result = try? await Self.highlighter.request(source, mode: .languageIgnoreIllegal(.bash), colors: colors)
+                guard !Task.isCancelled, let view, view.string.utf16.elementsEqual(source.utf16),
+                      let layout = view.layoutManager else { return }
+                let range = NSRange(location: 0, length: source.utf16.count)
+                // Keep syntax colors out of the text storage and undo history.
+                layout.removeTemporaryAttribute(.foregroundColor, forCharacterRange: range)
+                guard let result, let styled = try? NSAttributedString(result.attributedText, including: \.appKit),
+                      styled.string.utf16.elementsEqual(source.utf16) else { return }
+                styled.enumerateAttribute(.foregroundColor, in: range) { color, tokenRange, _ in
+                    if let color { layout.addTemporaryAttribute(.foregroundColor, value: color, forCharacterRange: tokenRange) }
+                }
+            }
+        }
     }
 }

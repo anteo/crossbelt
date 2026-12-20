@@ -599,7 +599,11 @@ struct SettingsSheet: View {
         }
         .frame(height: min(500 * s, maxHeight))
         .font(.system(size: 13 * s))
-        .background { Button("") { dismiss() }.keyboardShortcut(.cancelAction).opacity(0).frame(width: 0, height: 0) }
+        .background {
+            if page != .externalTools {
+                Button("") { dismiss() }.keyboardShortcut(.cancelAction).opacity(0).frame(width: 0, height: 0)
+            }
+        }
         .onAppear {
             apiKeyText = AIStore.apiKey()
             if let requested = app.settingsPage {

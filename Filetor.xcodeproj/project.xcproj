@@ -42,6 +42,12 @@
       "version": {
         "up-to-next-major-version": "1.6.0",
       },
+    }, {
+      "kind": "remote",
+      "repository": "https://github.com/appstefan/HighlightSwift.git",
+      "version": {
+        "up-to-next-major-version": "1.2.0",
+      },
     },
   ],
   "files": [
@@ -85,6 +91,10 @@
         {
           "package": "Citadel",
           "product-name": "Citadel",
+          "build-phase": { "build-phase": "frameworks" },
+        }, {
+          "package": "HighlightSwift",
+          "product-name": "HighlightSwift",
           "build-phase": { "build-phase": "frameworks" },
         }, {
           "package": "libwebp-Xcode",
