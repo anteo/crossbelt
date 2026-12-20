@@ -196,6 +196,7 @@ struct AppCommand: Identifiable {
     private static let image: (CommandContext) -> Bool = { $0.urls.contains(where: FileTools.isImage) }
 
     static let all = fileCommands + editCommands + viewCommands + navigationCommands + toolCommands + contextualCommands
+        + settingsPageCommands
 
     private static let fileCommands: [AppCommand] = [
         .init(id: "newWindow", title: L10n.text("New Window"), section: .window,
@@ -586,6 +587,14 @@ struct AppCommand: Identifiable {
         .init(id: "settings", title: L10n.text("Settings…"), section: .window, shortcuts: [.init(",")], menu: .settings,
               toolbar: .init("customize", "gearshape", title: L10n.text("Settings")), run: { $0.app.showSettings = true })
     ]
+
+    private static let settingsPageCommands = SettingsPage.allCases.map { page in
+        AppCommand(id: "settingsPage:\(page.id)", title: L10n.format("Settings › %@", page.title), section: .window,
+                   inShortcuts: false, run: { context in
+            context.app.settingsPage = page
+            context.app.showSettings = true
+        })
+    }
 
     static let sharingServices: [NSSharingService.Name] = [.sendViaAirDrop, .composeEmail, .composeMessage]
 

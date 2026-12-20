@@ -601,12 +601,11 @@ struct SettingsSheet: View {
                 Button("") { dismiss() }.keyboardShortcut(.cancelAction).opacity(0).frame(width: 0, height: 0)
             }
         }
-        .onAppear {
-            apiKeyText = AIStore.apiKey()
-            if let requested = app.settingsPage {
-                page = requested
-                app.settingsPage = nil
-            }
+        .onAppear { apiKeyText = AIStore.apiKey() }
+        .onChange(of: app.settingsPage, initial: true) { _, requested in
+            guard let requested else { return }
+            page = requested
+            app.settingsPage = nil
         }
         .onChange(of: showHidden) { _, v in app.setHidden(v) }
         .onChange(of: app.toolbarModel.showLabels) { _, _ in app.toolbarModel.save() }
