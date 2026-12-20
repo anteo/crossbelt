@@ -78,7 +78,7 @@ private struct ExternalToolsTable: NSViewRepresentable {
         table.setDraggingSourceOperationMask([], forLocal: false)
 
         for (id, title) in [("grip", ""), ("name", L10n.text("Name")),
-                            ("extensions", L10n.text("Extensions")), ("actions", "")] {
+                            ("fileTypes", L10n.text("Extensions / MIME")), ("actions", "")] {
             let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(id))
             column.title = title
             column.resizingMask = id == "name" ? .autoresizingMask : []
@@ -195,9 +195,9 @@ private struct ExternalToolsTable: NSViewRepresentable {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, parent.cellInset)
                 .font(.system(size: 13 * parent.scale))
-            case "extensions":
-                let extensions = tool.allowedExtensions.sorted().joined(separator: ", ")
-                let label = extensions.isEmpty ? L10n.text("any extension") : extensions
+            case "fileTypes":
+                let filters = tool.allowedExtensions.sorted() + tool.allowedMIMETypes.sorted()
+                let label = filters.isEmpty ? L10n.text("any extension") : filters.joined(separator: ", ")
                 Text(label)
                     .font(.system(size: 13 * parent.scale))
                     .foregroundStyle(.secondary)
@@ -294,13 +294,17 @@ struct ExternalToolEditor: View {
                 .pickerStyle(.segmented)
                 .labelsHidden()
             }
-            field(L10n.text("Extensions"), alignment: .firstTextBaseline) {
+            field(L10n.text("Extensions")) {
+                TextField(L10n.text("Extensions"), text: $tool.extensions, prompt: Text(verbatim: "md, txt"))
+                    .textFieldStyle(PathsTextFieldStyle(scale: scale))
+            }
+            field(L10n.text("MIME Types"), alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 5 * scale) {
-                    TextField(L10n.text("any extension"), text: $tool.extensions)
+                    TextField(L10n.text("MIME Types"), text: mimeTypes, prompt: Text(verbatim: "image/*, application/pdf"))
                         .textFieldStyle(PathsTextFieldStyle(scale: scale))
                     VStack(alignment: .leading, spacing: 3 * scale) {
-                        Text(L10n.text("Use commas or spaces. Leave blank for any extension."))
-                        Text(L10n.text("Edit prefers matching extensions over any extension. List order breaks ties."))
+                        Text(L10n.text("Use commas or spaces. Either field can match. Leave both blank for any type."))
+                        Text(L10n.text("Edit prefers matching filters. List order breaks ties."))
                     }
                     .font(.system(size: 11 * scale))
                     .foregroundStyle(.secondary)
@@ -333,6 +337,10 @@ struct ExternalToolEditor: View {
                 .disabled(!tool.isConfigured)
             }
         }
+    }
+
+    private var mimeTypes: Binding<String> {
+        Binding(get: { tool.mimeTypes ?? "" }, set: { tool.mimeTypes = $0.isEmpty ? nil : $0 })
     }
 
     private func field(_ title: String, alignment: VerticalAlignment = .center,

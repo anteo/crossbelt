@@ -169,13 +169,24 @@
         }
       }
     },
-    "Edit prefers matching extensions over any extension. List order breaks ties." : {
+    "Edit prefers matching filters. List order breaks ties." : {
       "extractionState" : "manual",
       "localizations" : {
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Для «Редактировать» совпадение по расширению важнее «любого расширения». При равном приоритете важен порядок списка."
+            "value" : "Для «Редактировать» совпадения по фильтру в приоритете. При равном приоритете важен порядок списка."
+          }
+        }
+      }
+    },
+    "Extensions / MIME" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Расширения / MIME"
           }
         }
       }
@@ -242,6 +253,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Текстовый аргумент"
+          }
+        }
+      }
+    },
+    "MIME Types" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Типы MIME"
           }
         }
       }
@@ -400,13 +422,13 @@
         }
       }
     },
-    "Use commas or spaces. Leave blank for any extension." : {
+    "Use commas or spaces. Either field can match. Leave both blank for any type." : {
       "extractionState" : "manual",
       "localizations" : {
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Запятые или пробелы. Пустое поле означает любое расширение."
+            "value" : "Разделители — запятые или пробелы. Достаточно совпадения в одном поле. Оба поля пустые — подходят любые типы файлов."
           }
         }
       }

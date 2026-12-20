@@ -50,3 +50,37 @@ import Testing
     let context = CommandContext(app: app, selection: [FileItem(url: file)])
     #expect(ExternalToolStore(defaults: defaults).editor(in: context)?.id == markdown.id)
 }
+
+@Test @MainActor func mimeFiltersMatchEitherFieldAndTakePriorityOverFallback() throws {
+    let suite = "ExternalToolTests.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let store = ExternalToolStore(defaults: defaults)
+    let app = AppModel()
+    let root = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    func context(_ names: String...) throws -> CommandContext {
+        let items = try names.map { name in
+            let file = root.appending(path: name)
+            try Data().write(to: file)
+            return FileItem(url: file)
+        }
+        return CommandContext(app: app, selection: items)
+    }
+
+    let application = URL(fileURLWithPath: "/System/Applications/Preview.app")
+    let fallback = ExternalTool(name: "General editor", application: application, useForEdit: true)
+    let images = ExternalTool(name: "Image editor", application: application, mimeTypes: "image/*", useForEdit: true)
+    let specific = ExternalTool(name: "PNG and text editor", application: application, extensions: "txt", mimeTypes: "IMAGE/PNG")
+    store.save(fallback)
+    store.save(images)
+
+    let imageSelection = try context("first.jpg", "second.PNG")
+    let mixedSelection = try context("second.PNG", "notes.txt")
+    let jpegSelection = try context("first.jpg")
+    #expect(images.canRun(in: imageSelection))
+    #expect(!images.canRun(in: mixedSelection))
+    #expect(specific.canRun(in: mixedSelection))
+    #expect(!specific.canRun(in: jpegSelection))
+    #expect(ExternalToolStore(defaults: defaults).editor(in: imageSelection)?.id == images.id)
+}

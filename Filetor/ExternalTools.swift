@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 nonisolated struct ExternalTool: Codable, Equatable, Identifiable, Sendable {
     enum Kind: String, Codable, CaseIterable {
@@ -19,6 +20,7 @@ nonisolated struct ExternalTool: Codable, Equatable, Identifiable, Sendable {
     var script = ""
     var arguments: [ExternalToolArgument] = [.init(parameter: .selection)]
     var extensions = ""
+    var mimeTypes: String?
     var useForEdit = false
     var runPerFile = false
     var showOutput = false
@@ -29,6 +31,11 @@ nonisolated struct ExternalTool: Codable, Equatable, Identifiable, Sendable {
             $0.trimmingCharacters(in: CharacterSet(charactersIn: ".")).lowercased()
         }.filter { !$0.isEmpty })
     }
+    var allowedMIMETypes: Set<String> {
+        Set((mimeTypes ?? "").split { $0 == "," || $0.isWhitespace }.map { $0.lowercased() })
+    }
+    var hasFileTypeFilter: Bool { !allowedExtensions.isEmpty || !allowedMIMETypes.isEmpty }
+
     var isConfigured: Bool {
         guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
         return kind == .application ? application?.isFileURL == true
@@ -117,7 +124,7 @@ final class ExternalToolStore {
     func editor(in context: CommandContext) -> ExternalTool? {
         guard !context.items.isEmpty else { return nil }
         let matches = items.filter { $0.useForEdit && $0.canRun(in: context) }
-        return matches.first { !$0.allowedExtensions.isEmpty } ?? matches.first
+        return matches.first { $0.hasFileTypeFilter } ?? matches.first
     }
 }
 
@@ -126,9 +133,14 @@ extension ExternalTool {
         guard isConfigured, context.dropStack == nil else { return false }
         let items = context.items
         let extensions = allowedExtensions
-        guard extensions.isEmpty || (!items.isEmpty && items.allSatisfy({
-            !$0.isDirectory && extensions.contains($0.url.pathExtension.lowercased())
-        })) else { return false }
+        let mimeTypes = allowedMIMETypes
+        if !extensions.isEmpty || !mimeTypes.isEmpty {
+            guard !items.isEmpty, !items.contains(where: \.isDirectory) else { return false }
+            let selectedExtensions = Set(items.map { $0.url.pathExtension.lowercased() })
+            guard selectedExtensions.allSatisfy({ extensionName in
+                extensions.contains(extensionName) || Self.matchesMIMEType(of: extensionName, against: mimeTypes)
+            }) else { return false }
+        }
         switch kind {
         case .application:
             return !items.isEmpty && items.allSatisfy {
@@ -136,6 +148,16 @@ extension ExternalTool {
             }
         case .script:
             return scriptRuns(in: context, items: items) != nil
+        }
+    }
+
+    private static func matchesMIMEType(of extensionName: String, against filters: Set<String>) -> Bool {
+        guard !filters.isEmpty, !extensionName.isEmpty, let type = UTType(filenameExtension: extensionName) else { return false }
+        if filters.contains("image/*"), type.conforms(to: .image) { return true }
+        return (type.tags[.mimeType] ?? []).contains { tag in
+            let mime = tag.lowercased()
+            let group = mime.prefix { $0 != "/" }
+            return filters.contains(mime) || filters.contains("\(group)/*")
         }
     }
 
