@@ -234,6 +234,9 @@ struct AppCommand: Identifiable {
               requirement: .localSelection, run: { c in
             if let url = c.targetURL { c.app.open(c.urls, with: url) }
         }),
+        .init(id: "editWithTool", title: L10n.text("Edit File"), section: .files, shortcuts: [.init("e")], menu: .file, group: 1,
+              isEnabled: { ExternalToolStore.shared.editor(in: $0) != nil },
+              run: { context in ExternalToolStore.shared.editor(in: context)?.run(in: context) }),
         .init(id: "quickLook", title: L10n.text("Quick Look"), section: .files, shortcuts: [.init(.space, [], scope: .pane, keyCodes: [49])],
               menu: .file, group: 1, toolbar: .init("quickLook", "eye"),
               isEnabled: { c in c.items.contains { c.pane.fileSystems.canPreview($0) } }, run: { c in

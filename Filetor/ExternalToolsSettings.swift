@@ -1,0 +1,478 @@
+import AppKit
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct ExternalToolsSettings: View {
+    let toolbar: ToolbarModel
+    let scale: CGFloat
+    var store = ExternalToolStore.shared
+    @State private var editing: ExternalTool?
+
+    var body: some View {
+        if let editing {
+            ExternalToolEditor(tool: editing, scale: scale) { tool in
+                if let tool { store.save(tool) }
+                self.editing = nil
+            }
+            .id(editing.id)
+        } else {
+            VStack(alignment: .leading, spacing: 10 * scale) {
+                if store.items.isEmpty {
+                    Text(L10n.text("No external tools yet.")).foregroundStyle(.secondary)
+                } else {
+                    let table = ExternalToolsTable(tools: store.items, scale: scale,
+                                                   selectionColor: AccentStore.shared.customColor, move: store.move,
+                                                   edit: { editing = $0 }, remove: remove)
+                    table.frame(height: table.height)
+                        .overlay(alignment: .top) {
+                            Rectangle()
+                                .fill(Color(nsColor: .separatorColor))
+                                .frame(height: 1)
+                                .allowsHitTesting(false)
+                        }
+                }
+                Button(L10n.text("Add Tool…")) { editing = ExternalTool() }
+                    .buttonStyle(PathsButtonStyle(scale: scale, prominent: true))
+            }
+        }
+    }
+
+    private func remove(_ tool: ExternalTool) {
+        if toolbar.contains(tool.commandID) { toolbar.toggle(tool.commandID) }
+        store.remove(tool)
+    }
+}
+
+private struct ExternalToolsTable: NSViewRepresentable {
+    let tools: [ExternalTool]
+    let scale: CGFloat
+    let selectionColor: Color?
+    let move: (UUID, Int) -> Bool
+    let edit: (ExternalTool) -> Void
+    let remove: (ExternalTool) -> Void
+
+    private static let dragType = NSPasteboard.PasteboardType("com.anteo.filetor.external-tool")
+    private static let headerTextInset: CGFloat = 2
+    private var cellInset: CGFloat { 4 * scale }
+    private var iconSize: CGFloat { 20 * scale }
+    private var iconSpacing: CGFloat { 8 * scale }
+    private var rowHeight: CGFloat { 42 * scale }
+    var height: CGFloat { rowHeight * CGFloat(min(tools.count, 8)) + 25 }
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let table = ToolTableView()
+        table.style = .plain
+        table.backgroundColor = .controlBackgroundColor
+        table.intercellSpacing = .zero
+        table.gridStyleMask = .solidHorizontalGridLineMask
+        table.allowsColumnReordering = false
+        table.allowsColumnResizing = false
+        table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
+        table.setAccessibilityLabel(L10n.text("External Tools"))
+        table.delegate = context.coordinator
+        table.dataSource = context.coordinator
+        table.registerForDraggedTypes([Self.dragType])
+        table.setDraggingSourceOperationMask(.move, forLocal: true)
+        table.setDraggingSourceOperationMask([], forLocal: false)
+
+        for (id, title) in [("grip", ""), ("name", L10n.text("Name")),
+                            ("extensions", L10n.text("Extensions")), ("actions", "")] {
+            let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(id))
+            column.title = title
+            column.resizingMask = id == "name" ? .autoresizingMask : []
+            table.addTableColumn(column)
+        }
+        let scroll = NSScrollView()
+        scroll.documentView = table
+        scroll.drawsBackground = false
+        scroll.autohidesScrollers = true
+        configure(table, in: scroll)
+        return scroll
+    }
+
+    func updateNSView(_ scroll: NSScrollView, context: Context) {
+        guard let table = scroll.documentView as? ToolTableView else { return }
+        let coordinator = context.coordinator
+        let previous = coordinator.parent
+        coordinator.parent = self
+        if previous.selectionColor != selectionColor {
+            FileSelectionRowView.updateColor(selectionColor, in: table)
+        }
+        guard previous.tools != tools || previous.scale != scale else { return }
+        let selection = table.selectedRow
+        let selectedID = previous.tools.indices.contains(selection) ? previous.tools[selection].id : nil
+        configure(table, in: scroll)
+        table.reloadData()
+        if let selectedID, let row = tools.firstIndex(where: { $0.id == selectedID }) {
+            table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+        } else {
+            table.deselectAll(nil)
+        }
+    }
+
+    private func configure(_ table: ToolTableView, in scroll: NSScrollView) {
+        table.rowHeight = rowHeight
+        table.tableColumns[0].isHidden = tools.count < 2
+        table.tableColumns[0].width = 28 * scale
+        table.tableColumns[2].width = 144 * scale
+        let showsScroller = tools.count > 8
+        table.tableColumns[3].width = 66 * scale + (showsScroller ? SettingsSheet.scrollIndicatorSpace : 0)
+        scroll.hasVerticalScroller = showsScroller
+
+        alignHeader(table.tableColumns[1], leadingEdge: cellInset + iconSize + iconSpacing, in: table)
+        alignHeader(table.tableColumns[2], leadingEdge: cellInset, in: table)
+        table.headerView?.needsDisplay = true
+    }
+
+    private func alignHeader(_ column: NSTableColumn, leadingEdge: CGFloat, in table: NSTableView) {
+        let cell = column.headerCell
+        let bounds = NSRect(x: 0, y: 0, width: column.width, height: table.headerView?.bounds.height ?? 25)
+        let textOrigin = cell.titleRect(forBounds: bounds).minX + Self.headerTextInset
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = cell.alignment
+        paragraph.lineBreakMode = cell.lineBreakMode
+        paragraph.firstLineHeadIndent = max(0, leadingEdge - textOrigin)
+        let title = NSMutableAttributedString(attributedString: cell.attributedStringValue)
+        title.addAttribute(.paragraphStyle, value: paragraph, range: NSRange(location: 0, length: title.length))
+        cell.attributedStringValue = title
+    }
+
+    final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate {
+        var parent: ExternalToolsTable
+
+        init(_ parent: ExternalToolsTable) { self.parent = parent }
+
+        func numberOfRows(in tableView: NSTableView) -> Int { parent.tools.count }
+
+        func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
+            FileSelectionRowView.make(in: tableView, owner: self, selectionColor: parent.selectionColor)
+        }
+
+        func tableView(_ tableView: NSTableView, viewFor column: NSTableColumn?, row: Int) -> NSView? {
+            guard let column, parent.tools.indices.contains(row) else { return nil }
+            let tool = parent.tools[row]
+            let host = NSHostingView(rootView: cellContent(column.identifier.rawValue, tool: tool))
+            host.translatesAutoresizingMaskIntoConstraints = false
+            let cell = NSTableCellView()
+            cell.addSubview(host)
+            NSLayoutConstraint.activate([
+                host.leadingAnchor.constraint(equalTo: cell.leadingAnchor),
+                host.trailingAnchor.constraint(equalTo: cell.trailingAnchor),
+                host.topAnchor.constraint(equalTo: cell.topAnchor),
+                host.bottomAnchor.constraint(equalTo: cell.bottomAnchor),
+            ])
+            return cell
+        }
+
+        @ViewBuilder private func cellContent(_ column: String, tool: ExternalTool) -> some View {
+            switch column {
+            case "grip":
+                Image(systemName: "line.3.horizontal")
+                    .foregroundStyle(.secondary)
+                    .help(L10n.text("Drag to reorder"))
+                    .accessibilityLabel(L10n.text("Drag to reorder"))
+            case "name":
+                HStack(spacing: parent.iconSpacing) {
+                    Group {
+                        if tool.kind == .application, let url = tool.application,
+                           FileManager.default.fileExists(atPath: url.path) {
+                            Image(nsImage: NSWorkspace.shared.icon(forFile: url.path)).resizable().scaledToFit()
+                        } else {
+                            Image(systemName: tool.kind.symbol).foregroundStyle(Color.filetor)
+                        }
+                    }
+                    .frame(width: parent.iconSize, height: parent.iconSize)
+                    .accessibilityHidden(true)
+
+                    VStack(alignment: .leading, spacing: 2 * parent.scale) {
+                        Text(tool.name).help(tool.name)
+                        Text(tool.kind.title).font(.system(size: 11 * parent.scale)).foregroundStyle(.secondary)
+                    }
+                    .lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, parent.cellInset)
+                .font(.system(size: 13 * parent.scale))
+            case "extensions":
+                let extensions = tool.allowedExtensions.sorted().joined(separator: ", ")
+                let label = extensions.isEmpty ? L10n.text("any extension") : extensions
+                Text(label)
+                    .font(.system(size: 13 * parent.scale))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, parent.cellInset)
+                    .help(label)
+            default:
+                HStack(spacing: 4 * parent.scale) {
+                    actionButton("pencil", title: L10n.text("Edit…")) { [weak self] in self?.parent.edit(tool) }
+                    actionButton("trash", title: L10n.text("Remove")) { [weak self] in self?.parent.remove(tool) }
+                }
+                .padding(.leading, 3 * parent.scale)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+
+        private func actionButton(_ symbol: String, title: String, action: @escaping () -> Void) -> some View {
+            Button(action: action) {
+                Image(systemName: symbol)
+                    .font(.system(size: 13 * parent.scale))
+                    .frame(width: 28 * parent.scale, height: 26 * parent.scale)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .foregroundStyle(.secondary)
+            .accessibilityLabel(title)
+            .help(title)
+        }
+
+        func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? {
+            guard parent.tools.count > 1, parent.tools.indices.contains(row) else { return nil }
+            let item = NSPasteboardItem()
+            item.setString(parent.tools[row].id.uuidString, forType: ExternalToolsTable.dragType)
+            return item
+        }
+
+        func tableView(_ tableView: NSTableView, draggingSession session: NSDraggingSession, willBeginAt screenPoint: NSPoint,
+                       forRowIndexes rowIndexes: IndexSet) {
+            guard let row = rowIndexes.first else { return }
+            let frame = tableView.rect(ofRow: row).intersection(tableView.visibleRect)
+            guard !frame.isEmpty, let bitmap = tableView.bitmapImageRepForCachingDisplay(in: frame) else { return }
+            tableView.cacheDisplay(in: frame, to: bitmap)
+            let image = NSImage(size: frame.size)
+            image.addRepresentation(bitmap)
+            session.draggingFormation = .none
+            session.enumerateDraggingItems(options: [], for: tableView, classes: [NSPasteboardItem.self], searchOptions: [:]) { item, _, _ in
+                item.setDraggingFrame(frame, contents: image)
+            }
+        }
+
+        func tableView(_ tableView: NSTableView, validateDrop info: NSDraggingInfo, proposedRow row: Int,
+                       proposedDropOperation operation: NSTableView.DropOperation) -> NSDragOperation {
+            guard (info.draggingSource as? NSTableView) === tableView, (0...parent.tools.count).contains(row) else { return [] }
+            let y = tableView.convert(info.draggingLocation, from: nil).y
+            let insertion = operation == .on && row < parent.tools.count && y > tableView.rect(ofRow: row).midY ? row + 1 : row
+            tableView.setDropRow(insertion, dropOperation: .above)
+            return .move
+        }
+
+        func tableView(_ tableView: NSTableView, acceptDrop info: NSDraggingInfo, row: Int,
+                       dropOperation operation: NSTableView.DropOperation) -> Bool {
+            guard operation == .above, (info.draggingSource as? NSTableView) === tableView,
+                  let value = info.draggingPasteboard.string(forType: ExternalToolsTable.dragType),
+                  let id = UUID(uuidString: value) else { return false }
+            return parent.move(id, row)
+        }
+    }
+
+    private final class ToolTableView: NSTableView {
+        override func canDragRows(with rowIndexes: IndexSet, at point: NSPoint) -> Bool {
+            guard rowIndexes.count == 1, let grip = tableColumns.first, !grip.isHidden,
+                  column(at: point) == column(withIdentifier: grip.identifier) else { return false }
+            return super.canDragRows(with: rowIndexes, at: point)
+        }
+    }
+}
+
+struct ExternalToolEditor: View {
+    @State var tool: ExternalTool
+    let scale: CGFloat
+    let finish: (ExternalTool?) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12 * scale) {
+            field(L10n.text("Name")) {
+                TextField(L10n.text("Tool name"), text: $tool.name)
+                    .textFieldStyle(PathsTextFieldStyle(scale: scale))
+            }
+            field(L10n.text("Action")) {
+                Picker(L10n.text("Action"), selection: $tool.kind) {
+                    ForEach(ExternalTool.Kind.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+            }
+            field(L10n.text("Extensions"), alignment: .firstTextBaseline) {
+                VStack(alignment: .leading, spacing: 5 * scale) {
+                    TextField(L10n.text("any extension"), text: $tool.extensions)
+                        .textFieldStyle(PathsTextFieldStyle(scale: scale))
+                    VStack(alignment: .leading, spacing: 3 * scale) {
+                        Text(L10n.text("Use commas or spaces. Leave blank for any extension."))
+                        Text(L10n.text("Edit prefers matching extensions over any extension. List order breaks ties."))
+                    }
+                    .font(.system(size: 11 * scale))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            if tool.kind == .application {
+                field(L10n.text("Application")) {
+                    if let url = tool.application { Text(url.deletingPathExtension().lastPathComponent).lineLimit(1) }
+                    Button(L10n.text("Choose…"), action: chooseApplication)
+                        .buttonStyle(PathsButtonStyle(scale: scale))
+                }
+            } else {
+                scriptEditor
+            }
+
+            HStack(spacing: 10 * scale) {
+                Toggle(L10n.text("Use for Edit"), isOn: $tool.useForEdit)
+                Spacer(minLength: 0)
+                Button(L10n.text("Cancel")) { finish(nil) }
+                    .buttonStyle(PathsButtonStyle(scale: scale))
+                    .fixedSize()
+                Button(L10n.text("Save")) {
+                    tool.name = tool.name.trimmingCharacters(in: .whitespacesAndNewlines)
+                    finish(tool)
+                }
+                .buttonStyle(PathsButtonStyle(scale: scale, prominent: true))
+                .fixedSize()
+                .disabled(!tool.isConfigured)
+            }
+        }
+    }
+
+    private func field(_ title: String, alignment: VerticalAlignment = .center,
+                       @ViewBuilder content: () -> some View) -> some View {
+        HStack(alignment: alignment, spacing: 8 * scale) {
+            Text(title).foregroundStyle(.secondary)
+                .frame(width: 92 * scale, alignment: .leading)
+            content()
+        }
+    }
+
+    private var scriptEditor: some View {
+        VStack(alignment: .leading, spacing: 8 * scale) {
+            Text(L10n.text("Script")).fontWeight(.semibold)
+            scriptField
+
+            HStack {
+                Text(L10n.text("Arguments")).fontWeight(.semibold)
+                Spacer()
+                Menu(L10n.text("Add Argument")) {
+                    ForEach(ExternalToolParameter.allCases) { parameter in
+                        Button(parameter.title) { tool.arguments.append(.init(parameter: parameter)) }
+                            .help(parameter.detail)
+                    }
+                    Divider()
+                    Button(L10n.text("Literal Text")) { tool.arguments.append(.init()) }
+                }
+                .fixedSize()
+            }
+            if !tool.arguments.isEmpty {
+                argumentTable
+            }
+            Text(L10n.text("The script runs in the active folder. Use $1 for the first argument or \"$@\" for all arguments."))
+                .font(.system(size: 11 * scale)).foregroundStyle(.secondary)
+            Toggle(L10n.text("Run once per selected file"), isOn: $tool.runPerFile)
+            Toggle(L10n.text("Always show script output"), isOn: $tool.showOutput)
+        }
+    }
+
+    private var scriptField: some View {
+        // Include the line after a trailing newline so the editor can show the caret there.
+        Text(verbatim: tool.script + "\u{200B}")
+            .fixedSize(horizontal: false, vertical: true)
+            .hidden()
+            .accessibilityHidden(true)
+            .padding(.horizontal, 12 * scale)
+            .padding(.vertical, 10 * scale)
+            .frame(maxWidth: .infinity, minHeight: 74 * scale, alignment: .topLeading)
+            .overlay {
+                TextEditor(text: $tool.script)
+                    .scrollDisabled(true)
+                    .scrollIndicators(.hidden)
+                    .padding(4 * scale)
+                    .accessibilityLabel(L10n.text("Script"))
+            }
+            .font(.system(size: 12 * scale, design: .monospaced))
+            .overlay {
+                RoundedRectangle(cornerRadius: 6)
+                    .strokeBorder(Color.primary.opacity(0.15))
+                    .allowsHitTesting(false)
+            }
+    }
+
+    private var argumentTable: some View {
+        let positions = argumentPositions
+
+        return VStack(alignment: .leading, spacing: 6 * scale) {
+            Grid(alignment: .leading, horizontalSpacing: 10 * scale, verticalSpacing: 6 * scale) {
+                GridRow {
+                    Text(L10n.text("Position"))
+                    Text(L10n.text("Argument"))
+                    Text(L10n.text("Description"))
+                    Color.clear.frame(width: 14 * scale, height: 1)
+                }
+                .font(.system(size: 11 * scale, weight: .semibold))
+                .foregroundStyle(.secondary)
+
+                ForEach($tool.arguments) { $argument in
+                    Divider().gridCellUnsizedAxes(.horizontal)
+                    GridRow {
+                        Text(verbatim: positions[argument.id] ?? "$n")
+                            .font(.system(size: 12 * scale, design: .monospaced))
+                            .fixedSize()
+                        Group {
+                            if let parameter = argument.parameter {
+                                Text(parameter.title)
+                            } else {
+                                TextField(L10n.text("Literal Text"), text: $argument.text)
+                                    .textFieldStyle(PathsTextFieldStyle(scale: scale))
+                            }
+                        }
+                        .frame(width: 136 * scale, alignment: .leading)
+                        Text(argument.parameter?.detail ?? "")
+                            .font(.system(size: 11 * scale))
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Button {
+                            let id = argument.id
+                            tool.arguments.removeAll { $0.id == id }
+                        } label: { Image(systemName: "xmark.circle") }
+                            .buttonStyle(.plain)
+                            .foregroundStyle(.secondary)
+                            .accessibilityLabel(L10n.text("Remove"))
+                    }
+                }
+            }
+            .padding(8 * scale)
+            .overlay {
+                RoundedRectangle(cornerRadius: 6)
+                    .strokeBorder(Color.primary.opacity(0.15))
+                    .allowsHitTesting(false)
+            }
+
+            if positions.values.contains(where: { $0.hasSuffix("…") }) {
+                Text(L10n.text("An ellipsis marks a list of files. $n depends on how many files are passed before it."))
+                    .font(.system(size: 11 * scale)).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var argumentPositions: [UUID: String] {
+        var positions: [UUID: String] = [:]
+        var positionIsFixed = true
+        for (index, argument) in tool.arguments.enumerated() {
+            let position = index + 1
+            let reference = position < 10 ? "$\(position)" : "${\(position)}"
+            let passesFileList = argument.parameter == .targetSelection || (argument.parameter == .selection && !tool.runPerFile)
+            positions[argument.id] = (positionIsFixed ? reference : "$n") + (passesFileList ? "…" : "")
+            if passesFileList { positionIsFixed = false }
+        }
+        return positions
+    }
+
+    private func chooseApplication() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.application]
+        panel.directoryURL = URL(fileURLWithPath: "/Applications", isDirectory: true)
+        if panel.runModal() == .OK, let url = panel.url {
+            tool.application = url
+            if tool.name.isEmpty { tool.name = url.deletingPathExtension().lastPathComponent }
+        }
+    }
+}

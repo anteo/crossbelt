@@ -22,6 +22,14 @@
 	<array>
 		<dict>
 			<key>UTTypeIdentifier</key>
+			<string>com.anteo.filetor.external-tool</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
 			<string>com.anteo.filetor.pane-tab</string>
 			<key>UTTypeConformsTo</key>
 			<array>

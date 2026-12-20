@@ -48,8 +48,21 @@ extension CommandCatalog {
             DynamicGroup(title: L10n.text("Recent Folders"), menu: .go, commands: recent),
             DynamicGroup(title: L10n.text("Folder Shortcuts"), menu: .go, commands: retained),
             DynamicGroup(title: L10n.text("Saved Searches"), menu: .go, commands: SavedSearchStore.shared.items.map(savedSearch)),
+            DynamicGroup(title: L10n.text("External Tools"), menu: .tools, commands: externalTools),
             DynamicGroup(title: L10n.text("Toggle Tag"), menu: .edit, commands: TagStore.shared.all.map(tag))
         ].filter { !$0.commands.isEmpty }
+    }
+
+    static var externalTools: [AppCommand] { ExternalToolStore.shared.items.map(externalTool) }
+
+    static func externalTool(_ tool: ExternalTool) -> AppCommand {
+        let id = tool.id
+        let store = ExternalToolStore.shared
+        return AppCommand(id: tool.commandID, title: tool.name, section: .tools, menu: .tools,
+                          toolbar: .init(tool.commandID, tool.kind.symbol),
+                          isEnabled: { store.item(id)?.canRun(in: $0) == true },
+                          shortcutDetail: tool.kind.title,
+                          run: { context in store.item(id)?.run(in: context) })
     }
 
     static func folder(_ url: URL, title: String? = nil) -> AppCommand {

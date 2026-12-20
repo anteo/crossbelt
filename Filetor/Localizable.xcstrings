@@ -48,6 +48,424 @@
         }
       }
     },
+    "Active Folder" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Активная папка"
+          }
+        }
+      }
+    },
+    "Add Argument" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Добавить аргумент"
+          }
+        }
+      }
+    },
+    "Add Tool…" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Добавить инструмент…"
+          }
+        }
+      }
+    },
+    "Always show script output" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Всегда показывать вывод скрипта"
+          }
+        }
+      }
+    },
+    "An ellipsis marks a list of files. $n depends on how many files are passed before it." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Многоточие обозначает список файлов. Позиция $n зависит от числа переданных перед ней файлов."
+          }
+        }
+      }
+    },
+    "any extension" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "любое расширение"
+          }
+        }
+      }
+    },
+    "Application" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Приложение"
+          }
+        }
+      }
+    },
+    "Argument" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Аргумент"
+          }
+        }
+      }
+    },
+    "Arguments" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Аргументы"
+          }
+        }
+      }
+    },
+    "Description" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Описание"
+          }
+        }
+      }
+    },
+    "Edit File" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Редактировать файл"
+          }
+        }
+      }
+    },
+    "Edit prefers matching extensions over any extension. List order breaks ties." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Для «Редактировать» совпадение по расширению важнее «любого расширения». При равном приоритете важен порядок списка."
+          }
+        }
+      }
+    },
+    "External Tools" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Внешние инструменты"
+          }
+        }
+      }
+    },
+    "Full path to the folder open in the active pane." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Полный путь к папке в активной панели."
+          }
+        }
+      }
+    },
+    "Full path to the folder open in the other pane." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Полный путь к папке в соседней панели."
+          }
+        }
+      }
+    },
+    "Full paths to the active selection, one argument per file." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Полные пути к выделенным файлам, по одному аргументу на файл."
+          }
+        }
+      }
+    },
+    "Full paths to the other pane’s selection, one argument per file." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Полные пути к выделенным файлам соседней панели, по одному аргументу на файл."
+          }
+        }
+      }
+    },
+    "Literal Text" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Текстовый аргумент"
+          }
+        }
+      }
+    },
+    "No external tools yet." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Внешних инструментов пока нет."
+          }
+        }
+      }
+    },
+    "No output." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Скрипт завершился без вывода."
+          }
+        }
+      }
+    },
+    "Open in Application" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Открыть в приложении"
+          }
+        }
+      }
+    },
+    "Other Pane Folder" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Папка соседней панели"
+          }
+        }
+      }
+    },
+    "Other Pane Selection" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Выделение в соседней панели"
+          }
+        }
+      }
+    },
+    "Other Pane Selection List" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Список файлов соседней панели"
+          }
+        }
+      }
+    },
+    "Output truncated." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вывод сокращён."
+          }
+        }
+      }
+    },
+    "Path to a temporary file with the active selection, one full path per line." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Путь к временному файлу с выделением текущей панели. Один полный путь на строку."
+          }
+        }
+      }
+    },
+    "Path to a temporary file with the other pane’s selection, one full path per line." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Путь к временному файлу с выделением соседней панели. Один полный путь на строку."
+          }
+        }
+      }
+    },
+    "Position" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Позиция"
+          }
+        }
+      }
+    },
+    "Run once per selected file" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Запускать отдельно для каждого файла"
+          }
+        }
+      }
+    },
+    "Run Script" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Запустить скрипт"
+          }
+        }
+      }
+    },
+    "Script" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Скрипт"
+          }
+        }
+      }
+    },
+    "Script exited with status %d." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Скрипт завершился с кодом %d."
+          }
+        }
+      }
+    },
+    "Use commas or spaces. Leave blank for any extension." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Запятые или пробелы. Пустое поле означает любое расширение."
+          }
+        }
+      }
+    },
+    "Selected Files" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Выделенные файлы"
+          }
+        }
+      }
+    },
+    "Selected Files List" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Список выделенных файлов"
+          }
+        }
+      }
+    },
+    "The script runs in the active folder. Use $1 for the first argument or \"$@\" for all arguments." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Скрипт запускается в активной папке. $1 — первый аргумент, \"$@\" — все аргументы."
+          }
+        }
+      }
+    },
+    "Tool name" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Название инструмента"
+          }
+        }
+      }
+    },
+    "Use for Edit" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Использовать для команды «Редактировать»"
+          }
+        }
+      }
+    },
     "–" : {
       "shouldTranslate" : false
     },
@@ -3878,6 +4296,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Перетащите сюда файлы, чтобы собрать их в стопку"
+          }
+        }
+      }
+    },
+    "Drag to reorder" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Перетащите, чтобы изменить порядок"
           }
         }
       }

@@ -651,5 +651,10 @@ private struct ToolPanels: ViewModifier {
         .floatingPanel(isPresented: Binding(get: { app.batchRename != nil }, set: { if !$0 { app.batchRename = nil } })) {
             if let urls = app.batchRename { BatchRenameSheet(app: app, urls: urls) }
         }
+        .floatingPanel(isPresented: Binding(get: { !app.externalToolOutputs.isEmpty }, set: {
+            if !$0, !app.externalToolOutputs.isEmpty { app.externalToolOutputs.removeFirst() }
+        })) {
+            if let output = app.externalToolOutputs.first { ExternalToolOutputPanel(output: output) }
+        }
     }
 }

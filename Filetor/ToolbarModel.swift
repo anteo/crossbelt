@@ -17,6 +17,7 @@ enum ToolCatalog {
 
     static func command(_ kind: String) -> AppCommand? {
         CommandCatalog.all.first { $0.toolbar?.kind == kind }
+            ?? CommandCatalog.externalTools.first { $0.id == kind }
     }
 
     static func title(_ kind: String) -> String {
@@ -33,7 +34,7 @@ enum ToolCatalog {
         ["backfwd", "title", "view"] + CommandCatalog.all.compactMap { command in
             guard let item = command.toolbar, !CommandCatalog.viewModes.contains(where: { $0.id == command.id }) else { return nil }
             return item.kind
-        } + ["space"]
+        } + CommandCatalog.externalTools.map(\.id) + ["space"]
     }
 
     static let defaultKinds: [String] = [

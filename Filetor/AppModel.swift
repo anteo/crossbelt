@@ -265,6 +265,7 @@ final class AppModel {
     /// Images in the Convert dialog.
     var convertURLs: Set<URL>?
     var duplicateSearch: DuplicateSearch?
+    var externalToolOutputs: [ExternalToolOutput] = []
     /// Space on a folder or archive: list of what is inside.
     var spacePreview: URL?
     var showFolderAccess = false
@@ -488,10 +489,10 @@ final class AppModel {
     }
 
     func transferDestination(from pane: PaneModel) -> URL? {
-        transferDestinationPane(from: pane)?.fileWriteDirectory
+        otherPane(from: pane)?.fileWriteDirectory
     }
 
-    private func transferDestinationPane(from pane: PaneModel) -> PaneModel? {
+    func otherPane(from pane: PaneModel) -> PaneModel? {
         guard dual, let index = groups.firstIndex(where: { $0.current === pane }) else { return nil }
         return groups[1 - index].current
     }
@@ -1262,7 +1263,7 @@ final class AppModel {
             alert = L10n.text("Open the second pane to copy or move between panes.")
             return
         }
-        guard let destination = transferDestinationPane(from: source ?? active), let dst = destination.fileWriteDirectory else { return }
+        guard let destination = otherPane(from: source ?? active), let dst = destination.fileWriteDirectory else { return }
         dropTransfer(urls.sorted { $0.lastPathComponent < $1.lastPathComponent }, into: dst, move: move, destinationPane: destination)
     }
 }

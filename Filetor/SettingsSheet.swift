@@ -4,13 +4,14 @@ import ServiceManagement
 import UniformTypeIdentifiers
 
 enum SettingsPage: String, CaseIterable, Identifiable {
-    case general = "General", shortcuts = "Shortcuts", appearance = "Appearance", rows = "Rows", window = "Window", sorting = "Sorting", folderAccess = "Folder Access", ai = "AI Search", about = "About"
+    case general = "General", shortcuts = "Shortcuts", externalTools = "External Tools", appearance = "Appearance", rows = "Rows", window = "Window", sorting = "Sorting", folderAccess = "Folder Access", ai = "AI Search", about = "About"
     var id: String { rawValue }
     var title: String { L10n.text(rawValue) }
     var symbol: String {
         switch self {
         case .general: "gearshape"
         case .shortcuts: "command"
+        case .externalTools: "wrench.and.screwdriver"
         case .appearance: "circle.lefthalf.filled"
         case .rows: "list.bullet"
         case .window: "sidebar.left"
@@ -352,6 +353,8 @@ struct SettingsSheet: View {
         switch page {
         case .shortcuts:
             EmptyView()
+        case .externalTools:
+            ExternalToolsSettings(toolbar: app.toolbarModel, scale: s)
         case .general:
             group {
                 row(L10n.text("Language"), AppLanguage.current.title) {
