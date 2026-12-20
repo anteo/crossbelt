@@ -7,6 +7,7 @@ struct ExternalToolsSettings: View {
     let scale: CGFloat
     var store = ExternalToolStore.shared
     @State private var editing: ExternalTool?
+    @State private var showScriptHelpers = false
 
     var body: some View {
         if let editing {
@@ -15,6 +16,11 @@ struct ExternalToolsSettings: View {
                 self.editing = nil
             }
             .id(editing.id)
+        } else if showScriptHelpers {
+            ScriptHelpersEditor(draft: store.scriptHelpers, scale: scale) { draft in
+                if let draft { store.scriptHelpers = draft }
+                showScriptHelpers = false
+            }
         } else {
             VStack(alignment: .leading, spacing: 10 * scale) {
                 if store.items.isEmpty {
@@ -31,8 +37,13 @@ struct ExternalToolsSettings: View {
                                 .allowsHitTesting(false)
                         }
                 }
-                Button(L10n.text("Add Tool…")) { editing = ExternalTool() }
-                    .buttonStyle(PathsButtonStyle(scale: scale, prominent: true))
+                HStack {
+                    Button(L10n.text("Add Tool…")) { editing = ExternalTool() }
+                        .buttonStyle(PathsButtonStyle(scale: scale, prominent: true))
+                    Spacer()
+                    Button(L10n.text("Script Helpers…")) { showScriptHelpers = true }
+                        .buttonStyle(PathsButtonStyle(scale: scale))
+                }
             }
         }
     }
@@ -41,6 +52,30 @@ struct ExternalToolsSettings: View {
         if toolbar.contains(tool.commandID) { toolbar.toggle(tool.commandID) }
         store.remove(tool)
     }
+}
+
+private struct ScriptHelpersEditor: View {
+    @State var draft: String
+    let scale: CGFloat
+    let finish: (String?) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10 * scale) {
+            Text(L10n.text("Script Helpers")).fontWeight(.semibold)
+            Text(L10n.text("Shared functions available to every external script."))
+                .font(.system(size: 11 * scale)).foregroundStyle(.secondary)
+            ExternalScriptField(text: $draft, scale: scale, title: L10n.text("Script Helpers"))
+            HStack(spacing: 10 * scale) {
+                Spacer()
+                Button(L10n.text("Cancel"), action: cancel)
+                    .buttonStyle(PathsButtonStyle(scale: scale))
+                Button(L10n.text("Save")) { finish(draft) }
+                    .buttonStyle(PathsButtonStyle(scale: scale, prominent: true))
+            }
+        }
+    }
+
+    private func cancel() { finish(nil) }
 }
 
 private struct ExternalToolsTable: NSViewRepresentable {
@@ -355,7 +390,7 @@ struct ExternalToolEditor: View {
     private var scriptEditor: some View {
         VStack(alignment: .leading, spacing: 8 * scale) {
             Text(L10n.text("Script")).fontWeight(.semibold)
-            scriptField
+            ExternalScriptField(text: $tool.script, scale: scale, title: L10n.text("Script"))
 
             HStack {
                 Text(L10n.text("Arguments")).fontWeight(.semibold)
@@ -378,30 +413,6 @@ struct ExternalToolEditor: View {
             Toggle(L10n.text("Run once per selected file"), isOn: $tool.runPerFile)
             Toggle(L10n.text("Always show script output"), isOn: $tool.showOutput)
         }
-    }
-
-    private var scriptField: some View {
-        // Include the line after a trailing newline so the editor can show the caret there.
-        Text(verbatim: tool.script + "\u{200B}")
-            .fixedSize(horizontal: false, vertical: true)
-            .hidden()
-            .accessibilityHidden(true)
-            .padding(.horizontal, 12 * scale)
-            .padding(.vertical, 10 * scale)
-            .frame(maxWidth: .infinity, minHeight: 74 * scale, alignment: .topLeading)
-            .overlay {
-                TextEditor(text: $tool.script)
-                    .scrollDisabled(true)
-                    .scrollIndicators(.hidden)
-                    .padding(4 * scale)
-                    .accessibilityLabel(L10n.text("Script"))
-            }
-            .font(.system(size: 12 * scale, design: .monospaced))
-            .overlay {
-                RoundedRectangle(cornerRadius: 6)
-                    .strokeBorder(Color.primary.opacity(0.15))
-                    .allowsHitTesting(false)
-            }
     }
 
     private var argumentTable: some View {
@@ -482,5 +493,35 @@ struct ExternalToolEditor: View {
             tool.application = url
             if tool.name.isEmpty { tool.name = url.deletingPathExtension().lastPathComponent }
         }
+    }
+}
+
+private struct ExternalScriptField: View {
+    @Binding var text: String
+    let scale: CGFloat
+    let title: String
+
+    var body: some View {
+        // Include the line after a trailing newline so the editor can show the caret there.
+        Text(verbatim: text + "\u{200B}")
+            .fixedSize(horizontal: false, vertical: true)
+            .hidden()
+            .accessibilityHidden(true)
+            .padding(.horizontal, 12 * scale)
+            .padding(.vertical, 10 * scale)
+            .frame(maxWidth: .infinity, minHeight: 74 * scale, alignment: .topLeading)
+            .overlay {
+                TextEditor(text: $text)
+                    .scrollDisabled(true)
+                    .scrollIndicators(.hidden)
+                    .padding(4 * scale)
+                    .accessibilityLabel(title)
+            }
+            .font(.system(size: 12 * scale, design: .monospaced))
+            .overlay {
+                RoundedRectangle(cornerRadius: 6)
+                    .strokeBorder(Color.primary.opacity(0.15))
+                    .allowsHitTesting(false)
+            }
     }
 }

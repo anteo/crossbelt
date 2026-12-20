@@ -411,6 +411,28 @@
         }
       }
     },
+    "Script Helpers" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Общие функции скриптов"
+          }
+        }
+      }
+    },
+    "Script Helpers…" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Общие функции скриптов…"
+          }
+        }
+      }
+    },
     "Script exited with status %d." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -451,6 +473,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Список выделенных файлов"
+          }
+        }
+      }
+    },
+    "Shared functions available to every external script." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Эти функции доступны во всех внешних скриптах."
           }
         }
       }

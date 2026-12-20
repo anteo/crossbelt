@@ -84,3 +84,29 @@ import Testing
     #expect(!specific.canRun(in: jpegSelection))
     #expect(ExternalToolStore(defaults: defaults).editor(in: imageSelection)?.id == images.id)
 }
+
+@Test @MainActor func savedScriptHelpersKeepArgumentsAndCleanUpTemporaryFilesOnFailure() throws {
+    let suite = "ExternalToolTests.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let store = ExternalToolStore(defaults: defaults)
+    store.scriptHelpers += "\n" + #"show_argument() { print -r -- "$1"; }"# + "\n"
+
+    let restored = ExternalToolStore(defaults: defaults)
+    let script = ExternalScript(directory: FileManager.default.temporaryDirectory, body: #"""
+    temp_file=$(filetor_temp_path txt) || exit 1
+    show_argument "$1"
+    print -r -- "$temp_file"
+    print -r -- "$1" > "$temp_file"
+    exit 7
+    """#, arguments: [[.value("a path with spaces")]], helpers: restored.scriptHelpers)
+    let output = script.run()
+    let lines = output.text.components(separatedBy: "\n")
+    try #require(lines.count >= 3)
+    #expect(output.failed)
+    #expect(lines[0] == "a path with spaces")
+    let tempFile = URL(fileURLWithPath: lines[1])
+    #expect(tempFile.pathExtension == "txt")
+    let scriptFolder = tempFile.deletingLastPathComponent().deletingLastPathComponent()
+    #expect(!FileManager.default.fileExists(atPath: scriptFolder.path))
+}

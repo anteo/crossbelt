@@ -79,12 +79,21 @@ nonisolated enum ExternalToolParameter: String, CaseIterable, Codable, Identifia
 @Observable
 final class ExternalToolStore {
     static let shared = ExternalToolStore(defaults: .standard)
+    private static let scriptHelpersKey = "externalTools.scriptHelpers"
+    static let defaultScriptHelpers: String = {
+        guard let url = Bundle.main.url(forResource: "ExternalToolHelpers", withExtension: "zsh") else { return "" }
+        return (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+    }()
     private let key = "externalTools.v1"
     private let defaults: UserDefaults
     private(set) var items: [ExternalTool] = []
+    var scriptHelpers: String {
+        didSet { defaults.set(scriptHelpers, forKey: Self.scriptHelpersKey) }
+    }
 
     init(defaults: UserDefaults) {
         self.defaults = defaults
+        scriptHelpers = defaults.string(forKey: Self.scriptHelpersKey) ?? Self.defaultScriptHelpers
         if let data = defaults.data(forKey: key),
            let saved = try? JSONDecoder().decode([ExternalTool].self, from: data) {
             items = saved
@@ -179,7 +188,7 @@ extension ExternalTool {
                     app.alert = error.localizedDescription
                 }
             }
-        } else if let execution = scriptRuns(in: context, items: items) {
+        } else if let execution = scriptRuns(in: context, items: items, helpers: ExternalToolStore.shared.scriptHelpers) {
             Task {
                 let result = await Task.detached(priority: .userInitiated) { execution.run() }.value
                 if showOutput || result.failed {
@@ -189,7 +198,7 @@ extension ExternalTool {
         }
     }
 
-    private func scriptRuns(in context: CommandContext, items: [FileItem]) -> ExternalScript? {
+    private func scriptRuns(in context: CommandContext, items: [FileItem], helpers: String = "") -> ExternalScript? {
         guard let source = context.pane.fileDirectory, source.isFileURL,
               items.allSatisfy({ $0.url.isFileURL }), !runPerFile || !items.isEmpty else { return nil }
         let selection = items.map(\.url).sorted { $0.path < $1.path }
@@ -224,7 +233,7 @@ extension ExternalTool {
             }
             runs.append(values)
         }
-        return ExternalScript(directory: source, body: script, arguments: runs)
+        return ExternalScript(directory: source, body: script, arguments: runs, helpers: helpers)
     }
 }
 
@@ -237,6 +246,7 @@ nonisolated struct ExternalScript: Sendable {
     let directory: URL
     let body: String
     let arguments: [[Argument]]
+    var helpers = ""
 
     func run() -> (text: String, failed: Bool) {
         var output = Data()
@@ -250,8 +260,9 @@ nonisolated struct ExternalScript: Sendable {
         }
         for arguments in arguments {
             let files = FileManager.default
-            var listDirectory: URL?
-            defer { if let listDirectory { try? files.removeItem(at: listDirectory) } }
+            let folder = files.temporaryDirectory.appending(path: "Filetor-script-\(UUID().uuidString)", directoryHint: .isDirectory)
+            var createdFolder = false
+            defer { if createdFolder { try? files.removeItem(at: folder) } }
 
             let process = Process()
             let pipe = Pipe()
@@ -261,26 +272,29 @@ nonisolated struct ExternalScript: Sendable {
             process.standardOutput = pipe
             process.standardError = pipe
             do {
+                try files.createDirectory(at: folder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+                createdFolder = true
+                var environment = ProcessInfo.processInfo.environment
+                environment["FILETOR_TEMP_DIR"] = folder.path
+                process.environment = environment
+
+                var command = body
+                if !helpers.isEmpty {
+                    try Data(helpers.utf8).write(to: folder.appending(path: "helpers.zsh"))
+                    command = #"source "$FILETOR_TEMP_DIR/helpers.zsh" || exit $?"# + "\n" + body
+                }
                 let values = try arguments.enumerated().map { index, argument in
                     switch argument {
                     case .value(let value):
                         return value
                     case .fileList(let urls):
-                        let folder: URL
-                        if let listDirectory {
-                            folder = listDirectory
-                        } else {
-                            folder = files.temporaryDirectory.appending(path: "Filetor-script-\(UUID().uuidString)", directoryHint: .isDirectory)
-                            try files.createDirectory(at: folder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
-                            listDirectory = folder
-                        }
                         let file = folder.appending(path: "\(index + 1).txt")
                         let lines = urls.map(\.path).joined(separator: "\n") + "\n"
                         try Data(lines.utf8).write(to: file)
                         return file.path
                     }
                 }
-                process.arguments = ["-f", "-c", body, "Filetor"] + values
+                process.arguments = ["-f", "-c", command, "Filetor"] + values
                 try process.run()
                 let read = pipe.fileHandleForReading
                 while let data = try read.read(upToCount: 8192), !data.isEmpty {
@@ -291,7 +305,7 @@ nonisolated struct ExternalScript: Sendable {
                     failures.append(L10n.format("Script exited with status %d.", process.terminationStatus))
                 }
             } catch {
-                if listDirectory != nil, process.isRunning {
+                if process.isRunning {
                     try? pipe.fileHandleForReading.close()
                     process.terminate()
                     process.waitUntilExit()
