@@ -14,10 +14,11 @@ enum FileContextMenu {
             return
         }
 
-        addGroup(actions(["open", "quickLook"], in: context) + [openWith(in: context)].compactMap { $0 }, to: menu)
+        addGroup(actions(["open", "quickLook"], in: context)
+                 + [openWith(in: context)].compactMap { $0 }
+                 + actions(["editWithTool"], in: context), to: menu)
         let tools = CommandCatalog.externalTools.compactMap { action($0, in: context) }
-        addGroup(actions(["editWithTool"], in: context)
-                 + [submenu(L10n.text("External Tools"), items: tools)].compactMap { $0 }, to: menu)
+        addGroup(tools, to: menu)
         addGroup(actions(["rename", "copyToPane", "moveToPane", "addToDropStack"], in: context), to: menu)
         if PaneCommandRequirement.localSelection.allows(app, in: pane, items: items),
            PaneCommandRequirement.selection(.write).allows(app, in: pane, items: items) {
