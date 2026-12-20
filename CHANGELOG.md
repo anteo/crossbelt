@@ -2,8 +2,27 @@
 
 ## Unreleased
 
-- Check for and install updates from **Settings → General**. You can enable automatic downloads and installation when you quit Filetor+.
+### External Tools
+
+- Add tools that open files in an application or run a shell script. Filter tools by extension or MIME type and launch them from the file context menu, the Actions palette or a custom shortcut.
+- Use **Edit File** (**⌘E**) with your preferred editors and scripts. Matching file-type filters take priority, and list order breaks ties.
+- Pass folders, selected files or temporary selection lists from either pane. Edit shared script helpers, use syntax highlighting and automatic indentation, and see script errors in a dedicated output window.
+- Edit the bundled presets for image conversion, rotation, compression and decompression. **Strip Metadata** uses ExifTool to create a clean copy. Decompression avoids duplicate nesting when an archive already contains a matching top-level folder.
+
+### File management and search
+
+- Compare folders and synchronize differences from the same window. Review the proposed changes and choose which direction to copy each file.
+- Find duplicates in grouped results and move selected copies across groups to the Trash in one action.
+- Save reusable folder searches in the sidebar. The built-in **Large Files** search lists the biggest files first.
+- Use **Clone Pane** to open the current folder in the other pane.
 - Keep both folder headers aligned by showing both tab bars when either pane has multiple tabs.
+
+### Settings and updates
+
+- Check for and install updates from **Settings → General**. You can enable automatic downloads and installation when you quit Filetor+.
+- Open individual settings pages from the Actions palette. The selection highlight stays visible on unavailable commands while you browse.
+- Filetor+ supports multiple interface languages and follows the app language set in macOS. English and Russian are available.
+- Related appearance settings are grouped after **General**, and scrollbars leave room for the controls beside them.
 
 ## 1.1.0
 

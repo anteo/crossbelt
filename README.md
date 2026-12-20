@@ -2,7 +2,7 @@
 
 # Filetor+
 
-Filetor+ is a free, open-source dual-pane file manager for macOS, written in Swift and SwiftUI. Browse two folders side by side, move files between local and remote locations, and use built-in tools to compare folders, rename files in batches, convert images and organize projects.
+Filetor+ is a free, open-source dual-pane file manager for macOS, written in Swift and SwiftUI. Browse two folders side by side, move files between local and remote locations, compare folders, rename files in batches and run your own tools from the file list.
 
 I maintain Filetor+ as a fork of [the original Filetor by David Praznik](https://github.com/davidpraznik/Filetor).
 
@@ -12,7 +12,7 @@ I maintain Filetor+ as a fork of [the original Filetor by David Praznik](https:/
 
 ### Browsing
 
-- Browse two folders side by side, swap the panes or switch to one pane. Use tabs in either pane, drag them to reorder and hover to reveal their close buttons. Open folders and tabs are restored at startup.
+- Browse two folders side by side, swap the panes or switch to one pane. Drag tabs to reorder them and hover to reveal their close buttons. Open folders and tabs are restored at startup.
 - Choose list, icon or column view independently in each pane. List view shares column order and widths across panes. Use disclosure arrows to expand folders inline, or open the info panel for details and a preview.
 - Select files by dragging a rectangle in icon or column view. Use Page Up, Page Down, Home and End to navigate long lists and grids.
 - The sidebar brings together Favorites, cloud storage such as iCloud Drive, Google Drive, Dropbox and OneDrive, disks with eject controls, network connections, saved searches and Finder tags. Drag sections and Location rows to reorder them. Show or hide sections in **Settings → Window** or from the sidebar’s context menu.
@@ -28,17 +28,26 @@ I maintain Filetor+ as a fork of [the original Filetor by David Praznik](https:/
 - Undo and redo supported renames, moves to Trash, file and folder creation, copies and moves with **⌘Z** and **⇧⌘Z**. Undo can remove a verified new copy from a network or removable volume. If undo encounters an item it cannot process, you can retry it, skip it or stop.
 - Use **Delete Immediately…** (**⌥⌘⌫**) for volumes that cannot move files to the Trash. Filetor+ asks for confirmation.
 - **Get Info** (**⌘I**) opens Finder’s info window for the selected local items. **Open With** is available in **File** and the context menu. Share via AirDrop, Mail or Messages from the context menu, or use macOS **Services** from the app menu for supported selections.
-- Copy paths, reveal items in Finder, open a folder in Terminal, and compress or extract archives.
+- Copy paths, reveal items in Finder or open a folder in Terminal.
 
 ### File and image tools
 
 - **Batch Rename** previews text replacement, additions and numbering before you apply them.
-- **Find Duplicates** groups files by size and checks their contents by checksum. Review the results and move extra copies to the Trash.
-- **Compare Folders** shows what is missing or different between the panes by name, size and date. **Synchronize** copies differences in one or both directions. It defaults to copying newer files over older ones and lets you change the direction per file. Replaced files go to the Trash and extra files on either side are preserved.
 - **Large Files** lists the biggest files first. **Touch** sets the modification date of selected files to the current time.
-- Rotate images left or right and convert them to PNG, JPEG, HEIC, TIFF or WebP.
 - **Optimize** limits the longest side without enlarging the image, adjusts quality, converts to sRGB and can strip metadata. It works with JPEG, PNG, HEIC and WebP, with an optional 256-colour palette for PNG. Save a `name-web` copy beside the original or replace the original with Undo available.
-- **Strip Metadata** removes EXIF, location and other metadata and saves a `name-clean` copy.
+
+### External Tools
+
+Open **Settings → External Tools** and click **Add Tool…**. Choose **Open in Application** to send selected files to an app, or **Run Script** to run a shell script. Available tools appear directly in the file context menu and in the **Actions** palette. You can assign each tool a shortcut in **Settings → Shortcuts**.
+
+![External Tools settings with editable image and archive presets](docs/filetor-plus-external-tools.png)
+
+- Filter tools by filename extension (such as `md, txt`) or MIME type (such as `image/*`). Separate entries with commas or spaces. A file can match either field. Leave both blank to match any type.
+- Turn on **Use for Edit** to route **Edit File** (**⌘E** by default) to a tool. Matching filters take priority over tools that accept any file type. Drag rows to set the order among tools with the same priority.
+- Scripts run in the active local folder. Pass either pane’s folder or selected files as arguments. A selection list passes one temporary file containing one full path per line. Use **Script Helpers…** to edit functions shared by your scripts. Filetor+ shows output on failure or whenever **Always show script output** is enabled.
+- Bundled presets convert to PNG, JPEG, HEIC and TIFF, rotate images, compress or decompress archives, and strip metadata. **Strip Metadata** uses ExifTool to create a `name-clean` copy. You can install ExifTool with `brew install exiftool`.
+
+![External tool editor showing the PNG conversion script and its arguments](docs/filetor-plus-external-tool-editor.png)
 
 ### Projects and Finder tags
 
@@ -51,6 +60,22 @@ I maintain Filetor+ as a fork of [the original Filetor by David Praznik](https:/
 - The optional sorter is off by default. It organizes existing and incoming files in Downloads or any folder you add, including folders on external disks. A disconnected folder is picked up when its disk returns.
 - Built-in categories include Images, Documents, Archives, Installers, Video, Audio, 3D Models, Fonts, Design and Scripts. In **Settings → Sorting**, add rules that match a file extension or part of a name and choose its destination. Your rules take precedence.
 - The sorter waits for incomplete downloads, preserves existing files and offers Undo after a move.
+
+## Compare and synchronize folders
+
+Open a local folder in each pane and choose **Tools → Compare Folders…**. Filetor+ shows missing and changed files by relative path, size and modification date. You can include subfolders and hidden files.
+
+Choose a direction for the synchronization. **Both ways** proposes copying newer versions and filling in missing files. Review each row, change its action or skip it, then click **Synchronize**. Replaced files go to the Trash. One-way synchronization can also move files that have no counterpart to the Trash when you enable that option.
+
+![Compare Folders with proposed changes in both directions](docs/filetor-plus-compare-folders.png)
+
+## Find duplicate files
+
+Open a local folder and choose **Tools → Find Duplicates…**. Filetor+ groups files with matching contents so you can compare their names, locations and modification dates. Turn on **Subfolders** to scan the folder tree.
+
+Mark the copies you want to remove across groups, review the total space they take up and move them to the Trash together. Filetor+ keeps at least one copy in each group.
+
+![Find Duplicates with matching files grouped and extra copies marked](docs/filetor-plus-duplicates.png)
 
 ## Search
 
@@ -73,7 +98,7 @@ Use the microphone to dictate a query with Apple speech recognition in a support
 
 Use **Locations → Connections → +** to create a connection. Save it with a name so you can reopen it from the sidebar, or use **Go → Save Connection…** from an open connection. Add a remote folder to **Favorites** to reopen that folder directly.
 
-<img src="docs/filetor-plus-connections.png" alt="Connection editor showing options for an S3-compatible endpoint" width="520">
+![Connection editor showing options for an S3-compatible endpoint](docs/filetor-plus-connections.png)
 
 | Protocol | How Filetor+ connects |
 | --- | --- |
@@ -94,9 +119,9 @@ Assign shortcuts to individual Favorites, recent folders, saved searches and tag
 
 ![Shortcuts editor with multiple bindings for navigation actions](docs/filetor-plus-shortcuts.png)
 
-**⌘K** opens the **Actions** palette. Search for file operations, image and archive tools, project actions, server connections, tabs, panes and settings. The palette dims commands that are unavailable for the current selection. It shows assigned shortcuts and runs the selected command with **Return**. Configured shortcuts also appear in the relevant app menus.
+**⌘K** opens the **Actions** palette. Search for file operations, External Tools, project actions, server connections, tabs and panes. Search for a settings page by name to open it directly. The palette dims unavailable commands and shows assigned shortcuts. Press **Return** to run the selected command.
 
-<img src="docs/filetor-plus-actions.png" alt="Actions palette with file commands and their shortcuts" width="640">
+![Actions palette with file commands and their shortcuts](docs/filetor-plus-actions.png)
 
 ## Customizable toolbar
 
@@ -104,8 +129,8 @@ Open **View → Customize Toolbar…** or use **Settings → Window**. Click but
 
 ## Settings
 
-- **General** controls launch at login, startup pane layout, hidden files and automatic update checks.
-- **Appearance** offers Light, Dark or Auto, seven accent colours plus the system accent, and text sizes from S to Turbo. It also controls folder styles and colours.
+- **General** controls launch at login, startup pane layout, hidden files and automatic updates.
+- **Appearance** offers Light, Dark or Auto, seven accent colours plus the system accent, and text sizes from S to XL. It also controls folder styles and colours.
 - **Rows** controls icon and row size with one slider, alternating row colours, folders first, folder-size calculation, file extensions and previews.
 - **Window** controls the status line with item count and free space, which sidebar sections are shown, the info panel and toolbar customization.
 - **Shortcuts** manages bindings. **Sorting** controls watched folders and rules. **Folder Access** shows the Full Disk Access status and opens System Settings.
