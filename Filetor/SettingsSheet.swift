@@ -260,7 +260,7 @@ struct SettingsSheet: View {
             .frame(width: 140 * s)
             .padding(.vertical, 8)
             .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.05)))
-            .overlay(RoundedRectangle(cornerRadius: 10).stroke(selected ? Color.accentColor : Color.primary.opacity(0.12), lineWidth: selected ? 2 : 1))
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(selected ? Color.filetor : Color.primary.opacity(0.12), lineWidth: selected ? 2 : 1))
         }
         .buttonStyle(.plain)
     }

@@ -113,7 +113,6 @@ struct ContentView: View {
         .onChange(of: FileViewPreferences.shared.calculateAllFolderSizes) { _, _ in app.reloadPanes() }
         .onChange(of: app.renameRequest(in: pane)?.id) { _, _ in app.discardInactiveRename() }
         .onChange(of: app.transfers.detailJobs.isEmpty) { _, empty in if empty { app.showTransfers = false } }
-        .tint(Color.filetor)
         .navigationTitle(pane.title)
         .toolbar(removing: .sidebarToggle)
         .background(NativeToolbarRemover(trigger: "\(app.sidebarVisibility)"))

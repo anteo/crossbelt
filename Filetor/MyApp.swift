@@ -16,6 +16,7 @@ struct WindowRoot: View {
 
     var body: some View {
         ContentView(app: app)
+            .tint(Color.filetor)
             .focusedSceneValue(\.appModel, app)
             .task {
                 let issues = await Task.detached(priority: .utility) {
