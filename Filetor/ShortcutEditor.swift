@@ -137,8 +137,8 @@ struct ShortcutEditor: View {
                         }
                     }
                 }
-                .padding(.trailing, 16)
             }
+            .settingsPageScrollMargins()
         }
     }
 

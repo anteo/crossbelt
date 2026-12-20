@@ -64,6 +64,7 @@ struct SettingsSheet: View {
         AngularGradient(colors: [.red, .orange, .yellow, .green, .blue, .purple, .pink, .red], center: .center)
     )
     static let sizeNames = ["S", "M", "L", "XL"]
+    static let scrollIndicatorSpace = NSScroller.scrollerWidth(for: .regular, scrollerStyle: .overlay) + 4
 
     private var s: CGFloat { UIScale.value(textSize) }
 
@@ -587,6 +588,7 @@ struct SettingsSheet: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.bottom, 4)
                     }
+                    .settingsPageScrollMargins()
                 }
             }
             .padding(26)
@@ -604,6 +606,14 @@ struct SettingsSheet: View {
         }
         .onChange(of: showHidden) { _, v in app.setHidden(v) }
         .onChange(of: app.toolbarModel.showLabels) { _, _ in app.toolbarModel.save() }
+    }
+}
+
+extension View {
+    func settingsPageScrollMargins() -> some View {
+        // Put the scroller in the panel's existing trailing padding.
+        contentMargins(.trailing, SettingsSheet.scrollIndicatorSpace, for: .scrollContent)
+            .padding(.trailing, -SettingsSheet.scrollIndicatorSpace)
     }
 }
 
