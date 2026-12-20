@@ -37,7 +37,7 @@ enum ToolCatalog {
     }
 
     static let defaultKinds: [String] = [
-        "backfwd", "title", "view", "dual", "swap", "reload", "newFolder", "terminal",
+        "backfwd", "title", "view", "dual", "swap", "clonePane", "reload", "newFolder", "terminal",
         "copyPath", "connect", "customize",
     ]
 }

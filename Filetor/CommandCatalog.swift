@@ -332,6 +332,12 @@ struct AppCommand: Identifiable {
         .init(id: "swap", title: L10n.text("Swap Panes"), section: .view, menu: .view, group: 1,
               toolbar: .init("swap", "arrow.left.arrow.right", title: L10n.text("Swap Panes (toolbar)")),
               isEnabled: { $0.app.dual }, run: { $0.app.swapPanes() }),
+        .init(id: "clonePane", title: L10n.text("Clone Pane"), section: .view, menu: .view, group: 1,
+              toolbar: .init("clonePane", "rectangle.on.rectangle",
+                             tip: L10n.text("Open the current folder in the other pane")),
+              requirement: .directory(.list), run: { c in
+            if let folder = c.pane.fileDirectory { c.app.openFolderInOtherPane(folder, from: c.pane) }
+        }),
         .init(id: "sidebar", title: L10n.text("Sidebar"), section: .view, menu: .view, group: 1,
               state: { $0.app.sidebarVisibility != .detailOnly },
               displayTitle: { $0.app.sidebarVisibility == .detailOnly ? L10n.text("Show Sidebar") : L10n.text("Hide Sidebar") }, run: {
@@ -512,9 +518,7 @@ struct AppCommand: Identifiable {
         }),
         .init(id: "openInOtherPane", title: L10n.text("Open in Other Pane"), section: .navigation, inPalette: false, inShortcuts: false,
               isEnabled: { c in c.app.dual && c.targetURL.map { c.pane.fileSystems.allows(.list, at: $0) } == true }, run: { c in
-            if let url = c.targetURL {
-                c.app.groups.first { $0.current !== c.pane }?.current.navigate(to: url)
-            }
+            if let url = c.targetURL { c.app.openFolderInOtherPane(url, from: c.pane) }
         }),
         .init(id: "eject", title: L10n.text("Eject"), section: .files, inPalette: false, inShortcuts: false,
               isEnabled: { $0.targetURL?.isFileURL == true }, run: { c in

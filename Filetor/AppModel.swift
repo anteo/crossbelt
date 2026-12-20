@@ -496,6 +496,13 @@ final class AppModel {
         return groups[1 - index].current
     }
 
+    func openFolderInOtherPane(_ folder: URL, from pane: PaneModel) {
+        guard let index = groups.firstIndex(where: { $0.current === pane }),
+              fileSystems.allows(.list, at: folder) else { return }
+        dual = true
+        groups[1 - index].current.navigate(to: folder)
+    }
+
     func focusOtherPane(from pane: PaneModel) -> Bool {
         guard dual, let index = groups.firstIndex(where: { $0.current === pane }) else { return false }
         activeIndex = index == 0 ? 1 : 0

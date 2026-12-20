@@ -2483,6 +2483,17 @@
         }
       }
     },
+    "Clone Pane": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Дублировать панель"
+          }
+        }
+      }
+    },
     "Close": {
       "extractionState": "manual",
       "localizations": {
@@ -6538,6 +6549,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Открытие начальной папки"
+          }
+        }
+      }
+    },
+    "Open the current folder in the other pane": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Открыть текущую папку в соседней панели"
           }
         }
       }

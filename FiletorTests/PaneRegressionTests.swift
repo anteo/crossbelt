@@ -470,6 +470,35 @@ private final class PaneBackgroundRows: NSObject, NSTableViewDataSource, NSTable
     #expect(!onFolder.isCurrent())
 }
 
+@Test @MainActor func clonePaneOpensTheCurrentFolderInTheOtherPane() throws {
+    let root = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let leftFolder = root.appending(path: "Left", directoryHint: .isDirectory)
+    let rightFolder = root.appending(path: "Right", directoryHint: .isDirectory)
+    for folder in [leftFolder, rightFolder] {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+    }
+
+    let app = AppModel()
+    let left = app.groups[0].current
+    let right = app.groups[1].current
+    app.dual = false
+    app.activate(left)
+    left.navigate(to: leftFolder)
+    let command = CommandCatalog["clonePane"]
+
+    #expect(command.perform(in: CommandContext(app: app, sourcePane: left)))
+    #expect(app.dual)
+    #expect(right.currentURL == leftFolder)
+    #expect(app.active === left)
+
+    right.navigate(to: rightFolder)
+    app.activate(right)
+    #expect(command.perform(in: CommandContext(app: app, sourcePane: right)))
+    #expect(left.currentURL == rightFolder)
+    #expect(app.active === right)
+}
+
 @Test @MainActor func tagResultsHaveNoImplicitWriteDestination() throws {
     let remote = MemoryProvider("tag-destination")
     let app = AppModel(fileSystems: FileSystems(additional: [remote]))
