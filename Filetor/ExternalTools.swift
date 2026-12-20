@@ -78,17 +78,26 @@ nonisolated enum ExternalToolParameter: String, CaseIterable, Codable, Identifia
 
 @Observable
 final class ExternalToolStore {
+    private struct PresetInstallation: Codable, Equatable {
+        let script: ExternalToolPreset.ScriptVersion?
+    }
+
+    private struct SavedTools: Codable, Equatable {
+        var items: [ExternalTool]
+        var presets: [UUID: PresetInstallation] = [:]
+    }
+
     static let shared = ExternalToolStore(defaults: .standard)
-    private static let imageConversionPresetsAddedKey = "externalTools.imageConversionPresetsAdded"
-    private static let imageConversionHelpersMigratedKey = "externalTools.imageConversionHelpersMigrated"
+    private static let key = "externalTools.v2"
     private static let scriptHelpersKey = "externalTools.scriptHelpers"
     static let defaultScriptHelpers: String = {
         guard let url = Bundle.main.url(forResource: "ExternalToolHelpers", withExtension: "zsh") else { return "" }
         return (try? String(contentsOf: url, encoding: .utf8)) ?? ""
     }()
-    private let key = "externalTools.v1"
+
     private let defaults: UserDefaults
-    private(set) var items: [ExternalTool] = []
+    private var saved: SavedTools
+    var items: [ExternalTool] { saved.items }
     var scriptHelpers: String {
         didSet { defaults.set(scriptHelpers, forKey: Self.scriptHelpersKey) }
     }
@@ -96,116 +105,85 @@ final class ExternalToolStore {
     init(defaults: UserDefaults) {
         self.defaults = defaults
         scriptHelpers = defaults.string(forKey: Self.scriptHelpersKey) ?? Self.defaultScriptHelpers
-        if let data = defaults.data(forKey: key),
-           let saved = try? JSONDecoder().decode([ExternalTool].self, from: data) {
-            items = saved
+        if let data = defaults.data(forKey: Self.key),
+           let saved = try? JSONDecoder().decode(SavedTools.self, from: data) {
+            self.saved = saved
+        } else {
+            saved = Self.readLegacyPresets(defaults)
         }
     }
 
     func item(_ id: UUID) -> ExternalTool? { items.first { $0.id == id } }
 
-    func prepareImageConversionPresets() {
-        let addPresets = !defaults.bool(forKey: Self.imageConversionPresetsAddedKey)
-        let migrateScripts = !defaults.bool(forKey: Self.imageConversionHelpersMigratedKey)
-        guard addPresets || migrateScripts else { return }
-        let formats = [
-            ("42F538C3-C00C-4AD4-81D0-3B490AE55E01", "PNG", "png"),
-            ("42F538C3-C00C-4AD4-81D0-3B490AE55E02", "JPEG", "jpg"),
-            ("42F538C3-C00C-4AD4-81D0-3B490AE55E03", "HEIC", "heic"),
-            ("42F538C3-C00C-4AD4-81D0-3B490AE55E04", "TIFF", "tiff"),
-        ]
-        let previous = items
-        for (id, format, suffix) in formats {
-            guard let id = UUID(uuidString: id) else { continue }
-            let script = Self.imageConversionScript(format: format.lowercased(), suffix: suffix)
-            if let index = items.firstIndex(where: { $0.id == id }) {
-                if migrateScripts, items[index].kind == .script,
-                   items[index].script == Self.standaloneImageConversionScript(format: format.lowercased(), suffix: suffix) {
-                    items[index].script = script
+    func preparePresets(_ presets: [ExternalToolPreset]) {
+        var updated = saved
+        for preset in presets {
+            let id = preset.tool.id
+            if let index = updated.items.firstIndex(where: { $0.id == id }) {
+                let item = updated.items[index]
+                let installed = updated.presets[id]?.script
+                if let installed, preset.script.revision > installed.revision, item.kind == .script,
+                   installed.matches(item.script) {
+                    updated.items[index].script = preset.script.text
+                    updated.presets[id] = PresetInstallation(script: preset.script)
+                } else if updated.presets[id] == nil {
+                    let script = item.kind == .script && preset.script.matches(item.script) ? preset.script : nil
+                    updated.presets[id] = PresetInstallation(script: script)
                 }
-            } else if addPresets {
-                items.append(ExternalTool(id: id, name: L10n.format("Convert to %@", format), kind: .script,
-                                          script: script, mimeTypes: "image/*", runPerFile: true))
+            } else if updated.presets[id] == nil {
+                updated.items.append(preset.tool)
+                updated.presets[id] = PresetInstallation(script: preset.script)
             }
         }
-        guard items == previous || persist() else {
-            items = previous
-            return
+        if updated != saved || defaults.data(forKey: Self.key) == nil { persist(updated) }
+    }
+
+    private static func readLegacyPresets(_ defaults: UserDefaults) -> SavedTools {
+        let tools = defaults.data(forKey: "externalTools.v1")
+            .flatMap { try? JSONDecoder().decode([ExternalTool].self, from: $0) } ?? []
+        var saved = SavedTools(items: tools)
+        for group in LegacyExternalToolPresets.groups {
+            let wasSeeded = defaults.bool(forKey: group.installKey)
+            for (id, revisions) in group.revisions {
+                guard let id = UUID(uuidString: id) else { continue }
+                let tool = tools.first { $0.id == id }
+                guard wasSeeded || tool != nil else { continue }
+                let script = tool.flatMap { LegacyExternalToolPresets.installedScript(for: $0, revisions: revisions) }
+                saved.presets[id] = PresetInstallation(script: script)
+            }
         }
-        defaults.set(true, forKey: Self.imageConversionPresetsAddedKey)
-        defaults.set(true, forKey: Self.imageConversionHelpersMigratedKey)
-    }
-
-    private static func imageConversionScript(format: String, suffix: String) -> String {
-        #"""
-        input="$1"
-        temp_file=$(filetor_temp_path \#(suffix)) || exit 1
-        /usr/bin/sips -s format \#(format) "$input" --out "$temp_file" >/dev/null || exit 1
-        filetor_save_output "$temp_file" "${input:r}.\#(suffix)"
-        """#
-    }
-
-    // Match the exact previously installed script so edited presets keep their code.
-    static func standaloneImageConversionScript(format: String, suffix: String) -> String {
-        #"""
-        zmodload zsh/system || exit 1
-        input="$1"
-        base="${input:r}"
-        extension="\#(suffix)"
-
-        temp_dir=$(/usr/bin/mktemp -d "${TMPDIR:-/tmp}/filetor-image.XXXXXXXX") || exit 1
-        temp_image="$temp_dir/result.$extension"
-        trap '/bin/rm -f -- "$temp_image"; /bin/rmdir -- "$temp_dir"' EXIT
-        /usr/bin/sips -s format \#(format) "$input" --out "$temp_image" >/dev/null || exit 1
-
-        # Reserve the output name without overwriting an existing file.
-        output="$base.$extension"
-        number=1
-        while true; do
-            if [[ ! -e "$output" && ! -L "$output" ]]; then
-                if sysopen -w -o creat,excl -u output_fd "$output"; then break; fi
-                [[ -e "$output" || -L "$output" ]] || exit 1
-            fi
-            (( number += 1 ))
-            output="$base $number.$extension"
-        done
-
-        if ! /bin/cat "$temp_image" >&$output_fd; then
-            /bin/rm -f -- "$output"
-            exit 1
-        fi
-        exec {output_fd}>&-
-        """#
+        return saved
     }
 
     func save(_ tool: ExternalTool) {
-        if let index = items.firstIndex(where: { $0.id == tool.id }) { items[index] = tool }
-        else { items.append(tool) }
-        persist()
+        var updated = saved
+        if let index = items.firstIndex(where: { $0.id == tool.id }) { updated.items[index] = tool }
+        else { updated.items.append(tool) }
+        persist(updated)
     }
 
     func move(_ id: UUID, toInsertionIndex insertion: Int) -> Bool {
         guard let source = items.firstIndex(where: { $0.id == id }), (0...items.count).contains(insertion) else { return false }
         let destination = insertion > source ? insertion - 1 : insertion
         guard source != destination else { return true }
-        var reordered = items
-        let tool = reordered.remove(at: source)
-        reordered.insert(tool, at: destination)
-        items = reordered
-        persist()
-        return true
+        var updated = saved
+        let tool = updated.items.remove(at: source)
+        updated.items.insert(tool, at: destination)
+        return persist(updated)
     }
 
     func remove(_ tool: ExternalTool) {
-        items.removeAll { $0.id == tool.id }
-        persist()
+        var updated = saved
+        updated.items.removeAll { $0.id == tool.id }
+        guard persist(updated) else { return }
         ShortcutPreferences.shared.set([], for: CommandCatalog.externalTool(tool))
     }
 
     @discardableResult
-    private func persist() -> Bool {
-        guard let data = try? JSONEncoder().encode(items) else { return false }
-        defaults.set(data, forKey: key)
+    private func persist(_ updated: SavedTools) -> Bool {
+        guard let data = try? JSONEncoder().encode(updated) else { return false }
+        defaults.set(data, forKey: Self.key)
+        saved = updated
         return true
     }
 

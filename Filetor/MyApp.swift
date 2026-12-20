@@ -36,7 +36,7 @@ struct WindowRoot: View {
         // Filetor has its own tabs; the system tab bar would draw over the toolbar.
         NSWindow.allowsAutomaticWindowTabbing = false
         SavedSearchStore.shared.addLargeFilesSearchOnce()
-        ExternalToolStore.shared.prepareImageConversionPresets()
+        ExternalToolStore.shared.preparePresets(ExternalToolPreset.bundled)
     }
 
     var body: some Scene {

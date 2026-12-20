@@ -92,15 +92,15 @@ import UniformTypeIdentifiers
     let defaults = try #require(UserDefaults(suiteName: suite))
     defer { defaults.removePersistentDomain(forName: suite) }
     let store = ExternalToolStore(defaults: defaults)
-    store.prepareImageConversionPresets()
+    store.preparePresets(ExternalToolPreset.bundled)
 
     let saved = ExternalToolStore(defaults: defaults)
-    saved.prepareImageConversionPresets()
+    saved.preparePresets(ExternalToolPreset.bundled)
     #expect(saved.items == store.items)
     let formats: [(name: String, suffix: String, type: UTType)] = [
         ("PNG", "png", .png), ("JPEG", "jpg", .jpeg), ("HEIC", "heic", .heic), ("TIFF", "tiff", .tiff),
     ]
-    #expect(saved.items.count == formats.count)
+    #expect(saved.items.count == ExternalToolPreset.bundled.count)
 
     let directory = try temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
@@ -124,11 +124,6 @@ import UniformTypeIdentifiers
         #expect((CGImageSourceGetType(convertedImage) as String?) == type.identifier)
         #expect(try Data(contentsOf: occupied) == image)
     }
-
-    try defaults.set(JSONEncoder().encode(Array(saved.items.dropLast())), forKey: "externalTools.v1")
-    let afterRemoval = ExternalToolStore(defaults: defaults)
-    afterRemoval.prepareImageConversionPresets()
-    #expect(afterRemoval.items == Array(saved.items.dropLast()))
 }
 
 @Test @MainActor func savedScriptHelpersKeepArgumentsAndCleanUpTemporaryFilesOnFailure() throws {
@@ -157,25 +152,50 @@ import UniformTypeIdentifiers
     #expect(!FileManager.default.fileExists(atPath: scriptFolder.path))
 }
 
-@Test @MainActor func updatingConversionPresetsKeepsEditedScriptsAndDeletedTools() throws {
+@Test @MainActor func presetUpdatesPreserveEditsAndInstallNewToolsOnce() throws {
     let suite = "ExternalToolTests.\(UUID().uuidString)"
     let defaults = try #require(UserDefaults(suiteName: suite))
     defer { defaults.removePersistentDomain(forName: suite) }
-    let store = ExternalToolStore(defaults: defaults)
-    store.prepareImageConversionPresets()
-    let png = try #require(store.items.first)
-    var untouched = png
-    untouched.script = ExternalToolStore.standaloneImageConversionScript(format: "png", suffix: "png")
-    store.save(untouched)
-    var edited = try #require(store.items.dropFirst().first)
-    edited.script = ExternalToolStore.standaloneImageConversionScript(format: "jpeg", suffix: "jpg") + "\n# My change"
-    store.save(edited)
-    try defaults.set(JSONEncoder().encode(Array(store.items.dropLast())), forKey: "externalTools.v1")
-    defaults.removeObject(forKey: "externalTools.imageConversionHelpersMigrated")
 
-    let upgraded = ExternalToolStore(defaults: defaults)
-    upgraded.prepareImageConversionPresets()
-    #expect(upgraded.item(png.id) == png)
-    #expect(upgraded.item(edited.id) == edited)
-    #expect(upgraded.items.count == 3)
+    let original = ExternalTool(name: "Original", kind: .script, script: "print v1")
+    let custom = ExternalTool(name: "Custom", kind: .script, script: "print v1")
+    let removed = ExternalTool(name: "Removed", kind: .script, script: "print v1")
+    let added = ExternalTool(name: "Added later", kind: .script, script: "print new")
+    let store = ExternalToolStore(defaults: defaults)
+    store.preparePresets([original, custom, removed].map { ExternalToolPreset(tool: $0, revision: 1) })
+
+    var renamed = original
+    renamed.name = "My name"
+    renamed.arguments = [.init(text: "literal")]
+    renamed.showOutput = true
+    store.save(renamed)
+    var edited = custom
+    edited.script = "print edited"
+    store.save(edited)
+    store.remove(removed)
+
+    var versionTwo = original
+    versionTwo.script = "print v2"
+    var updatedCustom = custom
+    updatedCustom.script = "print changed default"
+    let catalog = [
+        ExternalToolPreset(tool: versionTwo, revision: 2),
+        ExternalToolPreset(tool: updatedCustom, revision: 2),
+        ExternalToolPreset(tool: removed, revision: 2),
+        ExternalToolPreset(tool: added, revision: 1),
+    ]
+    let restored = ExternalToolStore(defaults: defaults)
+    restored.preparePresets(catalog)
+    renamed.script = versionTwo.script
+    #expect(restored.items == [renamed, edited, added])
+
+    let nextLaunch = ExternalToolStore(defaults: defaults)
+    nextLaunch.preparePresets(catalog)
+    #expect(nextLaunch.items == restored.items)
+
+    var versionThree = original
+    versionThree.script = "print v3"
+    nextLaunch.preparePresets([ExternalToolPreset(tool: versionThree, revision: 3)])
+    renamed.script = versionThree.script
+    #expect(nextLaunch.items == [renamed, edited, added])
 }
