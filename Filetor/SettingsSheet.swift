@@ -351,10 +351,8 @@ struct SettingsSheet: View {
         @Bindable var tb = app.toolbarModel
         @Bindable var am = app
         switch page {
-        case .shortcuts:
+        case .shortcuts, .externalTools:
             EmptyView()
-        case .externalTools:
-            ExternalToolsSettings(toolbar: app.toolbarModel, scale: s)
         case .general:
             group {
                 row(L10n.text("Language"), AppLanguage.current.title) {
@@ -585,13 +583,12 @@ struct SettingsSheet: View {
                 Text(page.title).font(.system(size: 22 * s, weight: .semibold))
                 if page == .shortcuts {
                     ShortcutEditor(app: app)
+                } else if page == .externalTools {
+                    ExternalToolsSettings(toolbar: app.toolbarModel, scale: s)
                 } else {
-                    ScrollView(.vertical) {
+                    SettingsPageScrollView {
                         VStack(alignment: .leading, spacing: 22 * s) { pageContent }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.bottom, 4)
                     }
-                    .settingsPageScrollMargins()
                 }
             }
             .padding(26)
@@ -613,6 +610,19 @@ struct SettingsSheet: View {
         }
         .onChange(of: showHidden) { _, v in app.setHidden(v) }
         .onChange(of: app.toolbarModel.showLabels) { _, _ in app.toolbarModel.save() }
+    }
+}
+
+struct SettingsPageScrollView<Content: View>: View {
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        ScrollView(.vertical) {
+            content()
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.bottom, 4)
+        }
+        .settingsPageScrollMargins()
     }
 }
 

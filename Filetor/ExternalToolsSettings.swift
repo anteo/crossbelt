@@ -12,44 +12,50 @@ struct ExternalToolsSettings: View {
     @State private var showScriptHelpers = false
 
     var body: some View {
-        if let editing {
+        if showScriptHelpers {
+            ScriptHelpersEditor(draft: store.scriptHelpers, scale: scale) { draft in
+                if let draft { store.scriptHelpers = draft }
+                showScriptHelpers = false
+            }
+        } else if let editing {
             ExternalToolEditor(tool: editing, scale: scale) { tool in
                 if let tool { store.save(tool) }
                 self.editing = nil
             }
             .id(editing.id)
-        } else if showScriptHelpers {
-            ScriptHelpersEditor(draft: store.scriptHelpers, scale: scale) { draft in
-                if let draft { store.scriptHelpers = draft }
-                showScriptHelpers = false
-            }
         } else {
-            VStack(alignment: .leading, spacing: 10 * scale) {
-                if store.items.isEmpty {
-                    Text(L10n.text("No external tools yet.")).foregroundStyle(.secondary)
-                } else {
-                    let table = ExternalToolsTable(tools: store.items, scale: scale,
-                                                   selectionColor: AccentStore.shared.customColor, move: store.move,
-                                                   edit: { editing = $0 }, remove: remove)
-                    table.frame(height: table.height)
-                        .overlay(alignment: .top) {
-                            Rectangle()
-                                .fill(Color(nsColor: .separatorColor))
-                                .frame(height: 1)
-                                .allowsHitTesting(false)
-                        }
-                }
-                HStack {
-                    Button(L10n.text("Add Tool…")) { editing = ExternalTool() }
-                        .buttonStyle(PathsButtonStyle(scale: scale, prominent: true))
-                    Spacer()
-                    Button(L10n.text("Script Helpers…")) { showScriptHelpers = true }
-                        .buttonStyle(PathsButtonStyle(scale: scale))
-                }
+            toolList
+        }
+    }
+
+    private var toolList: some View {
+        VStack(alignment: .leading, spacing: 10 * scale) {
+            if store.items.isEmpty {
+                Text(L10n.text("No external tools yet."))
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            } else {
+                ExternalToolsTable(tools: store.items, scale: scale,
+                                   selectionColor: AccentStore.shared.customColor, move: store.move,
+                                   edit: { editing = $0 }, remove: remove)
+                    .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+                    .overlay(alignment: .top) {
+                        Rectangle()
+                            .fill(Color(nsColor: .separatorColor))
+                            .frame(height: 1)
+                            .allowsHitTesting(false)
+                    }
             }
-            .background {
-                Button("") { closePanel() }.keyboardShortcut(.cancelAction).opacity(0).frame(width: 0, height: 0)
+            HStack {
+                Button(L10n.text("Add Tool…")) { editing = ExternalTool() }
+                    .buttonStyle(PathsButtonStyle(scale: scale, prominent: true))
+                Spacer()
+                Button(L10n.text("Script Helpers…")) { showScriptHelpers = true }
+                    .buttonStyle(PathsButtonStyle(scale: scale))
             }
+        }
+        .background {
+            Button("") { closePanel() }.keyboardShortcut(.cancelAction).opacity(0).frame(width: 0, height: 0)
         }
     }
 
@@ -69,7 +75,7 @@ private struct ScriptHelpersEditor: View {
             Text(L10n.text("Script Helpers")).fontWeight(.semibold)
             Text(L10n.text("Shared functions available to every external script."))
                 .font(.system(size: 11 * scale)).foregroundStyle(.secondary)
-            ExternalScriptField(text: $draft, scale: scale, title: L10n.text("Script Helpers"), cancel: cancel)
+            ExternalScriptField(text: $draft, scale: scale, title: L10n.text("Script Helpers"), scrolls: true, cancel: cancel)
             HStack(spacing: 10 * scale) {
                 Spacer()
                 Button(L10n.text("Cancel"), action: cancel)
@@ -98,7 +104,6 @@ private struct ExternalToolsTable: NSViewRepresentable {
     private var iconSize: CGFloat { 20 * scale }
     private var iconSpacing: CGFloat { 8 * scale }
     private var rowHeight: CGFloat { 42 * scale }
-    var height: CGFloat { rowHeight * CGFloat(min(tools.count, 8)) + 25 }
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -128,8 +133,9 @@ private struct ExternalToolsTable: NSViewRepresentable {
         let scroll = NSScrollView()
         scroll.documentView = table
         scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
-        configure(table, in: scroll)
+        configure(table)
         return scroll
     }
 
@@ -144,7 +150,7 @@ private struct ExternalToolsTable: NSViewRepresentable {
         guard previous.tools != tools || previous.scale != scale else { return }
         let selection = table.selectedRow
         let selectedID = previous.tools.indices.contains(selection) ? previous.tools[selection].id : nil
-        configure(table, in: scroll)
+        configure(table)
         table.reloadData()
         if let selectedID, let row = tools.firstIndex(where: { $0.id == selectedID }) {
             table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
@@ -153,14 +159,12 @@ private struct ExternalToolsTable: NSViewRepresentable {
         }
     }
 
-    private func configure(_ table: ToolTableView, in scroll: NSScrollView) {
+    private func configure(_ table: ToolTableView) {
         table.rowHeight = rowHeight
         table.tableColumns[0].isHidden = tools.count < 2
         table.tableColumns[0].width = 28 * scale
         table.tableColumns[2].width = 144 * scale
-        let showsScroller = tools.count > 8
-        table.tableColumns[3].width = 66 * scale + (showsScroller ? SettingsSheet.scrollIndicatorSpace : 0)
-        scroll.hasVerticalScroller = showsScroller
+        table.tableColumns[3].width = 66 * scale + SettingsSheet.scrollIndicatorSpace
 
         alignHeader(table.tableColumns[1], leadingEdge: cellInset + iconSize + iconSpacing, in: table)
         alignHeader(table.tableColumns[2], leadingEdge: cellInset, in: table)
@@ -309,6 +313,13 @@ private struct ExternalToolsTable: NSViewRepresentable {
     }
 
     private final class ToolTableView: NSTableView {
+        override func drawGrid(inClipRect clipRect: NSRect) {
+            guard numberOfRows > 0 else { return }
+            let rowsRect = rect(ofRow: 0).union(rect(ofRow: numberOfRows - 1))
+            let visibleRows = clipRect.intersection(rowsRect)
+            if !visibleRows.isEmpty { super.drawGrid(inClipRect: visibleRows) }
+        }
+
         override func canDragRows(with rowIndexes: IndexSet, at point: NSPoint) -> Bool {
             guard rowIndexes.count == 1, let grip = tableColumns.first, !grip.isHidden,
                   column(at: point) == column(withIdentifier: grip.identifier) else { return false }
@@ -323,6 +334,28 @@ struct ExternalToolEditor: View {
     let finish: (ExternalTool?) -> Void
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 10 * scale) {
+            SettingsPageScrollView { fields }
+
+            HStack(spacing: 10 * scale) {
+                Toggle(L10n.text("Use for Edit"), isOn: $tool.useForEdit)
+                Spacer(minLength: 0)
+                Button(L10n.text("Cancel"), action: cancel)
+                    .buttonStyle(PathsButtonStyle(scale: scale))
+                    .keyboardShortcut(.cancelAction)
+                    .fixedSize()
+                Button(L10n.text("Save")) {
+                    tool.name = tool.name.trimmingCharacters(in: .whitespacesAndNewlines)
+                    finish(tool)
+                }
+                .buttonStyle(PathsButtonStyle(scale: scale, prominent: true))
+                .fixedSize()
+                .disabled(!tool.isConfigured)
+            }
+        }
+    }
+
+    private var fields: some View {
         VStack(alignment: .leading, spacing: 12 * scale) {
             field(L10n.text("Name")) {
                 TextField(L10n.text("Tool name"), text: $tool.name)
@@ -361,22 +394,6 @@ struct ExternalToolEditor: View {
                 }
             } else {
                 scriptEditor
-            }
-
-            HStack(spacing: 10 * scale) {
-                Toggle(L10n.text("Use for Edit"), isOn: $tool.useForEdit)
-                Spacer(minLength: 0)
-                Button(L10n.text("Cancel"), action: cancel)
-                    .buttonStyle(PathsButtonStyle(scale: scale))
-                    .keyboardShortcut(.cancelAction)
-                    .fixedSize()
-                Button(L10n.text("Save")) {
-                    tool.name = tool.name.trimmingCharacters(in: .whitespacesAndNewlines)
-                    finish(tool)
-                }
-                .buttonStyle(PathsButtonStyle(scale: scale, prominent: true))
-                .fixedSize()
-                .disabled(!tool.isConfigured)
             }
         }
     }
@@ -509,15 +526,25 @@ private struct ExternalScriptField: View {
     @Binding var text: String
     let scale: CGFloat
     let title: String
+    var scrolls = false
     let cancel: () -> Void
 
     var body: some View {
-        editor(minimumHeight: 74 * scale)
-            .overlay {
-                RoundedRectangle(cornerRadius: 6)
-                    .strokeBorder(Color.primary.opacity(0.15))
-                    .allowsHitTesting(false)
+        Group {
+            if scrolls {
+                GeometryReader { geometry in
+                    ScrollView(.vertical) { editor(minimumHeight: geometry.size.height) }
+                        .settingsPageScrollMargins()
+                }
+            } else {
+                editor(minimumHeight: 74 * scale)
             }
+        }
+        .overlay {
+            RoundedRectangle(cornerRadius: 6)
+                .strokeBorder(Color.primary.opacity(0.15))
+                .allowsHitTesting(false)
+        }
     }
 
     private func editor(minimumHeight: CGFloat) -> some View {
