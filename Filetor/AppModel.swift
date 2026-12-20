@@ -231,7 +231,7 @@ final class AppModel {
     var showInfo = UserDefaults.standard.bool(forKey: "showInfoPanel") {
         didSet { UserDefaults.standard.set(showInfo, forKey: "showInfoPanel") }
     }
-    let updater = UpdateChecker()
+    var updater: UpdateChecker { .shared }
     /// Files collected in the sidebar Drop Stack.
     var dropStack: [URL] = []
     private(set) var dropStackFocusRequest = 0

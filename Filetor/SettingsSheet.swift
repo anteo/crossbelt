@@ -39,7 +39,6 @@ struct SettingsSheet: View {
     @AppStorage("hiddenSidebarSections") private var hiddenSections = ""
     @AppStorage("showHidden") private var showHidden = false
     @AppStorage(FilePaneDrop.moveByDefaultKey) private var moveFilesOnDrop = false
-    @AppStorage("autoUpdate") private var autoUpdate = true
     @AppStorage("sortDownloads") private var sortDownloads = false
     @State private var sortFolders = DownloadsSorter.folders.map(\.path)
     @State private var sortRules = DownloadsSorter.rules
@@ -283,7 +282,7 @@ struct SettingsSheet: View {
 
     private var aboutLine: String {
         let copyright = L10n.text("NSHumanReadableCopyright", table: "InfoPlist")
-        return "Filetor+ \(app.updater.installed)" + (copyright.isEmpty ? "" : " · \(copyright)")
+        return "Filetor+ \(UpdateChecker.installedVersionLabel)" + (copyright.isEmpty ? "" : " · \(copyright)")
     }
 
     // MARK: Pages
@@ -380,19 +379,19 @@ struct SettingsSheet: View {
                           isOn: $moveFilesOnDrop, last: true)
             }
             group(L10n.text("Updates")) {
-                switchRow(L10n.text("Check for updates automatically"), isOn: $autoUpdate)
-                row(app.updater.checking ? L10n.text("Checking…") : app.updater.message, L10n.format("Installed: %@", "\(app.updater.installed)"), last: true) {
-                    HStack(spacing: 8) {
-                        if app.updater.checking { ProgressView().controlSize(.small) }
-                        Button(L10n.text("Check for updates")) { Task { await app.updater.check() } }
-                            .buttonStyle(PathsButtonStyle(scale: s))
-                            .disabled(app.updater.checking)
-                        if case .available(_, let url) = app.updater.state {
-                            Button(L10n.text("Download")) { NSWorkspace.shared.open(url) }
-                                .buttonStyle(PathsButtonStyle(scale: s, prominent: true))
-                        }
-                    }
-                    .fixedSize(horizontal: true, vertical: false)
+                switchRow(L10n.text("Check for updates automatically"), isOn: Binding(
+                    get: { app.updater.automaticallyChecksForUpdates },
+                    set: { app.updater.setAutomaticChecks($0) }
+                ))
+                switchRow(L10n.text("Download and install updates automatically"), isOn: Binding(
+                    get: { app.updater.automaticallyDownloadsUpdates },
+                    set: { app.updater.setAutomaticDownloads($0) }
+                ))
+                .disabled(!app.updater.automaticallyChecksForUpdates)
+                row(L10n.format("Installed: %@", UpdateChecker.installedVersionLabel), last: true) {
+                    Button(L10n.text("Check for updates")) { app.updater.check() }
+                        .buttonStyle(PathsButtonStyle(scale: s))
+                        .disabled(!app.updater.canCheckForUpdates)
                 }
             }
         case .appearance:

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Check for and install updates from **Settings → General**. You can enable automatic downloads and installation when you quit Filetor+.
+
 ## 1.1.0
 
 ### Browsing and search

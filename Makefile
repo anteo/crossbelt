@@ -27,7 +27,9 @@ install:
 	swift scripts/install.swift "$(INSTALL_APP)" "$(INSTALLED_APP)"
 
 zip: build
-	ditto -c -k --sequesterRsrc --keepParent "$(APP)" "build/Filetor+.zip"
+	rm -f "build/Filetor+.new.zip"
+	ditto -c -k --sequesterRsrc --keepParent "$(APP)" "build/Filetor+.new.zip"
+	mv -f "build/Filetor+.new.zip" "build/Filetor+.zip"
 
 release: export FILETOR_RELEASE_VERSION := $(VERSION)
 release:

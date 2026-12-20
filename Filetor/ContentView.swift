@@ -158,15 +158,6 @@ struct ContentView: View {
             }
             app.downloadSorter.start()
         }
-        .task {
-            // At launch and then every 6 hours while the app stays open.
-            while !Task.isCancelled {
-                if UserDefaults.standard.object(forKey: "autoUpdate") as? Bool ?? true {
-                    await app.updater.check(automatic: true)
-                }
-                try? await Task.sleep(for: .seconds(6 * 3600))
-            }
-        }
         .modifier(ToolPanels(app: app))
         .floatingPanel(isPresented: $model.showSettings) {
             SettingsSheet(app: app)
@@ -611,18 +602,6 @@ private struct AppAlerts: ViewModifier {
                 ? L10n.format("%@ will be deleted right away, including %@ objects in S3 folders. You can't undo this.", "\(selection)", "\(folderObjects)")
                 : L10n.format("%@ will be deleted right away. You can't undo this.", "\(selection)")
             Text(file.map { "\(message)\n\n\(FileReference($0).displayPath)" } ?? message)
-        }
-        .alert(L10n.format("Filetor+ %@ is available", "\(app.updater.promptVersion ?? "")"), isPresented: Binding(
-            get: { app.updater.promptVersion != nil },
-            set: { if !$0 { app.updater.promptVersion = nil } }
-        )) {
-            Button(L10n.text("Download")) {
-                if case .available(_, let url) = app.updater.state { NSWorkspace.shared.open(url) }
-                app.updater.promptVersion = nil
-            }
-            Button(L10n.text("Later"), role: .cancel) { app.updater.promptVersion = nil }
-        } message: {
-            Text(L10n.format("You have version %@. The update is also shown in Settings.", "\(app.updater.installed)"))
         }
     }
 }

@@ -117,6 +117,8 @@ Requires **macOS 14.6 or later**.
 
 Published builds are listed under [Releases](https://github.com/anteo/filetor-plus/releases). Download `Filetor+.zip`, unzip it and move `Filetor+.app` to Applications. See the [changelog](CHANGELOG.md) for what changed.
 
+After installing a version with Sparkle, use **Settings → General → Updates** to check manually or enable automatic download and installation. With automatic installation enabled, updates normally finish installing when you quit Filetor+.
+
 The download is not notarized. If macOS blocks the first launch, use **Open Anyway** under **System Settings → Privacy & Security** after trying to open the app.
 
 **Full Disk Access** is optional. Manage it under **System Settings → Privacy & Security → Full Disk Access**. Filetor+ shows the current status in **Settings → Folder Access**.
@@ -129,9 +131,17 @@ The download is not notarized. If macOS blocks the first launch, use **Open Anyw
 
 Run `make install` to build and install a Debug copy to `/Applications/Filetor+.app`.
 
+## Publish a release
+
+From a clean `local` branch, add the release notes under `## Unreleased` in the changelog and run `make release VERSION=patch` (or use `minor`, `major`, or an explicit higher version). If a release was interrupted after its version commit, rerun `make release` without `VERSION` to resume it.
+
+The release command increments the build number on a version bump, signs the ZIP and the Sparkle appcast, and uploads both to the GitHub release draft before making it public. Installed copies read `appcast.xml` from the latest GitHub release.
+
+Signing uses the Sparkle key in the macOS login keychain under account `com.anteo.Filetor`. Keep a secure backup of that key and import it into the login keychain on a new release machine. Use Sparkle’s [key export and import tools](https://sparkle-project.org/documentation/#eddsa-ed25519-signatures) with `--account com.anteo.Filetor`.
+
 ## Privacy
 
-Filetor+ does not collect usage analytics. You can turn off the GitHub release check in **Settings → General**. Local server discovery runs while **Network** is open in a pane. When you open a remote connection, browsing and transfer requests go to that server.
+Filetor+ does not collect usage analytics. You can turn off automatic update checks in **Settings → General**. Local server discovery runs while **Network** is open in a pane. When you open a remote connection, browsing and transfer requests go to that server.
 
 During AI Search, the chosen model receives the query and the current date as part of the instructions. The file search itself runs separately without sending file listings or contents to the model. The API key is stored in the macOS Keychain.
 

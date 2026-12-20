@@ -4256,6 +4256,17 @@
         }
       }
     },
+    "Download and install updates automatically" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Автоматически скачивать и устанавливать обновления"
+          }
+        }
+      }
+    },
     "Downloads" : {
       "extractionState" : "manual",
       "localizations" : {

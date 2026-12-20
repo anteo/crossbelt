@@ -5,7 +5,11 @@ import os
 import plistlib
 import re
 import subprocess
+import xml.etree.ElementTree as ET
+from email.utils import formatdate
+from html import escape
 from pathlib import Path
+from urllib.parse import quote
 
 
 APP_NAME = "Filetor+"
@@ -15,6 +19,10 @@ PROJECT = Path("Filetor.xcodeproj/project.xcproj")
 CHANGELOG = Path("CHANGELOG.md")
 APP_INFO = Path(f"build/Build/Products/Release/{APP_NAME}.app/Contents/Info.plist")
 ARCHIVE = Path(f"build/{APP_NAME}.zip")
+APPCAST = ARCHIVE.with_name("appcast.xml")
+SPARKLE_TOOLS = Path("build/SourcePackages/artifacts/sparkle/Sparkle/bin")
+SPARKLE_KEY_ACCOUNT = "com.anteo.Filetor"
+SPARKLE_NS = "http://www.andymatuschak.org/xml-namespaces/sparkle"
 VERSION_COMPONENT = r"(?:0|[1-9][0-9]*)"
 VERSION = rf"{VERSION_COMPONENT}\.{VERSION_COMPONENT}\.{VERSION_COMPONENT}"
 BUMP_LEVELS = ("major", "minor", "patch")
@@ -65,10 +73,14 @@ def bump_version(version, level):
     return f"{major}.{minor}.{patch + 1}"
 
 
-def prepare_version(head, project, changelog, version):
+def prepare_version(head, project, changelog, version, build):
     release_notes(changelog, "Unreleased")
     updated_project = re.sub(
         rf'(?m)^([ \t]*"MARKETING_VERSION": "){VERSION}(",)$', rf"\g<1>{version}\2", project
+    )
+    updated_project = re.sub(
+        r'(?m)^([ \t]*"CURRENT_PROJECT_VERSION": ")[1-9][0-9]*(",)$',
+        rf"\g<1>{build}\2", updated_project,
     )
     updated_changelog = re.sub(r"(?m)^##[ \t]+Unreleased[ \t]*$", f"## {version}", changelog)
     notes = release_notes(updated_changelog, version)
@@ -110,6 +122,44 @@ def ensure_clean():
         raise SystemExit("Commit changes on local before creating a release.")
 
 
+def sparkle_public_key():
+    try:
+        return output(str(SPARKLE_TOOLS / "generate_keys"), "--account", SPARKLE_KEY_ACCOUNT, "-p")
+    except FileNotFoundError:
+        raise SystemExit(f"Sparkle's signing tools were not found in {SPARKLE_TOOLS}.") from None
+    except subprocess.CalledProcessError:
+        raise SystemExit(f"The Sparkle signing key for {SPARKLE_KEY_ACCOUNT} is missing or inaccessible.") from None
+
+
+def write_appcast(info, title, tag, notes):
+    sign = (str(SPARKLE_TOOLS / "sign_update"), "--account", SPARKLE_KEY_ACCOUNT)
+    signature = output(*sign, "-p", str(ARCHIVE))
+    ET.register_namespace("sparkle", SPARKLE_NS)
+    root = ET.Element("rss", {"version": "2.0"})
+    channel = ET.SubElement(root, "channel")
+    ET.SubElement(channel, "title").text = f"{APP_NAME} Updates"
+    ET.SubElement(channel, "link").text = f"{GITHUB}/releases"
+    ET.SubElement(channel, f"{{{SPARKLE_NS}}}bundleIdentifier").text = info["CFBundleIdentifier"]
+    item = ET.SubElement(channel, "item")
+    ET.SubElement(item, "title").text = title
+    ET.SubElement(item, "link").text = f"{GITHUB}/releases/tag/{tag}"
+    ET.SubElement(item, "pubDate").text = formatdate(usegmt=True)
+    ET.SubElement(item, "description").text = f'<div style="white-space: pre-wrap">{escape(notes)}</div>'
+    ET.SubElement(item, f"{{{SPARKLE_NS}}}version").text = info["CFBundleVersion"]
+    ET.SubElement(item, f"{{{SPARKLE_NS}}}shortVersionString").text = info["CFBundleShortVersionString"]
+    if minimum_system_version := info.get("LSMinimumSystemVersion"):
+        ET.SubElement(item, f"{{{SPARKLE_NS}}}minimumSystemVersion").text = minimum_system_version
+    ET.SubElement(item, "enclosure", {
+        "url": f"{GITHUB}/releases/download/{tag}/{quote(ARCHIVE.name)}",
+        "length": str(ARCHIVE.stat().st_size),
+        "type": "application/octet-stream",
+        f"{{{SPARKLE_NS}}}edSignature": signature,
+    })
+    ET.indent(root)
+    ET.ElementTree(root).write(APPCAST, encoding="utf-8", xml_declaration=True)
+    run(*sign, str(APPCAST))
+
+
 def release(requested_version=None):
     if (requested_version is not None and requested_version not in BUMP_LEVELS
             and not re.fullmatch(VERSION, requested_version)):
@@ -133,6 +183,8 @@ def release(requested_version=None):
     if version in BUMP_LEVELS:
         version = bump_version(current_version, version)
     version_changed = version != current_version
+    if tuple(map(int, version.split("."))) < tuple(map(int, current_version.split("."))):
+        raise SystemExit(f"Release version must be {current_version} or newer.")
     build = setting(project, "CURRENT_PROJECT_VERSION", r"[1-9][0-9]*")
     title = f"{APP_NAME} {version}"
     tag = f"v{version}"
@@ -150,7 +202,8 @@ def release(requested_version=None):
 
     changelog = run("git", "show", f"{head}:{CHANGELOG.as_posix()}", capture=True)
     if version_changed:
-        head, notes = prepare_version(head, project, changelog, version)
+        build = str(int(build) + 1)
+        head, notes = prepare_version(head, project, changelog, version, build)
     else:
         notes = release_notes(changelog, version)
     run("make", "zip", "CONFIGURATION=Release")
@@ -158,6 +211,9 @@ def release(requested_version=None):
         info = plistlib.load(info_file)
     if (info["CFBundleShortVersionString"], info["CFBundleVersion"]) != (version, build):
         raise SystemExit(f"The packaged app does not match {title}.")
+    if info["SUPublicEDKey"] != sparkle_public_key():
+        raise SystemExit("The Sparkle signing key does not match the public key in the packaged app.")
+    write_appcast(info, title, tag, notes)
     ensure_clean()
     if output("git", "rev-parse", "HEAD") != head:
         raise SystemExit("local changed during the build. Run make release again.")
@@ -172,7 +228,7 @@ def release(requested_version=None):
     else:
         run("gh", "release", "edit", tag, "--repo", REPO, "--title", title, "--notes-file", "-", input=notes)
     upload_options = ["--clobber"] if existing_release else []
-    run("gh", "release", "upload", tag, str(ARCHIVE), "--repo", REPO, *upload_options)
+    run("gh", "release", "upload", tag, str(ARCHIVE), str(APPCAST), "--repo", REPO, *upload_options)
     run("gh", "release", "edit", tag, "--repo", REPO, "--draft=false", "--latest")
 
 

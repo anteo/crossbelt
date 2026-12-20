@@ -54,6 +54,11 @@ struct WindowRoot: View {
 @MainActor final class FiletorApplicationDelegate: NSObject, NSApplicationDelegate {
     private var terminating = false
 
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
+        UpdateChecker.shared.start()
+    }
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard !terminating else { return .terminateLater }
         terminating = true
