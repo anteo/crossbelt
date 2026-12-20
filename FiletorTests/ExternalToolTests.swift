@@ -1,5 +1,7 @@
 import Foundation
+import ImageIO
 import Testing
+import UniformTypeIdentifiers
 @testable import Filetor
 
 @Test func externalScriptKeepsFileArgumentsIntactAndRunsEachBatch() {
@@ -85,6 +87,50 @@ import Testing
     #expect(ExternalToolStore(defaults: defaults).editor(in: imageSelection)?.id == images.id)
 }
 
+@Test @MainActor func conversionPresetsAreSeededOnceAndKeepExistingFiles() throws {
+    let suite = "ExternalToolTests.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let store = ExternalToolStore(defaults: defaults)
+    store.prepareImageConversionPresets()
+
+    let saved = ExternalToolStore(defaults: defaults)
+    saved.prepareImageConversionPresets()
+    #expect(saved.items == store.items)
+    let formats: [(name: String, suffix: String, type: UTType)] = [
+        ("PNG", "png", .png), ("JPEG", "jpg", .jpeg), ("HEIC", "heic", .heic), ("TIFF", "tiff", .tiff),
+    ]
+    #expect(saved.items.count == formats.count)
+
+    let directory = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let image = try #require(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAF0lEQVR4nGP4z8BAEiJN9aiGUQ1DSgMAkPn/Afnh+ngAAAAASUVORK5CYII="))
+    let baseName = "photo with an apostrophe '"
+    let input = directory.appending(path: "\(baseName).png")
+    try image.write(to: input)
+
+    for (name, suffix, type) in formats {
+        let preset = try #require(saved.items.first { $0.name == L10n.format("Convert to %@", name) })
+        #expect(preset.allowedMIMETypes == ["image/*"])
+        #expect(preset.runPerFile)
+        let occupied = directory.appending(path: "\(baseName).\(suffix)")
+        if occupied != input { try image.write(to: occupied) }
+
+        let result = ExternalScript(directory: directory, body: preset.script,
+                                    arguments: [[.value(input.path)]], helpers: saved.scriptHelpers).run()
+        #expect(!result.failed, "\(result.text)")
+        let converted = directory.appending(path: "\(baseName) 2.\(suffix)")
+        let convertedImage = try #require(CGImageSourceCreateWithURL(converted as CFURL, nil))
+        #expect((CGImageSourceGetType(convertedImage) as String?) == type.identifier)
+        #expect(try Data(contentsOf: occupied) == image)
+    }
+
+    try defaults.set(JSONEncoder().encode(Array(saved.items.dropLast())), forKey: "externalTools.v1")
+    let afterRemoval = ExternalToolStore(defaults: defaults)
+    afterRemoval.prepareImageConversionPresets()
+    #expect(afterRemoval.items == Array(saved.items.dropLast()))
+}
+
 @Test @MainActor func savedScriptHelpersKeepArgumentsAndCleanUpTemporaryFilesOnFailure() throws {
     let suite = "ExternalToolTests.\(UUID().uuidString)"
     let defaults = try #require(UserDefaults(suiteName: suite))
@@ -109,4 +155,27 @@ import Testing
     #expect(tempFile.pathExtension == "txt")
     let scriptFolder = tempFile.deletingLastPathComponent().deletingLastPathComponent()
     #expect(!FileManager.default.fileExists(atPath: scriptFolder.path))
+}
+
+@Test @MainActor func updatingConversionPresetsKeepsEditedScriptsAndDeletedTools() throws {
+    let suite = "ExternalToolTests.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let store = ExternalToolStore(defaults: defaults)
+    store.prepareImageConversionPresets()
+    let png = try #require(store.items.first)
+    var untouched = png
+    untouched.script = ExternalToolStore.standaloneImageConversionScript(format: "png", suffix: "png")
+    store.save(untouched)
+    var edited = try #require(store.items.dropFirst().first)
+    edited.script = ExternalToolStore.standaloneImageConversionScript(format: "jpeg", suffix: "jpg") + "\n# My change"
+    store.save(edited)
+    try defaults.set(JSONEncoder().encode(Array(store.items.dropLast())), forKey: "externalTools.v1")
+    defaults.removeObject(forKey: "externalTools.imageConversionHelpersMigrated")
+
+    let upgraded = ExternalToolStore(defaults: defaults)
+    upgraded.prepareImageConversionPresets()
+    #expect(upgraded.item(png.id) == png)
+    #expect(upgraded.item(edited.id) == edited)
+    #expect(upgraded.items.count == 3)
 }

@@ -3332,57 +3332,13 @@
         }
       }
     },
-    "Convert" : {
+    "Convert to %@" : {
       "extractionState" : "manual",
       "localizations" : {
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Преобразовать"
-          }
-        }
-      }
-    },
-    "Convert %@ Images" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Конвертация изображений (%@)"
-          }
-        }
-      }
-    },
-    "Convert Image" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Преобразование изображения"
-          }
-        }
-      }
-    },
-    "Convert Image to %@" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Преобразовать изображение в %@"
-          }
-        }
-      }
-    },
-    "Convert Image…" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Преобразовать изображение…"
+            "value" : "Преобразовать в %@"
           }
         }
       }
@@ -3559,17 +3515,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Копирование"
-          }
-        }
-      }
-    },
-    "Could not encode WebP." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Не удалось закодировать WebP."
           }
         }
       }
@@ -5242,17 +5187,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Форк поддерживает Антон Аргиров"
-          }
-        }
-      }
-    },
-    "Format" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Формат"
           }
         }
       }
@@ -8483,17 +8417,6 @@
         }
       }
     },
-    "Saved next to each original. The originals stay untouched." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Копии сохраняются рядом с оригиналами."
-          }
-        }
-      }
-    },
     "Saved Search" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -10653,17 +10576,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Этот Mac"
-          }
-        }
-      }
-    },
-    "This macOS cannot write WebP." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Эта версия macOS не поддерживает запись WebP."
           }
         }
       }

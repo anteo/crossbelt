@@ -36,6 +36,7 @@ struct WindowRoot: View {
         // Filetor has its own tabs; the system tab bar would draw over the toolbar.
         NSWindow.allowsAutomaticWindowTabbing = false
         SavedSearchStore.shared.addLargeFilesSearchOnce()
+        ExternalToolStore.shared.prepareImageConversionPresets()
     }
 
     var body: some Scene {
@@ -141,13 +142,6 @@ struct FiletorCommands: Commands {
             .disabled(!command.canRun(in: context))
         } else if command.id == "sortBy" {
             sortMenu(command, context: context)
-        } else if command.id == "convert" {
-            Menu(L10n.text("Convert Image")) {
-                ForEach(CommandCatalog.conversions) { option in
-                    commandButton(option, context: context)
-                }
-            }
-            .disabled(!command.canRun(in: context))
         } else {
             commandButton(command, context: context)
         }

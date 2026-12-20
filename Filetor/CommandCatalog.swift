@@ -147,7 +147,6 @@ struct AppCommand: Identifiable {
     var inPalette = true
     var inShortcuts = true
     var toolbar: CommandToolbar? = nil
-    var isMenuSubcommand = false
     var allowsBareBackspaceInPane = false
     var menuPresentation: CommandMenuPresentation = .button
     var requirement: PaneCommandRequirement = .none
@@ -155,7 +154,6 @@ struct AppCommand: Identifiable {
     var state: ((CommandContext) -> Bool)? = nil
     var displayTitle: ((CommandContext) -> String)? = nil
     var shortcutDetail: String? = nil
-    var contextMenuTitle: String? = nil
     var run: ((CommandContext) -> Void)? = nil
 
     var canEditShortcuts: Bool {
@@ -165,7 +163,7 @@ struct AppCommand: Identifiable {
     var isPaneFocusCommand: Bool { id == "switchPane" || id == "focusDropStack" }
 
     var activeShortcuts: [CommandShortcut] { ShortcutPreferences.shared.bindings(for: self) }
-    var usesMenuShortcut: Bool { isMenuSubcommand || (menu != nil && id != "convert") }
+    var usesMenuShortcut: Bool { menu != nil }
     var extraWindowShortcuts: [CommandShortcut] {
         let menu = usesMenuShortcut ? menuBinding.map { ShortcutAssignment($0) } : nil
         return activeShortcuts.filter {
@@ -477,14 +475,6 @@ struct AppCommand: Identifiable {
               requirement: .localSelection, isEnabled: image, run: { $0.app.rotateImages($0.urls, degrees: 270) }),
         .init(id: "rotateRight", title: L10n.text("Rotate Right"), section: .tools, menu: .tools, group: 2,
               requirement: .localSelection, isEnabled: image, run: { $0.app.rotateImages($0.urls, degrees: 90) }),
-        .init(id: "convert", title: L10n.text("Convert Image…"), section: .tools, menu: .tools, group: 2,
-              toolbar: .init("convert", "arrow.triangle.2.circlepath", title: L10n.text("Convert")),
-              requirement: .localSelection, isEnabled: image, run: { $0.app.convertURLs = $0.urls.filter { FileTools.isImage($0) } }),
-        conversion("toPNG", "PNG", "png"),
-        conversion("toJPEG", "JPEG", "jpg"),
-        conversion("toHEIC", "HEIC", "heic"),
-        conversion("toTIFF", "TIFF", "tiff"),
-        conversion("toWebP", "WebP", "webp"),
         .init(id: "optimize", title: L10n.text("Optimize Images…"), section: .tools, menu: .tools, group: 2,
               toolbar: .init("optimize", "photo", title: L10n.text("Optimize")), requirement: .localSelection,
               isEnabled: image, run: { $0.app.optimizeImages($0.urls) }),
@@ -612,7 +602,6 @@ struct AppCommand: Identifiable {
 
     private static let byID = Dictionary(uniqueKeysWithValues: all.map { ($0.id, $0) })
     static let viewModes = ["asIcons", "asList", "asColumns"].map { CommandCatalog[$0] }
-    static let conversions = ["toPNG", "toJPEG", "toHEIC", "toTIFF", "toWebP"].map { CommandCatalog[$0] }
 
     static subscript(id: String) -> AppCommand {
         guard let command = byID[id] else { preconditionFailure(L10n.format("Unknown Filetor command: %@", "\(id)")) }
@@ -626,13 +615,6 @@ struct AppCommand: Identifiable {
     private static func viewMode(_ id: String, _ title: String, _ mode: Int, _ symbol: String) -> AppCommand {
         .init(id: id, title: title, section: .view, menu: .view,
               toolbar: .init(id, symbol), state: { $0.pane.viewMode == mode }, run: { $0.pane.viewMode = mode })
-    }
-
-    private static func conversion(_ id: String, _ format: String, _ ext: String) -> AppCommand {
-        .init(id: id, title: L10n.format("Convert Image to %@", format), section: .tools, isMenuSubcommand: true, requirement: .localSelection,
-              isEnabled: { image($0) && (ext != "webp" || FileTools.canWriteWebP) }, contextMenuTitle: format, run: {
-            $0.app.convertImages($0.urls, format: format.lowercased(), ext: ext)
-        })
     }
 
     private static func fileViewOption(

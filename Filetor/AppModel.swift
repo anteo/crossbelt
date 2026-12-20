@@ -262,8 +262,6 @@ final class AppModel {
     var savedSearchDialog: SavedSearch?
     /// Folder being archived; nil when the dialog is closed.
     var archiveFolder: URL?
-    /// Images in the Convert dialog.
-    var convertURLs: Set<URL>?
     var duplicateSearch: DuplicateSearch?
     var externalToolOutputs: [ExternalToolOutput] = []
     /// Space on a folder or archive: list of what is inside.
@@ -785,16 +783,6 @@ final class AppModel {
         let list = urls.sorted { $0.lastPathComponent < $1.lastPathComponent }
         Task {
             let err = await Task.detached { FileTools.stripMetadata(list) }.value
-            refresh()
-            if let err { alert = err }
-        }
-    }
-
-    func convertImages(_ urls: Set<URL>, format: String, ext: String) {
-        guard urls.allSatisfy({ $0.isFileURL && fileSystems.allows(.write, at: $0) }) else { return }
-        let list = urls.sorted { $0.lastPathComponent < $1.lastPathComponent }
-        Task {
-            let err = await Task.detached { FileTools.convert(list, format: format, ext: ext) }.value
             refresh()
             if let err { alert = err }
         }

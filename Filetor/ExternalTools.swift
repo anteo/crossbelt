@@ -79,6 +79,8 @@ nonisolated enum ExternalToolParameter: String, CaseIterable, Codable, Identifia
 @Observable
 final class ExternalToolStore {
     static let shared = ExternalToolStore(defaults: .standard)
+    private static let imageConversionPresetsAddedKey = "externalTools.imageConversionPresetsAdded"
+    private static let imageConversionHelpersMigratedKey = "externalTools.imageConversionHelpersMigrated"
     private static let scriptHelpersKey = "externalTools.scriptHelpers"
     static let defaultScriptHelpers: String = {
         guard let url = Bundle.main.url(forResource: "ExternalToolHelpers", withExtension: "zsh") else { return "" }
@@ -101,6 +103,80 @@ final class ExternalToolStore {
     }
 
     func item(_ id: UUID) -> ExternalTool? { items.first { $0.id == id } }
+
+    func prepareImageConversionPresets() {
+        let addPresets = !defaults.bool(forKey: Self.imageConversionPresetsAddedKey)
+        let migrateScripts = !defaults.bool(forKey: Self.imageConversionHelpersMigratedKey)
+        guard addPresets || migrateScripts else { return }
+        let formats = [
+            ("42F538C3-C00C-4AD4-81D0-3B490AE55E01", "PNG", "png"),
+            ("42F538C3-C00C-4AD4-81D0-3B490AE55E02", "JPEG", "jpg"),
+            ("42F538C3-C00C-4AD4-81D0-3B490AE55E03", "HEIC", "heic"),
+            ("42F538C3-C00C-4AD4-81D0-3B490AE55E04", "TIFF", "tiff"),
+        ]
+        let previous = items
+        for (id, format, suffix) in formats {
+            guard let id = UUID(uuidString: id) else { continue }
+            let script = Self.imageConversionScript(format: format.lowercased(), suffix: suffix)
+            if let index = items.firstIndex(where: { $0.id == id }) {
+                if migrateScripts, items[index].kind == .script,
+                   items[index].script == Self.standaloneImageConversionScript(format: format.lowercased(), suffix: suffix) {
+                    items[index].script = script
+                }
+            } else if addPresets {
+                items.append(ExternalTool(id: id, name: L10n.format("Convert to %@", format), kind: .script,
+                                          script: script, mimeTypes: "image/*", runPerFile: true))
+            }
+        }
+        guard items == previous || persist() else {
+            items = previous
+            return
+        }
+        defaults.set(true, forKey: Self.imageConversionPresetsAddedKey)
+        defaults.set(true, forKey: Self.imageConversionHelpersMigratedKey)
+    }
+
+    private static func imageConversionScript(format: String, suffix: String) -> String {
+        #"""
+        input="$1"
+        temp_file=$(filetor_temp_path \#(suffix)) || exit 1
+        /usr/bin/sips -s format \#(format) "$input" --out "$temp_file" >/dev/null || exit 1
+        filetor_save_output "$temp_file" "${input:r}.\#(suffix)"
+        """#
+    }
+
+    // Match the exact previously installed script so edited presets keep their code.
+    static func standaloneImageConversionScript(format: String, suffix: String) -> String {
+        #"""
+        zmodload zsh/system || exit 1
+        input="$1"
+        base="${input:r}"
+        extension="\#(suffix)"
+
+        temp_dir=$(/usr/bin/mktemp -d "${TMPDIR:-/tmp}/filetor-image.XXXXXXXX") || exit 1
+        temp_image="$temp_dir/result.$extension"
+        trap '/bin/rm -f -- "$temp_image"; /bin/rmdir -- "$temp_dir"' EXIT
+        /usr/bin/sips -s format \#(format) "$input" --out "$temp_image" >/dev/null || exit 1
+
+        # Reserve the output name without overwriting an existing file.
+        output="$base.$extension"
+        number=1
+        while true; do
+            if [[ ! -e "$output" && ! -L "$output" ]]; then
+                if sysopen -w -o creat,excl -u output_fd "$output"; then break; fi
+                [[ -e "$output" || -L "$output" ]] || exit 1
+            fi
+            (( number += 1 ))
+            output="$base $number.$extension"
+        done
+
+        if ! /bin/cat "$temp_image" >&$output_fd; then
+            /bin/rm -f -- "$output"
+            exit 1
+        fi
+        exec {output_fd}>&-
+        """#
+    }
 
     func save(_ tool: ExternalTool) {
         if let index = items.firstIndex(where: { $0.id == tool.id }) { items[index] = tool }
@@ -126,8 +202,11 @@ final class ExternalToolStore {
         ShortcutPreferences.shared.set([], for: CommandCatalog.externalTool(tool))
     }
 
-    private func persist() {
-        defaults.set(try? JSONEncoder().encode(items), forKey: key)
+    @discardableResult
+    private func persist() -> Bool {
+        guard let data = try? JSONEncoder().encode(items) else { return false }
+        defaults.set(data, forKey: key)
+        return true
     }
 
     func editor(in context: CommandContext) -> ExternalTool? {
