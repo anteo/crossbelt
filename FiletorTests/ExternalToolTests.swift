@@ -14,6 +14,23 @@ import UniformTypeIdentifiers
     #expect(output.text.hasPrefix(literal + "\nanother\nfail\nlast\n"))
 }
 
+@Test func externalScriptDrainsAndLimitsBothOutputStreams() {
+    let script = ExternalScript(directory: FileManager.default.temporaryDirectory, body: #"""
+    print -r -- 'regular output'
+    print -ru2 -- 'error output'
+    printf '%*s' 131072 '' >&2
+    printf '%*s' 131072 ''
+    exit 7
+    """#, arguments: [[]])
+    let output = script.run()
+    #expect(output.standardOutput.hasPrefix("regular output\n"))
+    #expect(output.standardError.hasPrefix("error output\n"))
+    #expect(!output.standardOutput.contains("error output"))
+    #expect(output.standardOutput.hasSuffix(L10n.text("Output truncated.")))
+    #expect(output.standardError.hasSuffix(L10n.text("Output truncated.")))
+    #expect(output.failures == [L10n.format("Script exited with status %d.", 7)])
+}
+
 @Test func externalScriptPassesFileListsAsSingleArgumentsAndCleansUp() throws {
     let directory = FileManager.default.temporaryDirectory
     let source = [directory.appending(path: "a file with spaces"), directory.appending(path: "файл.txt")]

@@ -1,4 +1,5 @@
 import AppKit
+import os
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -266,7 +267,7 @@ extension ExternalTool {
                 let result = await Task.detached(priority: .userInitiated) { execution.run() }.value
                 if filePreset != nil { app.refresh() }
                 if showOutput || result.failed {
-                    app.externalToolOutputs.append(ExternalToolOutput(title: name, text: result.text))
+                    app.externalToolOutputs.append(ExternalToolOutput(title: name, result: result))
                 }
             }
         }
@@ -317,21 +318,50 @@ nonisolated struct ExternalScript: Sendable {
         case fileList([URL])
     }
 
+    struct Result: Sendable {
+        let standardOutput: String
+        let standardError: String
+        let failures: [String]
+
+        var failed: Bool { !failures.isEmpty }
+        var text: String { ([standardOutput, standardError] + failures).filter { !$0.isEmpty }.joined(separator: "\n") }
+    }
+
+    private struct OutputBuffer: Sendable {
+        private var bytes = Data()
+        private var truncated = false
+
+        mutating func drain(_ pipe: Pipe, process: Process) -> String? {
+            let handle = pipe.fileHandleForReading
+            do {
+                while let data = try handle.read(upToCount: 8192), !data.isEmpty {
+                    let remaining = 64 * 1024 - bytes.count
+                    bytes.append(contentsOf: data.prefix(remaining))
+                    truncated = truncated || data.count > remaining
+                }
+                return nil
+            } catch {
+                try? handle.close()
+                if process.isRunning { process.terminate() }
+                return error.localizedDescription
+            }
+        }
+
+        var text: String {
+            let contents = String(decoding: bytes, as: UTF8.self)
+            return truncated ? contents + "\n" + L10n.text("Output truncated.") : contents
+        }
+    }
+
     let directory: URL
     let body: String
     let arguments: [[Argument]]
     var helpers = ""
 
-    func run() -> (text: String, failed: Bool) {
-        var output = Data()
-        var truncated = false
+    func run() -> Result {
+        var standardOutput = OutputBuffer()
+        var standardError = OutputBuffer()
         var failures: [String] = []
-        let limit = 64 * 1024
-        func append(_ data: Data) {
-            let remaining = limit - output.count
-            output.append(contentsOf: data.prefix(remaining))
-            truncated = truncated || data.count > remaining
-        }
         for arguments in arguments {
             let files = FileManager.default
             let folder = files.temporaryDirectory.appending(path: "Filetor-script-\(UUID().uuidString)", directoryHint: .isDirectory)
@@ -339,12 +369,13 @@ nonisolated struct ExternalScript: Sendable {
             defer { if createdFolder { try? files.removeItem(at: folder) } }
 
             let process = Process()
-            let pipe = Pipe()
+            let outputPipe = Pipe()
+            let errorPipe = Pipe()
             process.executableURL = URL(fileURLWithPath: "/bin/zsh")
             process.currentDirectoryURL = directory
             process.standardInput = FileHandle.nullDevice
-            process.standardOutput = pipe
-            process.standardError = pipe
+            process.standardOutput = outputPipe
+            process.standardError = errorPipe
             do {
                 try files.createDirectory(at: folder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
                 createdFolder = true
@@ -370,54 +401,64 @@ nonisolated struct ExternalScript: Sendable {
                 }
                 process.arguments = ["-f", "-c", command, "Filetor"] + values
                 try process.run()
-                let read = pipe.fileHandleForReading
-                while let data = try read.read(upToCount: 8192), !data.isEmpty {
-                    append(data)
+
+                // Drain both pipes concurrently so a full pipe cannot block the script.
+                let previousErrors = standardError
+                let errorCapture = OSAllocatedUnfairLock(initialState: (buffer: previousErrors, failure: String?.none))
+                let readers = DispatchGroup()
+                DispatchQueue.global(qos: .userInitiated).async(group: readers) {
+                    var buffer = previousErrors
+                    let failure = buffer.drain(errorPipe, process: process)
+                    let captured = (buffer, failure)
+                    errorCapture.withLock { $0 = captured }
                 }
+                if let failure = standardOutput.drain(outputPipe, process: process) {
+                    failures.append(failure)
+                }
+                readers.wait()
+                let captured = errorCapture.withLock { $0 }
+                standardError = captured.buffer
+                if let failure = captured.failure { failures.append(failure) }
                 process.waitUntilExit()
                 if process.terminationStatus != 0 {
                     failures.append(L10n.format("Script exited with status %d.", process.terminationStatus))
                 }
             } catch {
-                if process.isRunning {
-                    try? pipe.fileHandleForReading.close()
-                    process.terminate()
-                    process.waitUntilExit()
-                }
                 failures.append(error.localizedDescription)
                 break
             }
         }
-        let contents = text(from: output, truncated: truncated)
-        return (failures.isEmpty ? contents : ([contents] + failures).filter { !$0.isEmpty }.joined(separator: "\n"),
-                !failures.isEmpty)
-    }
-
-    private func text(from data: Data, truncated: Bool) -> String {
-        let output = String(decoding: data, as: UTF8.self)
-        return truncated ? output + "\n" + L10n.text("Output truncated.") : output
+        return Result(standardOutput: standardOutput.text, standardError: standardError.text, failures: failures)
     }
 }
 
 struct ExternalToolOutput {
     let title: String
-    let text: String
+    let result: ExternalScript.Result
 }
 
 struct ExternalToolOutputPanel: View {
     let output: ExternalToolOutput
     @Environment(\.closePanel) private var close
+    @State private var outputHeight: CGFloat = 44
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(output.title).font(.title2).lineLimit(1)
-            ScrollView {
-                Text(output.text.isEmpty ? L10n.text("No output.") : output.text)
-                    .font(.system(.body, design: .monospaced))
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 8) {
+                if output.result.failed {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.red)
+                }
+                Text(output.title).lineLimit(1)
             }
-            .frame(height: 220)
+            .font(.title2)
+
+            ScrollView {
+                outputText
+                    .fixedSize(horizontal: false, vertical: true)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { outputHeight = $0 }
+            }
+            .frame(height: min(outputHeight, 220))
             HStack {
                 Spacer()
                 Button(L10n.text("Done")) { close() }
@@ -427,5 +468,25 @@ struct ExternalToolOutputPanel: View {
         }
         .padding(24)
         .frame(width: 580)
+    }
+
+    private var outputText: some View {
+        let result = output.result
+        let standardOutput = result.standardOutput.trimmingCharacters(in: .newlines)
+        let standardError = result.standardError.trimmingCharacters(in: .newlines)
+        return VStack(alignment: .leading, spacing: 8) {
+            if !standardError.isEmpty { Text(standardError).foregroundStyle(.red) }
+            if !standardOutput.isEmpty { Text(standardOutput) }
+            if result.failed {
+                Text(result.failures.joined(separator: "\n"))
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            } else if standardOutput.isEmpty && standardError.isEmpty {
+                Text(L10n.text("No output.")).foregroundStyle(.secondary)
+            }
+        }
+        .font(.system(.body, design: .monospaced))
+        .textSelection(.enabled)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
