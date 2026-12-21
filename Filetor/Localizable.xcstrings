@@ -56,6 +56,17 @@
         }
       }
     },
+    "“%@” in “%@”" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "«%@» в «%@»"
+          }
+        }
+      }
+    },
     "“%@” will be permanently deleted from the archive “%@”." : {
       "extractionState" : "manual",
       "localizations" : {

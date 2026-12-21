@@ -615,14 +615,27 @@ private struct AppAlerts: ViewModifier {
                 Text(L10n.format("“%@” will be permanently deleted from the archive “%@”.",
                                  "\(entryPath)", "\(archive.lastPathComponent)"))
             } else {
-                let selection = file.map { "\"\($0.lastPathComponent)\"" } ?? L10n.count("%lld items", items.count)
+                let selection = file.map(deletionTarget) ?? L10n.count("%lld items", items.count)
                 let folderObjects = items.compactMap(\.contentsCount).reduce(0, +)
                 let message = folderObjects > 0
                     ? L10n.format("%@ will be deleted right away, including %@ objects in S3 folders. You can't undo this.", "\(selection)", "\(folderObjects)")
                     : L10n.format("%@ will be deleted right away. You can't undo this.", "\(selection)")
-                Text(file.map { "\(message)\n\n\(FileReference($0).displayPath)" } ?? message)
+                Text(message)
             }
         }
+    }
+
+    private func deletionTarget(_ file: URL) -> String {
+        let parent = FileReference(file).parentDirectory
+        let folder: String
+        if parent.isFileURL {
+            folder = (parent.path as NSString).abbreviatingWithTildeInPath
+        } else if let session = app.connectionSessions.active.values.first(where: { $0.root == FileReference(parent).root }) {
+            folder = session.connection.title + (parent.path == "/" ? "" : parent.path)
+        } else {
+            folder = parent.path
+        }
+        return L10n.format("“%@” in “%@”", "\(file.lastPathComponent)", "\(folder)")
     }
 }
 
