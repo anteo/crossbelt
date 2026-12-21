@@ -712,6 +712,35 @@ final class AppModel {
         dropTransfer(urls.sorted { $0.lastPathComponent < $1.lastPathComponent }, into: directory, move: false)
     }
 
+    func linkDestination(from source: PaneModel, inOtherPane: Bool) -> PaneModel? {
+        let destination = inOtherPane ? otherPane(from: source) : source
+        guard let directory = destination?.fileWriteDirectory, directory.isFileURL,
+              fileSystems.allows(.createFile, at: directory) else { return nil }
+        return destination
+    }
+
+    func makeLinks(_ urls: Set<URL>, kind: LocalLinkKind, from source: PaneModel, inOtherPane: Bool, title: String) {
+        guard !urls.isEmpty, urls.allSatisfy(\.isFileURL),
+              let destination = linkDestination(from: source, inOtherPane: inOtherPane),
+              let directory = destination.fileWriteDirectory else { return }
+        let select = transferSelection(to: directory, in: destination)
+        Task { [weak self] in
+            var created: [FileMutationItem] = []
+            do {
+                for url in urls.sorted(by: { $0.path < $1.path }) {
+                    created.append(try await LocalFileSystem.makeLink(to: url, in: directory, kind: kind, useSuffix: !inOtherPane))
+                }
+            } catch {
+                self?.alert = error.localizedDescription
+            }
+            guard let self, !created.isEmpty else { return }
+            let work = FileUndoWork(actions: created.flatMap { Self.createdSteps($0).actions })
+            self.pushUndo(title, retryOnFailure: true, work: work)
+            select?(created.map(\.url))
+            self.refresh(in: [FileReference(directory)])
+        }
+    }
+
     func toggleQuickLook() {
         let pane = active
         pane.previewCommands?.previewFromToolbar(in: pane)

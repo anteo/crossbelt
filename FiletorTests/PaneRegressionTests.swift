@@ -128,6 +128,64 @@ func waitForPane(_ condition: () -> Bool) async throws -> Bool {
     #expect(FileManager.default.fileExists(atPath: initial.path) == (final == initial))
 }
 
+@Suite @MainActor struct LinkCommandTests {
+    @Test(arguments: ["makeAliasHere", "makeAliasInOtherPane", "makeSymlinkHere", "makeSymlinkInOtherPane"], [0, 1])
+    func linkCommandsCreateAndSelectTheRequestedLink(_ id: String, _ sourceIndex: Int) async throws {
+        let root = try temporaryDirectory()
+        let fm = FileManager.default
+        defer { try? fm.removeItem(at: root) }
+        let directories = ["left", "right"].map { root.appending(path: $0, directoryHint: .isDirectory) }
+        for directory in directories { try fm.createDirectory(at: directory, withIntermediateDirectories: false) }
+        let source = directories[sourceIndex].appending(path: "report.txt")
+        try Data([1]).write(to: source)
+
+        let app = AppModel()
+        app.dual = true
+        app.activeIndex = sourceIndex
+        let panes = app.groups.map(\.current)
+        for (pane, directory) in zip(panes, directories) { pane.navigate(to: directory) }
+        let loaded = try await waitForPane { panes.allSatisfy { !$0.isAwaitingFolder } }
+        try #require(loaded)
+        let sourcePane = panes[sourceIndex]
+        sourcePane.selection = [source]
+        let isAlias = id.hasPrefix("makeAlias")
+        let inOtherPane = id.hasSuffix("InOtherPane")
+        let destinationIndex = inOtherPane ? 1 - sourceIndex : sourceIndex
+        let destination = panes[destinationIndex]
+        let folder = directories[destinationIndex]
+        let stem = inOtherPane ? "report" : (isAlias ? "report alias" : "report link")
+        let preferred = folder.appending(path: "\(stem).txt")
+        let hasCollision = sourceIndex == 1
+        let missing = folder.appending(path: "missing.txt")
+        if hasCollision { try fm.createSymbolicLink(at: preferred, withDestinationURL: missing) }
+        let expected = hasCollision ? folder.appending(path: "\(stem) 2.txt") : preferred
+
+        let command = CommandCatalog[id]
+        let context = CommandContext(app: app, sourcePane: sourcePane, selection: [FileItem(url: source)])
+        try #require(command.perform(in: context))
+        let created = try await waitForPane { app.undoTitle != nil || app.alert != nil }
+        try #require(created)
+        #expect(app.alert == nil)
+        let watch = try #require(destination.directoryWatches.first)
+        let watcher = Task { await destination.watchDirectory(watch) }
+        defer { watcher.cancel() }
+
+        let listed = try await waitForPane { destination.items.contains { $0.reference.sameLocation(as: expected) } }
+        try #require(listed)
+        let link = try #require(destination.items.first { $0.reference.sameLocation(as: expected) })
+        #expect(destination.selection == [link.url])
+        #expect(app.renameRequest(in: destination) == nil)
+        #expect(app.active === sourcePane)
+        if inOtherPane { #expect(sourcePane.selection == [source]) }
+        let properties = try expected.resourceValues(forKeys: [.isAliasFileKey, .isSymbolicLinkKey])
+        #expect(properties.isSymbolicLink == !isAlias)
+        if isAlias { #expect(properties.isAliasFile == true) }
+        let linkTarget = try #require(link.localLinkDestination)
+        #expect(linkTarget.resolvingSymlinksInPath() == source.resolvingSymlinksInPath())
+        if hasCollision { #expect(try fm.destinationOfSymbolicLink(atPath: preferred.path) == missing.path) }
+    }
+}
+
 @Test @MainActor func marqueeSelectsItemsIntersectingAnUpwardDrag() {
     let first = URL(fileURLWithPath: "/first")
     let second = URL(fileURLWithPath: "/second")

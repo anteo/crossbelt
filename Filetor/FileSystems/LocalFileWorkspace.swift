@@ -552,7 +552,7 @@ nonisolated final class LocalFileWorkspace: @unchecked Sendable {
         return fd
     }
 
-    private static func renameExclusively(_ source: URL, to target: URL) throws {
+    static func renameExclusively(_ source: URL, to target: URL) throws {
         let result = source.path.withCString { from in
             target.path.withCString { to in renamex_np(from, to, UInt32(RENAME_EXCL)) }
         }

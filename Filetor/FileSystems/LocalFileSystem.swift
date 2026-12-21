@@ -1,6 +1,12 @@
 import Darwin
 import Foundation
 
+nonisolated enum LocalLinkKind: Sendable {
+    case alias, symlink
+
+    var nameSuffix: String { self == .alias ? "alias" : "link" }
+}
+
 nonisolated extension FileItem {
     static let keys: [URLResourceKey] = [
         .isDirectoryKey, .isPackageKey, .isAliasFileKey, .isSymbolicLinkKey, .fileSizeKey, .contentModificationDateKey, .localizedTypeDescriptionKey,
@@ -62,6 +68,49 @@ nonisolated struct LocalFileSystem: FileSystemProvider {
 
     static func exists(_ url: URL) -> Bool {
         url.isFileURL && (try? FileManager.default.attributesOfItem(atPath: url.path)) != nil
+    }
+
+    @concurrent
+    static func makeLink(to source: URL, in directory: URL, kind: LocalLinkKind, useSuffix: Bool) async throws -> FileMutationItem {
+        guard source.isFileURL, directory.isFileURL else { throw CocoaError(.featureUnsupported) }
+        guard FileObjectIdentity(at: source) != nil else { throw CocoaError(.fileReadNoSuchFile) }
+
+        var proposed = directory.appending(path: source.lastPathComponent, directoryHint: .notDirectory)
+        if useSuffix {
+            let ext = source.hasDirectoryPath ? "" : source.pathExtension
+            let stem = ext.isEmpty ? source.lastPathComponent : source.deletingPathExtension().lastPathComponent
+            let name = "\(stem) \(kind.nameSuffix)"
+            proposed = directory.appending(path: ext.isEmpty ? name : "\(name).\(ext)", directoryHint: .notDirectory)
+        }
+
+        let fm = FileManager.default
+        var stagingFolder: URL?
+        defer { if let stagingFolder { try? fm.removeItem(at: stagingFolder) } }
+        var stagedAlias: URL?
+        if kind == .alias {
+            let bookmark = try source.bookmarkData(options: [.suitableForBookmarkFile], includingResourceValuesForKeys: nil, relativeTo: nil)
+            let staging = directory.appending(path: ".filetor-\(UUID().uuidString)", directoryHint: .isDirectory)
+            try fm.createDirectory(at: staging, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+            stagingFolder = staging
+            let alias = staging.appending(path: "link.alias", directoryHint: .notDirectory)
+            try URL.writeBookmarkData(bookmark, to: alias)
+            stagedAlias = alias
+        }
+
+        while true {
+            try Task.checkCancellation()
+            let target = FileTools.unique(proposed)
+            do {
+                // Bookmark writes can overwrite; publish the staged alias with an exclusive move.
+                if let stagedAlias { try LocalFileWorkspace.renameExclusively(stagedAlias, to: target) }
+                else { try fm.createSymbolicLink(at: target, withDestinationURL: source) }
+                return FileMutationItem(target)
+            } catch let error as POSIXError where error.code == .EEXIST && Self.exists(target) {
+                continue
+            } catch let error as CocoaError where error.code == .fileWriteFileExists && Self.exists(target) {
+                continue
+            }
+        }
     }
 
     @concurrent

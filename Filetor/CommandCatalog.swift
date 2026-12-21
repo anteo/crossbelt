@@ -442,6 +442,12 @@ struct AppCommand: Identifiable {
         }),
     ]
 
+    private static func makeLink(_ id: String, _ title: String, kind: LocalLinkKind, inOtherPane: Bool) -> AppCommand {
+        .init(id: id, title: title, section: .files, menu: .tools, group: 1, requirement: .localSelection,
+              isEnabled: { $0.dropStack == nil && $0.app.linkDestination(from: $0.pane, inOtherPane: inOtherPane) != nil },
+              run: { $0.app.makeLinks($0.urls, kind: kind, from: $0.pane, inOtherPane: inOtherPane, title: title) })
+    }
+
     private static let toolCommands: [AppCommand] = [
         .init(id: "copyTo", title: L10n.text("Copy to…"), section: .files, menu: .tools, group: 1,
               requirement: .chooseTransfer(move: false), run: { $0.app.chooseFolderAndTransfer($0.urls, move: false) }),
@@ -453,6 +459,10 @@ struct AppCommand: Identifiable {
         .init(id: "moveToPane", title: L10n.text("Move to Pane"), section: .files, shortcuts: [.init(.f6, [])], menu: .tools,
               toolbar: .init("move", "arrow.right.doc.on.clipboard", title: L10n.text("Move")), isEnabled: { $0.canTransfer(move: true) },
               displayTitle: { $0.dropStack == nil ? L10n.text("Move to Other Pane") : L10n.text("Move into Active Pane") }, run: { $0.transfer(move: true) }),
+        makeLink("makeAliasHere", L10n.text("Make Alias Here"), kind: .alias, inOtherPane: false),
+        makeLink("makeAliasInOtherPane", L10n.text("Make Alias in Other Pane"), kind: .alias, inOtherPane: true),
+        makeLink("makeSymlinkHere", L10n.text("Make Symlink Here"), kind: .symlink, inOtherPane: false),
+        makeLink("makeSymlinkInOtherPane", L10n.text("Make Symlink in Other Pane"), kind: .symlink, inOtherPane: true),
         .init(id: "addToDropStack", title: L10n.text("Add to Drop Stack"), section: .files, shortcuts: [.init(.f9, [])],
               menu: .tools, requirement: .localSelection, isEnabled: { $0.app.isDropStackVisible() }, run: {
             $0.app.addToDropStack($0.urls.sorted { $0.path < $1.path })

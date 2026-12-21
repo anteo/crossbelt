@@ -3750,6 +3750,17 @@
         }
       }
     },
+    "Create Link" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Создать ссылку"
+          }
+        }
+      }
+    },
     "Create a saved search in the sidebar" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -6037,6 +6048,50 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "macOS не вернула точку монтирования."
+          }
+        }
+      }
+    },
+    "Make Alias Here" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Создать алиас здесь"
+          }
+        }
+      }
+    },
+    "Make Alias in Other Pane" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Создать алиас в другой панели"
+          }
+        }
+      }
+    },
+    "Make Symlink Here" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Создать симлинк здесь"
+          }
+        }
+      }
+    },
+    "Make Symlink in Other Pane" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Создать симлинк в другой панели"
           }
         }
       }
