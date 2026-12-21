@@ -1,4 +1,5 @@
 import CLibArchive
+import Darwin
 import Foundation
 
 nonisolated struct LibarchiveBackend: ArchiveBackend {
@@ -115,7 +116,7 @@ nonisolated struct LibarchiveBackend: ArchiveBackend {
                reportProgress: (Double) -> Void) throws {
         guard index.canRewrite else { throw CocoaError(.fileWriteNoPermission) }
         let inputSize = try changes.entries.values.compactMap(\.inputFile).reduce(0.0) { size, file in
-            try size + Double(file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
+            try size + Double(CopiedFileVersion.metadata(at: file).size)
         }
         let total = index.entries.values.reduce(inputSize) { size, entry in
             entry.kind == .file && changes.omission(for: entry.path) == nil ? size + Double(entry.size) : size
@@ -232,19 +233,37 @@ nonisolated struct LibarchiveBackend: ArchiveBackend {
 
     private func writeNewContents(of entry: OpaquePointer, from file: URL?, to writer: OpaquePointer,
                                          processed: (Int) -> Void) throws {
-        let values = try file?.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
-        archive_entry_set_size(entry, Int64(values?.fileSize ?? 0))
-        archive_entry_set_mtime(entry, Int((values?.contentModificationDate ?? .now).timeIntervalSince1970), 0)
+        let handle = try file.map { try FileHandle(forReadingFrom: $0) }
+        defer { try? handle?.close() }
+        let size: Int64
+        let modified: Int
+        if let handle {
+            // Read the header metadata from the same file descriptor as the contents.
+            var info = stat()
+            guard Darwin.fstat(handle.fileDescriptor, &info) == 0 else {
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
+            size = try CopiedFileVersion.Metadata(info).size
+            modified = info.st_mtimespec.tv_sec
+        } else {
+            size = 0
+            modified = Int(Date.now.timeIntervalSince1970)
+        }
+        archive_entry_set_size(entry, size)
+        archive_entry_set_mtime(entry, modified, 0)
         archive_entry_sparse_clear(entry)
         try check(archive_write_header(writer, entry), writer)
-        if let file {
-            let handle = try FileHandle(forReadingFrom: file)
-            defer { try? handle.close() }
+        if let handle {
+            var remaining = size
             while let chunk = try handle.read(upToCount: 128 * 1024), !chunk.isEmpty {
                 try Task.checkCancellation()
+                let count = Int64(chunk.count)
+                guard count <= remaining else { throw ArchiveFailure.changed }
                 try chunk.withUnsafeBytes { try write($0, to: writer) }
+                remaining -= count
                 processed(chunk.count)
             }
+            guard remaining == 0 else { throw ArchiveFailure.changed }
         }
         try check(archive_write_finish_entry(writer), writer)
     }

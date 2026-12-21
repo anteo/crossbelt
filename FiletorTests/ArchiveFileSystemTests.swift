@@ -466,6 +466,32 @@ struct ArchiveFileSystemTests {
         }
     }
 
+    @Test(arguments: [false, true])
+    @MainActor func archiveEditorSavesSuccessiveChangesToTheSameEntry(atomic: Bool) async throws {
+        let temporary = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: temporary) }
+        let archive = try archiveFixture(.zip, in: temporary)
+        let provider = try ArchiveFileSystem(archive: archive, backend: ArchiveBackendRouter())
+        let systems = FileSystems(additional: [provider])
+        let item = try await systems.item(at: provider.root.appending(path: "Папка/two.txt"))
+        let workspace = LocalFileWorkspace(root: temporary.appending(path: "workspace", directoryHint: .isDirectory))
+        let copies = RemoteFileCopies(workspace: workspace)
+        var savedCount = 0
+        var errors: [String] = []
+        let copy = try await copies.copy(for: item, using: systems, saved: { _ in savedCount += 1 },
+                                         report: { errors.append($0) })
+
+        for (index, text) in ["First edit", "A longer second edit", "Short", ""].enumerated() {
+            try Data(text.utf8).write(to: copy.url, options: atomic ? .atomic : [])
+            try #require(await waitForPane { savedCount > index || !errors.isEmpty })
+            try #require(errors.isEmpty)
+            let exported = temporary.appending(path: "saved-\(index).txt")
+            try archiveBackend.extract(["Папка", "two.txt"], from: archive, to: exported, reportBytes: nil)
+            #expect(try String(contentsOf: exported, encoding: .utf8) == text)
+        }
+        await copies.finishAll()
+    }
+
     @Test func refusesToWriteBackAnEditAfterExternalArchiveReplacement() async throws {
         let temporary = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: temporary) }
