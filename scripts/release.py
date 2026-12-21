@@ -15,6 +15,7 @@ from urllib.parse import quote
 APP_NAME = "Filetor+"
 REPO = "anteo/filetor-plus"
 GITHUB = f"https://github.com/{REPO}"
+RELEASE_BRANCH = "plus"
 PROJECT = Path("Filetor.xcodeproj/project.xcproj")
 CHANGELOG = Path("CHANGELOG.md")
 APP_INFO = Path(f"build/Build/Products/Release/{APP_NAME}.app/Contents/Info.plist")
@@ -95,7 +96,7 @@ def prepare_version(head, project, changelog, version, build):
     )
     ensure_clean()
     if output("git", "rev-parse", "HEAD") != head:
-        raise SystemExit("local changed while preparing the version. Run make release again.")
+        raise SystemExit(f"{RELEASE_BRANCH} changed while preparing the version. Run make release again.")
     run("git", "apply", "-", input=patch)
     try:
         run("git", "commit", "--only", "-m", f"chore(release): prepare {APP_NAME} {version}", "--",
@@ -116,10 +117,10 @@ def find_release(tag):
 
 
 def ensure_clean():
-    if output("git", "branch", "--show-current") != "local":
-        raise SystemExit("Run make release from the local branch.")
+    if output("git", "branch", "--show-current") != RELEASE_BRANCH:
+        raise SystemExit(f"Run make release from the {RELEASE_BRANCH} branch.")
     if output("git", "status", "--porcelain"):
-        raise SystemExit("Commit changes on local before creating a release.")
+        raise SystemExit(f"Commit changes on {RELEASE_BRANCH} before creating a release.")
 
 
 def sparkle_public_key():
@@ -170,12 +171,14 @@ def release(requested_version=None):
     if remote not in {f"git@github.com:{REPO}", f"ssh://git@github.com/{REPO}", GITHUB}:
         raise SystemExit(f"origin must push to {GITHUB}.")
 
+    release_ref = f"refs/heads/{RELEASE_BRANCH}"
+    remote_ref = f"refs/remotes/origin/{RELEASE_BRANCH}"
     run(
         "git", "fetch", "--no-tags", "origin",
-        "refs/heads/local:refs/remotes/origin/local", "refs/tags/v*:refs/tags/v*",
+        f"{release_ref}:{remote_ref}", "refs/tags/v*:refs/tags/v*",
     )
     head = output("git", "rev-parse", "HEAD")
-    require_ancestor("origin/local", head, "origin/local has changes missing from local. Integrate them first.")
+    require_ancestor(remote_ref, head, f"origin/{RELEASE_BRANCH} has changes missing from {RELEASE_BRANCH}. Integrate them first.")
 
     project = run("git", "show", f"{head}:{PROJECT.as_posix()}", capture=True)
     current_version = setting(project, "MARKETING_VERSION", VERSION)
@@ -216,11 +219,11 @@ def release(requested_version=None):
     write_appcast(info, title, tag, notes)
     ensure_clean()
     if output("git", "rev-parse", "HEAD") != head:
-        raise SystemExit("local changed during the build. Run make release again.")
+        raise SystemExit(f"{RELEASE_BRANCH} changed during the build. Run make release again.")
 
     if not existing_tag:
         run("git", "tag", "-a", tag, head, "-m", title)
-    run("git", "push", "--atomic", "origin", f"{head}:refs/heads/local", f"refs/tags/{tag}")
+    run("git", "push", "--atomic", "origin", f"{head}:{release_ref}", f"refs/tags/{tag}")
 
     if not existing_release:
         run("gh", "release", "create", tag, "--repo", REPO, "--draft", "--verify-tag",
