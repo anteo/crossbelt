@@ -685,6 +685,12 @@ final class PaneModel: Identifiable {
                 navigate(to: url)
                 return
             } else if url.isFileURL {
+                if let target = item.localLinkDestination,
+                   let values = try? target.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey]),
+                   values.isDirectory == true, values.isPackage != true {
+                    navigate(to: target)
+                    return
+                }
                 NSWorkspace.shared.open(url)
             } else {
                 openRemote(item)

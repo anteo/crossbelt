@@ -125,14 +125,9 @@ enum ThemedFolderIcon {
     private nonisolated static func linksToFolder(_ item: FileItem) -> Bool {
         let key = linkCacheKey(for: item) as NSString
         if let hit = linkCache.object(forKey: key) { return hit.boolValue }
-        let url = item.url
-        var target: URL?
-        if (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]))?.isSymbolicLink == true {
-            target = url.resolvingSymlinksInPath()
-        } else {
-            target = try? URL(resolvingAliasFileAt: url, options: [.withoutUI, .withoutMounting])
-        }
-        let isFolder = target.flatMap { (try? $0.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory } ?? false
+        let isFolder = item.localLinkDestination.flatMap {
+            (try? $0.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory
+        } ?? false
         linkCache.setObject(NSNumber(value: isFolder), forKey: key)
         return isFolder
     }

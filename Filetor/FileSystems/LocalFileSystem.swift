@@ -16,6 +16,14 @@ nonisolated extension FileItem {
                   added: v?.addedToDirectoryDate ?? .distantPast, lastOpened: v?.contentAccessDate ?? .distantPast,
                   tags: v?.tagNames ?? [])
     }
+
+    var localLinkDestination: URL? {
+        guard isLink, url.isFileURL else { return nil }
+        if (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true {
+            return url.resolvingSymlinksInPath()
+        }
+        return try? URL(resolvingAliasFileAt: url, options: [.withoutUI, .withoutMounting])
+    }
 }
 
 nonisolated struct LocalFileSystem: FileSystemProvider {
