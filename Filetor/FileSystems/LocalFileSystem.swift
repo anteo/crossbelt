@@ -14,13 +14,17 @@ nonisolated extension FileItem {
     ]
 
     init(url: URL) {
+        self.init(url: url, access: url.isFileURL && FileAccessMetadata.needsLocalRead ? LocalFileSystem.access(for: url) : nil)
+    }
+
+    init(url: URL, access: FileAccessMetadata?) {
         let v = url.isFileURL ? (try? url.resourceValues(forKeys: Set(Self.keys))) : nil
         self.init(reference: FileReference(url), isDirectory: v?.isDirectory ?? false,
                   isPackage: v?.isPackage ?? false, isLink: v?.isAliasFile == true || v?.isSymbolicLink == true,
                   size: Int64(v?.fileSize ?? 0), modified: v?.contentModificationDate ?? .distantPast,
                   kind: v?.localizedTypeDescription ?? "", created: v?.creationDate ?? .distantPast,
                   added: v?.addedToDirectoryDate ?? .distantPast, lastOpened: v?.contentAccessDate ?? .distantPast,
-                  tags: v?.tagNames ?? [])
+                  tags: v?.tagNames ?? [], access: access)
     }
 
     var localLinkDestination: URL? {
@@ -38,7 +42,7 @@ nonisolated struct LocalFileSystem: FileSystemProvider {
         .isDirectoryKey, .isPackageKey, .isAliasFileKey, .isSymbolicLinkKey
     ]
 
-    nonisolated private static func signature(of urls: [URL]) -> Int {
+    nonisolated private static func signature(of urls: [URL], access: [URL: FileAccessMetadata]) -> Int {
         var hasher = Hasher()
         let keys = Set(signatureKeys)
         for url in urls.sorted(by: { $0.path < $1.path }) {
@@ -52,6 +56,7 @@ nonisolated struct LocalFileSystem: FileSystemProvider {
             hasher.combine(v?.isPackage)
             hasher.combine(v?.isAliasFile)
             hasher.combine(v?.isSymbolicLink)
+            hasher.combine(access[url])
         }
         return hasher.finalize()
     }
@@ -68,6 +73,13 @@ nonisolated struct LocalFileSystem: FileSystemProvider {
 
     static func exists(_ url: URL) -> Bool {
         url.isFileURL && (try? FileManager.default.attributesOfItem(atPath: url.path)) != nil
+    }
+
+    fileprivate static func access(for url: URL) -> FileAccessMetadata? {
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path) else { return nil }
+        let owner = attributes[.ownerAccountName] as? String ?? (attributes[.ownerAccountID] as? NSNumber)?.stringValue
+        let group = attributes[.groupOwnerAccountName] as? String ?? (attributes[.groupOwnerAccountID] as? NSNumber)?.stringValue
+        return FileAccessMetadata(mode: attributes[.posixPermissions] as? Int, owner: owner, group: group)
     }
 
     @concurrent
@@ -118,9 +130,13 @@ nonisolated struct LocalFileSystem: FileSystemProvider {
         let urls = try FileManager.default.contentsOfDirectory(
             at: directory.url, includingPropertiesForKeys: FileItem.keys, options: hidden ? [] : [.skipsHiddenFiles]
         )
-        let signature = Self.signature(of: urls)
+        var access: [URL: FileAccessMetadata] = [:]
+        if FileAccessMetadata.needsLocalRead {
+            for url in urls { access[url] = Self.access(for: url) }
+        }
+        let signature = Self.signature(of: urls, access: access)
         guard signature != unlessUnchanged else { return nil }
-        return FolderListing(items: urls.map { FileItem(url: $0) }, signature: signature)
+        return FolderListing(items: urls.map { FileItem(url: $0, access: access[$0]) }, signature: signature)
     }
 
     @concurrent

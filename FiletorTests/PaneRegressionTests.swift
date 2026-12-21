@@ -235,6 +235,68 @@ func waitForPane(_ condition: () -> Bool) async throws -> Bool {
     }
 }
 
+@Suite @MainActor struct FileAccessColumnTests {
+    @Test func enablingAccessColumnsLoadsLocalValuesAndDetectsPermissionChanges() async throws {
+        let defaults = UserDefaults.standard
+        let keys = ["fileColumns", "tagsColumnAdded", "sortKey"]
+        let previous = keys.map { defaults.object(forKey: $0) }
+        defer { for (key, value) in zip(keys, previous) { defaults.set(value, forKey: key) } }
+        defaults.removeObject(forKey: "fileColumns")
+        defaults.set(true, forKey: "tagsColumnAdded")
+        defaults.set("name", forKey: "sortKey")
+        #expect(FileTableView.Coordinator.visibleColumns().isDisjoint(with: FileAccessMetadata.columns))
+
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appending(path: "report.txt")
+        try Data().write(to: file)
+        try FileManager.default.setAttributes([.posixPermissions: 0o640], ofItemAtPath: file.path)
+        let provider = LocalFileSystem()
+        let reference = FileReference(directory)
+        let hidden = try #require(try await provider.list(reference, hidden: false, unlessUnchanged: nil))
+        #expect(hidden.items.first?.access == nil)
+
+        let app = AppModel()
+        for id in FileAccessMetadata.columns {
+            #expect(CommandCatalog["fileColumn"].perform(in: CommandContext(app: app, text: id)))
+        }
+        #expect(FileAccessMetadata.columns.isSubset(of: Set(defaults.stringArray(forKey: "fileColumns") ?? [])))
+        #expect(FileAccessMetadata.columns.isSubset(of: FileTableView.Coordinator.visibleColumns()))
+        let listed = try #require(try await provider.list(reference, hidden: false, unlessUnchanged: hidden.signature))
+        let access = try #require(listed.items.first?.access)
+
+        let ls = Process()
+        ls.executableURL = URL(filePath: "/bin/ls")
+        ls.arguments = ["-ld", file.path]
+        let output = Pipe()
+        ls.standardOutput = output
+        try ls.run()
+        let fields = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).split(whereSeparator: \.isWhitespace)
+        ls.waitUntilExit()
+        try #require(ls.terminationStatus == 0 && fields.count >= 4)
+        #expect(access.permissionsText == "\(fields[0].dropFirst().prefix(9)) (640)")
+        #expect(access.owner == String(fields[2]))
+        #expect(access.group == String(fields[3]))
+
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+        let changed = try #require(try await provider.list(reference, hidden: false, unlessUnchanged: listed.signature))
+        #expect(changed.items.first?.access?.permissionsText == "rw------- (600)")
+    }
+
+    @Test func accessColumnsSortAndKeepTheirColumnIdentifiers() {
+        let first = FileItem(reference: FileReference(URL(filePath: "/first")), isDirectory: false,
+                             access: FileAccessMetadata(mode: 0o4750, owner: "anna", group: "staff"))
+        let second = FileItem(reference: FileReference(URL(filePath: "/second")), isDirectory: false,
+                              access: FileAccessMetadata(mode: 0o644, owner: "boris", group: "admin"))
+        #expect(first.access?.permissionsText == "rwsr-x--- (4750)")
+        for (key, earliest) in [("permissions", second), ("owner", first), ("group", second)] {
+            let order = FileTableView.Coordinator.comparator(for: key, ascending: true)
+            #expect(FileTableView.Coordinator.key(for: order) == key)
+            #expect([first, second].sorted(using: [order]).first == earliest)
+        }
+    }
+}
+
 @Test @MainActor func marqueeSelectsItemsIntersectingAnUpwardDrag() {
     let first = URL(fileURLWithPath: "/first")
     let second = URL(fileURLWithPath: "/second")

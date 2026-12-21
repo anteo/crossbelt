@@ -62,6 +62,9 @@ struct FileTableView: NSViewRepresentable {
         add("added", L10n.text("Date Added"), 150, min: 100)
         add("kind", L10n.text("Kind"), 130, min: 80)
         add("size", L10n.text("Size"), 90, min: 60, right: true)
+        add("permissions", L10n.text("Permissions"), 156, min: 90)
+        add("owner", L10n.text("Owner"), 108, min: 55)
+        add("group", L10n.text("Group"), 108, min: 55)
         let visible = Coordinator.visibleColumns()
         for col in table.tableColumns { col.isHidden = col.identifier.rawValue != "name" && !visible.contains(col.identifier.rawValue) }
         // Saved column order; Name always stays first.
@@ -270,6 +273,7 @@ struct FileTableView: NSViewRepresentable {
         static let optionalColumns: [(id: String, title: String)] = [
             ("modified", L10n.text("Date Modified")), ("created", L10n.text("Date Created")), ("lastOpened", L10n.text("Date Last Opened")),
             ("added", L10n.text("Date Added")), ("size", L10n.text("Size")), ("kind", L10n.text("Kind")), ("tags", L10n.text("Tags")),
+            ("permissions", L10n.text("Permissions")), ("owner", L10n.text("Owner")), ("group", L10n.text("Group")),
         ]
 
         static func visibleColumns() -> Set<String> {
@@ -296,6 +300,9 @@ struct FileTableView: NSViewRepresentable {
             if c.keyPath == \FileItem.kind as PartialKeyPath<FileItem> { return "kind" }
             if c.keyPath == \FileItem.folder as PartialKeyPath<FileItem> { return "folder" }
             if c.keyPath == \FileItem.tagsText as PartialKeyPath<FileItem> { return "tags" }
+            if c.keyPath == \FileItem.permissionBits as PartialKeyPath<FileItem> { return "permissions" }
+            if c.keyPath == \FileItem.ownerName as PartialKeyPath<FileItem> { return "owner" }
+            if c.keyPath == \FileItem.groupName as PartialKeyPath<FileItem> { return "group" }
             return "name"
         }
 
@@ -671,6 +678,18 @@ struct FileTableView: NSViewRepresentable {
                 text.textColor = .secondaryLabelColor
                 text.lineBreakMode = .byTruncatingHead
                 pin(text, in: cell)
+            case "permissions", "owner", "group":
+                let value: String?
+                if id.rawValue == "permissions" {
+                    value = item.access?.permissionsText
+                    text.font = NSFont.monospacedSystemFont(ofSize: rowFont.pointSize - s, weight: .regular)
+                } else {
+                    value = id.rawValue == "owner" ? item.access?.owner : item.access?.group
+                }
+                text.stringValue = value ?? "—"
+                text.textColor = .secondaryLabelColor
+                cell.toolTip = value
+                pin(text, in: cell)
             case "modified", "created", "lastOpened", "added":
                 let d = id.rawValue == "modified" ? item.modified : id.rawValue == "created" ? item.created
                     : id.rawValue == "added" ? item.added : item.lastOpened
@@ -725,6 +744,9 @@ struct FileTableView: NSViewRepresentable {
             case "kind": comparator = KeyPathComparator(\FileItem.kind, comparator: .localizedStandard, order: order)
             case "folder": comparator = KeyPathComparator(\FileItem.folder, comparator: .localizedStandard, order: order)
             case "tags": comparator = KeyPathComparator(\FileItem.tagsText, comparator: .localizedStandard, order: order)
+            case "permissions": comparator = KeyPathComparator(\FileItem.permissionBits, order: order)
+            case "owner": comparator = KeyPathComparator(\FileItem.ownerName, comparator: .localizedStandard, order: order)
+            case "group": comparator = KeyPathComparator(\FileItem.groupName, comparator: .localizedStandard, order: order)
             default: comparator = KeyPathComparator(\FileItem.name, comparator: .localizedStandard, order: order)
             }
             return comparator
@@ -791,6 +813,9 @@ struct FileTableView: NSViewRepresentable {
                 if previous.folder != item.folder { updates["folder", default: IndexSet()].insert(row) }
                 if previous.kind != item.kind { updates["kind", default: IndexSet()].insert(row) }
                 if previous.tags != item.tags { updates["tags", default: IndexSet()].insert(row) }
+                if previous.access?.mode != item.access?.mode { updates["permissions", default: IndexSet()].insert(row) }
+                if previous.access?.owner != item.access?.owner { updates["owner", default: IndexSet()].insert(row) }
+                if previous.access?.group != item.access?.group { updates["group", default: IndexSet()].insert(row) }
             }
             return updates
         }

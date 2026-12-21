@@ -538,8 +538,11 @@ nonisolated final class SFTPFileSystem: RemoteFileEditor, @unchecked Sendable {
     private static func item(_ attributes: SFTPFileAttributes, at reference: FileReference, directory: Bool) -> FileItem {
         let type = attributes.permissions.map { $0 & 0o170000 }
         let link = type.map { $0 != 0 && $0 != 0o040000 && $0 != 0o100000 } ?? false
+        let access = FileAccessMetadata(mode: attributes.permissions.map(Int.init),
+                                        owner: attributes.uidgid.map { String($0.userId) },
+                                        group: attributes.uidgid.map { String($0.groupId) })
         return FileItem(reference: reference, isDirectory: directory, isLink: link, size: Int64(clamping: attributes.size ?? 0),
-                        modified: attributes.accessModificationTime?.modificationTime ?? .distantPast)
+                        modified: attributes.accessModificationTime?.modificationTime ?? .distantPast, access: access)
     }
 
     private static func sftpStatus(_ error: Error) -> SFTPMessage.Status? {

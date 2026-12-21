@@ -554,9 +554,11 @@ struct AppCommand: Identifiable {
         .init(id: "fileColumn", title: L10n.text("File List Column"), section: .view, inPalette: false, inShortcuts: false,
               isEnabled: { $0.text != nil }, run: { c in
             guard let id = c.text else { return }
+            let neededLocalAccess = FileAccessMetadata.needsLocalRead
             var visible = FileTableView.Coordinator.visibleColumns()
             if !visible.insert(id).inserted { visible.remove(id) }
             UserDefaults.standard.set(Array(visible), forKey: "fileColumns")
+            if !neededLocalAccess && FileAccessMetadata.needsLocalRead { c.app.refresh() }
         }),
     ]
 

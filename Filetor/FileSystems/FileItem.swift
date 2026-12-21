@@ -1,5 +1,38 @@
 import Foundation
 
+nonisolated struct FileAccessMetadata: Hashable, Sendable {
+    static let columns: Set<String> = ["permissions", "owner", "group"]
+
+    static var needsLocalRead: Bool {
+        let defaults = UserDefaults.standard
+        let visible = defaults.stringArray(forKey: "fileColumns") ?? []
+        return !columns.isDisjoint(with: visible) || columns.contains(defaults.string(forKey: "sortKey") ?? "")
+    }
+
+    let mode: Int?
+    let owner: String?
+    let group: String?
+
+    init(mode: Int?, owner: String?, group: String?) {
+        self.mode = mode.map { $0 & 0o7777 }
+        self.owner = owner
+        self.group = group
+    }
+
+    var permissionsText: String? {
+        guard let mode else { return nil }
+        let flags = [(0o400, 0o200, 0o100, 0o4000, "s", "S"),
+                     (0o040, 0o020, 0o010, 0o2000, "s", "S"),
+                     (0o004, 0o002, 0o001, 0o1000, "t", "T")]
+        let symbolic = flags.map { read, write, execute, special, active, inactive in
+            let executable = mode & execute != 0
+            let last = mode & special != 0 ? (executable ? active : inactive) : (executable ? "x" : "-")
+            return (mode & read != 0 ? "r" : "-") + (mode & write != 0 ? "w" : "-") + last
+        }.joined()
+        return "\(symbolic) (\(String(format: "%03o", UInt32(mode))))"
+    }
+}
+
 nonisolated struct FileItem: Identifiable, Hashable, Sendable {
     let reference: FileReference
     var url: URL { reference.url }
@@ -20,6 +53,7 @@ nonisolated struct FileItem: Identifiable, Hashable, Sendable {
     let created: Date
     let added: Date
     let lastOpened: Date
+    let access: FileAccessMetadata?
     /// Finder tag names (standard colour tags and named tags).
     var tags: [String]
 
@@ -38,9 +72,13 @@ nonisolated struct FileItem: Identifiable, Hashable, Sendable {
     /// Tag names as one text, used for sorting the Tags column.
     var tagsText: String { tags.joined(separator: " ") }
 
+    var permissionBits: Int { access?.mode ?? -1 }
+    var ownerName: String { access?.owner ?? "" }
+    var groupName: String { access?.group ?? "" }
+
     init(reference: FileReference, isDirectory: Bool, isPackage: Bool = false, isLink: Bool = false,
          size: Int64 = 0, modified: Date = .distantPast, kind: String = "", created: Date = .distantPast,
-         added: Date = .distantPast, lastOpened: Date = .distantPast, tags: [String] = []) {
+         added: Date = .distantPast, lastOpened: Date = .distantPast, tags: [String] = [], access: FileAccessMetadata? = nil) {
         self.reference = reference
         self.name = reference.url.lastPathComponent
         self.isDirectory = isDirectory
@@ -53,6 +91,7 @@ nonisolated struct FileItem: Identifiable, Hashable, Sendable {
         self.added = added
         self.lastOpened = lastOpened
         self.tags = tags
+        self.access = access
     }
 }
 
