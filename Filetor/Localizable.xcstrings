@@ -4916,6 +4916,9 @@
         }
       }
     },
+    "Filetor+ %@" : {
+
+    },
     "Filetor+ %@ is available" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -7016,6 +7019,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Нет разрешения на запись в место назначения"
+          }
+        }
+      }
+    },
+    "No release notes are available for this version." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Для этой версии нет заметок о выпуске."
           }
         }
       }
@@ -11467,6 +11481,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Веб-проект"
+          }
+        }
+      }
+    },
+    "What’s New" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Что нового"
+          }
+        }
+      }
+    },
+    "What’s New…" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Что нового…"
           }
         }
       }

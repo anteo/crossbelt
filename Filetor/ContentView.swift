@@ -139,6 +139,9 @@ struct ContentView: View {
         .sheet(item: $model.connectionSheet) { request in
             ConnectSheet(app: app, request: request)
         }
+        .sheet(isPresented: $model.showWhatsNew) {
+            WhatsNewView(version: UpdateChecker.installedVersionLabel)
+        }
         .modifier(AppAlerts(app: app))
         .onDisappear {
             app.transfers.archivePasswords.cancel()

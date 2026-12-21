@@ -76,6 +76,7 @@
       ],
     },
     { "kind": "folder", "path": "FiletorTests", "target-membership": [ "FiletorTests" ] },
+    { "path": "CHANGELOG.md", "target-membership": [ "Filetor/resources" ] },
     {
       "kind": "group",
       "name": "Products",

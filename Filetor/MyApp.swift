@@ -97,6 +97,13 @@ struct FiletorCommands: Commands {
                     .credits: credits,
                 ])
             }
+            Button(L10n.text("Check for updates")) { UpdateChecker.shared.check() }
+                .disabled(!UpdateChecker.shared.canCheckForUpdates)
+            let whatsNew = CommandCatalog["whatsNew"]
+            Button(whatsNew.title) {
+                if let focused { whatsNew.perform(in: CommandContext.focused(focused)) }
+            }
+            .disabled(focused == nil)
         }
         CommandGroup(replacing: .undoRedo) { menuItems(.history) }
         CommandGroup(replacing: .appSettings) { menuItems(.settings) }

@@ -596,6 +596,8 @@ struct AppCommand: Identifiable {
               requirement: .localDirectory, run: { c in
             if let text = c.text { c.pane.askAI(text) }
         }),
+        .init(id: "whatsNew", title: L10n.text("What’s New…"), section: .window,
+              run: { $0.app.showWhatsNew = true }),
         .init(id: "settings", title: L10n.text("Settings…"), section: .window, shortcuts: [.init(",")], menu: .settings,
               toolbar: .init("customize", "gearshape", title: L10n.text("Settings")), run: { $0.app.showSettings = true })
     ]

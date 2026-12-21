@@ -147,6 +147,7 @@ final class AppModel {
 
     var showCustomize = false
     var showSettings = false
+    var showWhatsNew = false
     /// Page to open when Settings is shown from somewhere else (nil = the last one).
     var settingsPage: SettingsPage?
     var showShortcuts = false
