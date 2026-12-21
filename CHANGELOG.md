@@ -18,6 +18,7 @@
 ### Bug fixes
 
 - Finder aliases and symbolic links to folders now open in the current Filetor+ pane.
+- Saving successive edits to the same file inside a ZIP now writes each version in full.
 
 ## 1.2.0
 
