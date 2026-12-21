@@ -571,7 +571,11 @@ final class PaneModel: Identifiable {
             pathRootTask?.cancel()
             pathRootCandidate = nil
             let root = FileReference(currentURL).root ?? currentURL
-            pathRoot = FolderPathRoot(url: root, name: root.host ?? "/", icon: "network", ejectable: false)
+            if root.scheme == ArchiveFileSystem.scheme, let archive = fileSystems.backingItem(for: root) {
+                pathRoot = FolderPathRoot(url: root, name: archive.lastPathComponent, icon: "archivebox", ejectable: false)
+            } else {
+                pathRoot = FolderPathRoot(url: root, name: root.host ?? "/", icon: "network", ejectable: false)
+            }
             return
         }
         let candidate = FolderPathRoot.candidate(for: currentURL)
@@ -682,7 +686,7 @@ final class PaneModel: Identifiable {
         return fileSystems.allowsTransfer(urls, to: nil, move: false, knownItems: files) ? urls : []
     }
 
-    func open(_ urls: Set<URL>, openRemote: (FileItem) -> Void) {
+    func open(_ urls: Set<URL>, openArchive: (FileItem) -> Void, openRemote: (FileItem) -> Void) {
         let files = visibleFiles(ordered: false)
         for url in urls {
             let item = files.first(where: { $0.url == url }) ?? items.first(where: { $0.url == url }) ??
@@ -690,6 +694,9 @@ final class PaneModel: Identifiable {
             guard let item, fileSystems.canOpen(item) else { continue }
             if item.isDirectory {
                 navigate(to: url)
+                return
+            } else if !item.isLink, !item.isPackage, ArchiveKind.isArchive(url) {
+                openArchive(item)
                 return
             } else if url.isFileURL {
                 if let target = item.localLinkDestination,

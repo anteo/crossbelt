@@ -43,12 +43,21 @@ nonisolated struct TransferFile: Identifiable, Equatable, Sendable {
     var name: String { source.lastPathComponent }
 }
 
+nonisolated struct TransferStageProgress: Equatable, Sendable {
+    @TaskLocal static var report: (@Sendable (TransferStageProgress?) -> Void)?
+
+    let title: String
+    let fraction: Double?
+    var itemCount: Int? = nil
+}
+
 nonisolated struct TransferSnapshot: Sendable {
     var done: Int64
     var total: Int64
     var name: String
     var files: [TransferFile]
     var activeFile: TransferFile?
+    var stageProgress: TransferStageProgress?
 }
 
 /// Thread-safe state shared between the background engine and the UI.
@@ -60,6 +69,7 @@ nonisolated final class TransferControl: @unchecked Sendable {
     private var _name = ""
     private var _files: [TransferFile] = []
     private var _current = -1
+    private var stageProgress: TransferStageProgress?
 
     var cancelled: Bool {
         get { lock.lock(); defer { lock.unlock() }; return _cancelled }
@@ -90,6 +100,7 @@ nonisolated final class TransferControl: @unchecked Sendable {
         }
     }
     func setName(_ n: String) { lock.lock(); _name = n; lock.unlock() }
+    func setStageProgress(_ value: TransferStageProgress?) { lock.withLock { stageProgress = value } }
     func setFiles(_ f: [TransferFile]) { lock.lock(); _files = f; lock.unlock() }
     func begin(_ i: Int) {
         lock.lock()
@@ -121,7 +132,7 @@ nonisolated final class TransferControl: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         let current = _files.indices.contains(_current) ? _files[_current] : nil
         let active = current?.state == .active ? current : nil
-        return TransferSnapshot(done: _done, total: _total, name: _name, files: _files, activeFile: active)
+        return TransferSnapshot(done: _done, total: _total, name: _name, files: _files, activeFile: active, stageProgress: stageProgress)
     }
 }
 
@@ -225,9 +236,19 @@ nonisolated final class TransferEngine: @unchecked Sendable {
                                 sizeIsEstimated: source.hasDirectoryPath && (!source.isFileURL || !destination.isFileURL))
         })
         control.setTotal(sizes.reduce(0, +))
+        var archiveItems: [URL: [Int]] = [:]
+        for (index, item) in items.enumerated() where item.dstDir.scheme == ArchiveFileSystem.scheme {
+            if let root = FileReference(item.dstDir).root { archiveItems[root, default: []].append(index) }
+        }
 
         for (i, item) in items.enumerated() {
             if control.cancelled { break }
+            if item.dstDir.scheme == ArchiveFileSystem.scheme, let root = FileReference(item.dstDir).root {
+                if let indices = archiveItems.removeValue(forKey: root) {
+                    failures += await runArchiveBatch(indices, items: items)
+                }
+                continue
+            }
             control.begin(i)
             do {
                 guard fileSystems.allowsTransfer([item.src], to: item.dstDir, move: move) else {
@@ -238,11 +259,10 @@ nonisolated final class TransferEngine: @unchecked Sendable {
                     destination = try await process(item.src, into: item.dstDir)
                 } else {
                     control.setName(item.src.lastPathComponent)
-                    let progress = FileTransferProgress(planFolder: { [control] in control.planFolder($0) },
-                                                        adjustSize: { [control] in control.adjustSize($0) },
-                                                        advance: { [control] in control.add($0) })
-                    destination = try await fileSystems.transfer(item.src, into: item.dstDir, move: move, progress: progress,
-                                                                 resolveConflict: { [self] in await resolve($0) }) { [control] in control.cancelled }
+                    destination = try await TransferStageProgress.$report.withValue({ [control] in control.setStageProgress($0) }) {
+                        try await fileSystems.transfer(item.src, into: item.dstDir, move: move, progress: fileProgress,
+                                                       resolveConflict: { [self] in await resolve($0) }) { [control] in control.cancelled }
+                    }
                 }
                 control.finish(i, .done, destination: destination)
             } catch is CancellationError {
@@ -256,6 +276,75 @@ nonisolated final class TransferEngine: @unchecked Sendable {
             }
         }
         control.cancelRemaining()
+        return failures
+    }
+
+    private var fileProgress: FileTransferProgress {
+        FileTransferProgress(planFolder: { [control] in control.planFolder($0) },
+                             adjustSize: { [control] in control.adjustSize($0) },
+                             advance: { [control] in control.add($0) })
+    }
+
+    private func runArchiveBatch(_ indices: [Int], items: [(src: URL, dstDir: URL)]) async -> [String] {
+        var destinations: [Int: URL] = [:]
+        var skipped: Set<Int> = []
+        var failures: [String] = []
+        defer {
+            for index in skipped { control.finish(index, .done) }
+            control.setStageProgress(nil)
+        }
+        do {
+            let directory = items[indices[0]].dstDir
+            guard let archive = fileSystems.archiveProvider(for: directory) else { throw CocoaError(.featureUnsupported) }
+            let preparing = L10n.text("Preparing…")
+            let count = indices.count
+            control.setStageProgress(TransferStageProgress(title: preparing, fraction: 0, itemCount: count))
+            let batch = try await archive.beginWriteBatch()
+            for (step, index) in indices.enumerated() {
+                let item = items[index]
+                control.begin(index)
+                control.setName(item.src.lastPathComponent)
+                let destination = try await fileSystems.transfer(item.src, into: item.dstDir, move: move, progress: fileProgress,
+                                                                 archiveBatch: batch, resolveConflict: { [self] in await resolve($0) },
+                                                                 cancelled: { [control] in control.cancelled })
+                destinations[index] = destination
+                if destination == nil { skipped.insert(index) }
+                control.setStageProgress(TransferStageProgress(title: preparing, fraction: 0.1 * Double(step + 1) / Double(count),
+                                                               itemCount: count))
+            }
+            guard !control.cancelled, fileSystems.handles(directory) else { throw CancellationError() }
+            try await TransferStageProgress.$report.withValue({ [control] stage in
+                if let stage {
+                    control.setStageProgress(TransferStageProgress(title: stage.title, fraction: stage.fraction.map { 0.1 + 0.9 * $0 },
+                                                                   itemCount: count))
+                }
+            }) {
+                try await batch.commit()
+            }
+            let sources = await batch.moveSources
+            for index in indices where !skipped.contains(index) {
+                let source = items[index].src
+                let destination = destinations[index]
+                do {
+                    if let destination, let snapshot = sources[source] {
+                        try await fileSystems.completeMove(snapshot, to: destination) { [control] in control.cancelled }
+                    }
+                    control.finish(index, .done, destination: destination)
+                } catch {
+                    let message = friendly(error)
+                    failures.append("\(source.lastPathComponent): \(message)")
+                    control.finish(index, .failed, destination: destination, message: message, failureCanRetry: false)
+                }
+            }
+        } catch is CancellationError {
+            control.cancelled = true
+        } catch {
+            let message = friendly(error)
+            for index in indices where !skipped.contains(index) {
+                failures.append("\(items[index].src.lastPathComponent): \(message)")
+                control.finish(index, .failed, message: message)
+            }
+        }
         return failures
     }
 

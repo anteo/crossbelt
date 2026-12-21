@@ -726,22 +726,27 @@ struct CustomToolbar: View {
 
     private var transferButton: some View {
         let hasFailed = app.transfers.hasFailed
-        let progress = app.transfers.overall
+        let progress = app.transfers.overallProgress
         let title = hasFailed ? L10n.text("Transfer Errors") : L10n.text("Transfers")
+        let label = hasFailed ? L10n.text("Failed") : progress.map { $0.formatted(.percent.precision(.fractionLength(0))) } ?? title
 
         return Button { CommandCatalog["transfers"].perform(in: commandContext) } label: {
-            itemLabel(hasFailed ? L10n.text("Failed") : "\(Int(progress * 100))%", width: buttonWidth) {
+            itemLabel(label, width: buttonWidth) {
                 capsule {
                     ZStack {
-                        Circle().stroke(Color.primary.opacity(0.18), lineWidth: 1.2 * s)
-                        Circle()
-                            .trim(from: 0, to: hasFailed ? 1 : max(0.04, min(1, progress)))
-                            .stroke(hasFailed ? Color.orange : Color.filetor, style: StrokeStyle(lineWidth: 1.6 * s, lineCap: .round))
-                            .rotationEffect(.degrees(-90))
-                            .animation(.linear(duration: 0.25), value: progress)
-                        Image(systemName: hasFailed ? "exclamationmark" : "arrow.left.arrow.right")
-                            .font(.system(size: 8.5 * s, weight: hasFailed ? .semibold : .regular))
-                            .foregroundStyle(hasFailed ? Color.orange : Color.primary.opacity(0.6))
+                        if let progress = hasFailed ? 1 : progress {
+                            Circle().stroke(Color.primary.opacity(0.18), lineWidth: 1.2 * s)
+                            Circle()
+                                .trim(from: 0, to: max(0.04, min(1, progress)))
+                                .stroke(hasFailed ? Color.orange : Color.filetor, style: StrokeStyle(lineWidth: 1.6 * s, lineCap: .round))
+                                .rotationEffect(.degrees(-90))
+                                .animation(.linear(duration: 0.25), value: progress)
+                            Image(systemName: hasFailed ? "exclamationmark" : "arrow.left.arrow.right")
+                                .font(.system(size: 8.5 * s, weight: hasFailed ? .semibold : .regular))
+                                .foregroundStyle(hasFailed ? Color.orange : Color.primary.opacity(0.6))
+                        } else {
+                            ProgressView().controlSize(.mini)
+                        }
                     }
                     .frame(width: 20 * s, height: 20 * s)
                     .frame(width: iconWidth, height: controlHeight)

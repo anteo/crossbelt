@@ -1,0 +1,11 @@
+Filetor+ uses XADMaster 1.10.8 and UniversalDetector 1.1 as dynamic frameworks
+for reading archives. The accompanying XADMaster.txt and UniversalDetector.txt
+contain their license terms.
+
+XADMaster https://github.com/MacPaw/XADMaster/tree/v1.10.8
+UniversalDetector https://github.com/MacPaw/universal-detector/tree/1.1
+
+The corresponding source archives are included in Libraries/ArchiveXAD/Upstream
+in the Filetor+ repository at https://github.com/anteo/filetor-plus.
+The build recipe is scripts/build-xad-frameworks.sh. It updates the XADMaster
+Xcode project to link libc++ on current macOS SDKs.

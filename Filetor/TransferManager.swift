@@ -6,6 +6,8 @@ final class TransferJob: Identifiable {
     let id = UUID()
     let title: String
     let canCancel: Bool
+    let indeterminate: Bool
+    let operationItemCount: Int
     let control = TransferControl()
     fileprivate(set) var showsProgress = false
     var fraction: Double = 0
@@ -19,6 +21,10 @@ final class TransferJob: Identifiable {
     var speed: Double = 0
     var activeFile: TransferFile?
     var activeFileSpeed: Double = 0
+    var stageProgress: TransferStageProgress? {
+        didSet { if stageProgress != nil { reportsProgressByStage = true } }
+    }
+    private(set) var reportsProgressByStage = false
     var move = false
     var isCancelling = false
     /// The user stopped the transfer (or chose Stop in a conflict).
@@ -28,13 +34,29 @@ final class TransferJob: Identifiable {
     @ObservationIgnored var worker: Task<[String], Never>?
     @ObservationIgnored var selectResults: (([URL]) -> Void)?
 
-    init(title: String, canCancel: Bool = true) {
+    init(title: String, canCancel: Bool = true, indeterminate: Bool = false, operationItemCount: Int = 0) {
         self.title = title
         self.canCancel = canCancel
+        self.indeterminate = indeterminate
+        self.operationItemCount = operationItemCount
     }
 
     var itemCount: Int { items.count }
     var doneCount: Int { files.filter { $0.state == .done }.count }
+    var overallFraction: Double? {
+        guard let stage = stageProgress else {
+            let measuringFolder = activeFile?.sizeIsEstimated == true
+            return indeterminate || measuringFolder ? nil : fraction
+        }
+        guard let stageFraction = stage.fraction else { return nil }
+        let stageShare = stageFraction * Double(stage.itemCount ?? 1)
+        if itemCount > 0 {
+            if stage.itemCount == nil, activeFile?.source.hasDirectoryPath == true { return fraction }
+            let completed = files.filter { $0.state != .waiting && $0.state != .active }.count
+            return min(1, (Double(completed) + stageShare) / Double(itemCount))
+        }
+        return min(1, fraction + stageShare / Double(max(1, operationItemCount)))
+    }
     var hasIncompleteByteTotal: Bool {
         files.contains { ($0.state == .waiting && $0.size == 0) || ($0.state == .active && $0.sizeIsEstimated) }
     }
@@ -57,6 +79,7 @@ final class ConflictRequest: Identifiable {
 @Observable
 final class TransferManager {
     var jobs: [TransferJob] = []
+    let archivePasswords = ArchivePasswordPrompts()
     private var queue: [ConflictRequest] = []
     private var unacknowledgedFailures = Set<UUID>()
     private let fileSystems: FileSystems
@@ -69,16 +92,18 @@ final class TransferManager {
 
     var pending: ConflictRequest? { queue.first }
     var pendingFailureJobs: [TransferJob] { jobs.filter { unacknowledgedFailures.contains($0.id) && !$0.failedFiles.isEmpty } }
+    var runningJobs: [TransferJob] { jobs.filter { !$0.isFinished } }
     var visibleJobs: [TransferJob] { jobs.filter(\.showsProgress) }
     var detailJobs: [TransferJob] { jobs.filter { $0.showsProgress || ($0.isFinished && !$0.failedFiles.isEmpty) } }
     var hasVisibleActive: Bool { jobs.contains { $0.showsProgress && !$0.isFinished } }
     /// A finished transfer that left failed items stays in the list until it is retried or dismissed.
     var hasFailed: Bool { jobs.contains { $0.isFinished && !$0.failedFiles.isEmpty } }
     var canShowDetails: Bool { hasVisibleActive || hasFailed }
-    var overall: Double {
-        let active = visibleJobs.filter { !$0.isFinished }
-        guard !active.isEmpty else { return 0 }
-        return active.map(\.fraction).reduce(0, +) / Double(active.count)
+    var overallProgress: Double? {
+        let running = runningJobs
+        let fractions = running.compactMap(\.overallFraction)
+        guard !running.isEmpty, fractions.count == running.count else { return nil }
+        return fractions.reduce(0, +) / Double(running.count)
     }
 
     func enqueue(_ job: TransferJob, opensDetails: Bool = false) {
@@ -89,6 +114,30 @@ final class TransferManager {
             job.showsProgress = true
             if opensDetails { self.onShowDetails?() }
         }
+    }
+
+    func trackOperation<T>(_ title: String, operation: () async throws -> T) async rethrows -> T {
+        let job = TransferJob(title: title, canCancel: false, indeterminate: true)
+        enqueue(job)
+        defer { dismiss(job) }
+        return try await ArchivePasswords.$prompts.withValue(archivePasswords) {
+            try await withStageUpdates(for: job, operation: operation)
+        }
+    }
+
+    func withStageUpdates<T>(for job: TransferJob, operation: () async throws -> T) async rethrows -> T {
+        let control = job.control
+        let poller = Task { @MainActor in
+            while !Task.isCancelled {
+                job.stageProgress = control.snapshot.stageProgress
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+        }
+        defer {
+            poller.cancel()
+            job.stageProgress = nil
+        }
+        return try await TransferStageProgress.$report.withValue({ control.setStageProgress($0) }, operation: operation)
     }
 
     func start(items: [(src: URL, dstDir: URL)], move: Bool, conflict: ConflictChoice? = nil, batch: UUID? = nil,
@@ -111,7 +160,9 @@ final class TransferManager {
         }
         let pairs = items
         let portable = pairs.contains { !$0.src.isFileURL || !$0.dstDir.isFileURL }
-        let worker = Task.detached(priority: .userInitiated) { await engine.run(items: pairs) }
+        let worker = Task.detached(priority: .userInitiated) { [archivePasswords] in
+            await ArchivePasswords.$prompts.withValue(archivePasswords) { await engine.run(items: pairs) }
+        }
         job.worker = worker
 
         Task { [weak self] in
@@ -123,6 +174,7 @@ final class TransferManager {
                 var fileSampleTime = lastTime
                 while !Task.isCancelled {
                     let s = job.control.snapshot
+                    job.stageProgress = s.stageProgress
                     if portable {
                         // Count each top-level item once, including folders still being measured.
                         let completed = s.files.reduce(0.0) { count, file in
@@ -176,6 +228,7 @@ final class TransferManager {
             job.speed = 0
             job.activeFile = nil
             job.activeFileSpeed = 0
+            job.stageProgress = nil
             job.fraction = 1
             job.wasCancelled = job.control.cancelled
             job.isFinished = true
@@ -485,7 +538,7 @@ struct SidebarTransfers: View {
 
     var body: some View {
         let jobs = app.transfers.visibleJobs
-        let active = jobs.filter { !$0.isFinished }
+        let running = app.transfers.runningJobs
         let failures = jobs.filter { $0.isFinished && !$0.failedFiles.isEmpty }.count
 
         VStack(alignment: .leading, spacing: 5 * scale) {
@@ -497,9 +550,9 @@ struct SidebarTransfers: View {
                 Spacer(minLength: 0)
                 transferIconButton("arrow.up.left.and.arrow.down.right", L10n.text("Expand Transfers"), action: app.expandSidebarTransfers)
             }
-            if !active.isEmpty {
-                overallProgress(active)
-                ForEach(active) { job in
+            if !running.isEmpty {
+                overallProgress(running, fraction: app.transfers.overallProgress)
+                ForEach(running.filter(\.showsProgress)) { job in
                     Divider()
                     currentProgress(job)
                 }
@@ -516,22 +569,15 @@ struct SidebarTransfers: View {
         .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
     }
 
-    private func overallProgress(_ active: [TransferJob]) -> some View {
+    private func overallProgress(_ active: [TransferJob], fraction: Double?) -> some View {
         let doneBytes = active.reduce(Int64(0)) { $0 + $1.doneBytes }
         let totalBytes = active.reduce(Int64(0)) { $0 + $1.totalBytes }
         let itemCount = active.reduce(0) { $0 + $1.itemCount }
         let doneCount = active.reduce(0) { $0 + $1.doneCount }
-        let hasByteTotal = totalBytes > 0 && active.allSatisfy {
+        let usesStages = active.contains { $0.reportsProgressByStage || $0.indeterminate }
+        let hasByteTotal = !usesStages && totalBytes > 0 && active.allSatisfy {
             $0.totalBytes > 0 && !$0.hasIncompleteByteTotal && $0.activeFile?.size != 0
         }
-        let fraction: Double? = if hasByteTotal {
-            min(1, Double(doneBytes) / Double(totalBytes))
-        } else if itemCount == 0 {
-            app.transfers.overall
-        } else {
-            nil
-        }
-
         return VStack(alignment: .leading, spacing: 4 * scale) {
             HStack(spacing: 4) {
                 if itemCount > 0 {
@@ -555,7 +601,7 @@ struct SidebarTransfers: View {
             }
             if hasByteTotal {
                 Text("\(formatBytes(doneBytes)) / \(formatBytes(totalBytes))")
-            } else if doneBytes > 0 {
+            } else if doneBytes > 0 && !usesStages {
                 Text(L10n.format("%@ transferred", "\(formatBytes(doneBytes))"))
             }
         }
@@ -580,7 +626,9 @@ struct SidebarTransfers: View {
                         .disabled(job.isCancelling)
                 }
             }
-            if let file = job.activeFile {
+            if let update = job.stageProgress {
+                TransferStageView(update: update)
+            } else if let file = job.activeFile {
                 let hasSize = file.size > 0 && !file.sizeIsEstimated
                 if hasSize {
                     let fraction = Double(file.done) / Double(file.size)
@@ -616,6 +664,30 @@ private struct ThinBar: View {
             }
         }
         .frame(height: height)
+    }
+}
+
+private struct TransferStageView: View {
+    let update: TransferStageProgress
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 4) {
+                Text(update.title).lineLimit(1).truncationMode(.middle).help(update.title)
+                Spacer(minLength: 0)
+                if let fraction = update.fraction {
+                    Text(fraction.formatted(.percent.precision(.fractionLength(0))))
+                }
+            }
+            if let fraction = update.fraction {
+                ThinBar(value: fraction, height: 3)
+                    .accessibilityLabel(update.title)
+                    .accessibilityValue(fraction.formatted(.percent))
+            } else {
+                ProgressView().progressViewStyle(.linear).controlSize(.mini)
+            }
+        }
+        .foregroundStyle(.secondary)
     }
 }
 
@@ -683,8 +755,13 @@ private struct TransferJobView: View {
                 }
             }
             if !job.isFinished {
-                ThinBar(value: job.fraction)
-                    .padding(.vertical, 2)
+                if let update = job.stageProgress {
+                    TransferStageView(update: update)
+                } else if job.indeterminate {
+                    ProgressView().progressViewStyle(.linear).controlSize(.mini)
+                } else {
+                    ThinBar(value: job.fraction).padding(.vertical, 2)
+                }
             }
             if !job.files.isEmpty {
                 HStack(spacing: 8) {
@@ -697,7 +774,7 @@ private struct TransferJobView: View {
                         } else {
                             Text(L10n.text("Finished")).foregroundStyle(.secondary)
                         }
-                    } else {
+                    } else if job.stageProgress == nil {
                         Text(activeSummary)
                             .foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -713,11 +790,11 @@ private struct TransferJobView: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .monospacedDigit()
-                .frame(height: 17 * s, alignment: .leading)
+                .frame(height: job.stageProgress == nil ? 17 * s : 0, alignment: .leading)
                 if !isCancelledOnly {
                     VStack(alignment: .leading, spacing: 0) {
                         ForEach(visibleFiles) { file in
-                            TransferFileRow(file: file, move: job.move)
+                            TransferFileRow(file: file, move: job.move, showsActiveProgress: job.stageProgress == nil)
                         }
                         if hiddenWaiting > 0 {
                             Text(L10n.format("%@ more waiting", "\(hiddenWaiting)"))
@@ -729,7 +806,7 @@ private struct TransferJobView: View {
                     }
                     .padding(.top, 4)
                 }
-            } else if !job.isFinished || job.wasCancelled {
+            } else if job.stageProgress == nil && (!job.isFinished || job.wasCancelled) {
                 Text(job.wasCancelled ? L10n.text("Cancelled") : job.currentName)
                     .font(.system(size: 12 * s))
                     .foregroundStyle(.secondary)
@@ -755,12 +832,14 @@ private struct TransferJobView: View {
 private struct TransferFileRow: View {
     let file: TransferFile
     let move: Bool
+    var showsActiveProgress = true
     @AppStorage("textSize") private var textSize = 1
     private var s: CGFloat { UIScale.value(textSize) }
 
     private var trailing: String {
         switch file.state {
         case .active:
+            guard showsActiveProgress else { return "" }
             if file.sizeIsEstimated { return file.done > 0 ? formatBytes(file.done) : "" }
             return file.size > 0 ? "\(Int(min(Double(file.done) / Double(file.size), 1) * 100))%" : ""
         case .failed:

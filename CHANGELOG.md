@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Archives
+
+- Browse ZIP, TAR (including gzip, bzip2 and xz), 7z and RAR archives directly in a pane. Open individual files or copy them out, including from archives on SFTP and S3. Older solid RAR archives are supported.
+- Add, replace or delete entries in writable local ZIP and TAR archives. Save editor changes back into the archive. Filetor+ rewrites each archive once per batch and shows progress in **Transfers**.
+- Read password-protected ZIP, 7z and RAR archives. Filetor+ prompts for a password when opening an encrypted listing or accessing an encrypted file, with the option to retry or cancel.
+
 ## 1.2.0
 
 ### External Tools

@@ -2,7 +2,7 @@
 
 # Filetor+
 
-Filetor+ is a free, open-source dual-pane file manager for macOS, written in Swift and SwiftUI. Browse two folders side by side, move files between local and remote locations, compare folders, rename files in batches and run your own tools from the file list.
+Filetor+ is a free, open-source dual-pane file manager for macOS, written in Swift and SwiftUI. Browse folders and archives side by side, move files between local and remote locations, compare folders, rename files in batches and run your own tools from the file list.
 
 I maintain Filetor+ as a fork of [the original Filetor by David Praznik](https://github.com/davidpraznik/Filetor).
 
@@ -60,6 +60,14 @@ Open **Settings → External Tools** and click **Add Tool…**. Choose **Open in
 - The optional sorter is off by default. It organizes existing and incoming files in Downloads or any folder you add, including folders on external disks. A disconnected folder is picked up when its disk returns.
 - Built-in categories include Images, Documents, Archives, Installers, Video, Audio, 3D Models, Fonts, Design and Scripts. In **Settings → Sorting**, add rules that match a file extension or part of a name and choose its destination. Your rules take precedence.
 - The sorter waits for incomplete downloads, preserves existing files and offers Undo after a move.
+
+## Browse and edit archives
+
+Double-click a ZIP, TAR, 7z or RAR archive to browse it in a pane. Open individual files directly or copy them to the other pane. TAR archives can use gzip, bzip2 or xz compression. RAR support includes older solid archives.
+
+Copy files and folders into writable local ZIP and TAR archives, delete entries or use **Edit File** (**⌘E**) to save edits back into the archive. Filetor+ rewrites the archive once for a batch of additions or deletions. **Transfers** shows progress for longer archive operations.
+
+Password-protected ZIP, 7z and RAR archives can be read after you enter the password. Filetor+ asks when you open an encrypted archive listing or first access an encrypted file. Password-protected archives, 7z, RAR and archives opened over SFTP or S3 are read-only.
 
 ## Compare and synchronize folders
 
@@ -167,3 +175,4 @@ During AI Search, the chosen model receives the query and the current date as pa
 MIT. See [LICENSE](LICENSE). Original Filetor copyright © 2026 David Praznik.
 
 - [libwebp](https://chromium.googlesource.com/webm/libwebp) (BSD 3-Clause) for WebP encoding.
+- Filetor+ uses macOS libarchive and bundles XADMaster and UniversalDetector for archive support. See [archive library notices](Filetor/ThirdPartyLicenses/ArchiveLibraries.txt).

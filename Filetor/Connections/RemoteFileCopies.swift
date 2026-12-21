@@ -18,7 +18,7 @@ final class RemoteFileCopies {
         self.workspace = workspace
     }
 
-    func copy(for item: FileItem, using systems: FileSystems, saved: @escaping (URL) -> Void,
+    func copy(for item: FileItem, using systems: FileSystems, archiveTransfers: TransferManager? = nil, saved: @escaping (URL) -> Void,
               report: @escaping (String) -> Void) async throws -> LocalFileWorkspace.ExportedCopy {
         guard !closing, let root = item.reference.root, systems.handles(item.url), finishing[root] == nil else {
             throw CocoaError(.fileReadNoSuchFile)
@@ -36,7 +36,7 @@ final class RemoteFileCopies {
                     let editor = systems.remoteEditor(for: item)
                     let (copy, snapshot) = try await systems.stageRemoteFile(item, in: workspace)
                     try Task.checkCancellation()
-                    let local = try RemoteFileCopy(copy: copy, snapshot: snapshot, editor: editor, workspace: workspace,
+                    let local = try RemoteFileCopy(copy: copy, snapshot: snapshot, editor: editor, workspace: workspace, archiveTransfers: archiveTransfers,
                                                    saved: saved, report: report)
                     entries[item.reference] = .ready(local)
                     return local
@@ -94,6 +94,7 @@ private final class RemoteFileCopy {
     let copy: LocalFileWorkspace.ExportedCopy
     private let editor: (any RemoteFileEditor)?
     private let workspace: LocalFileWorkspace
+    private weak var archiveTransfers: TransferManager?
     private let saved: (URL) -> Void
     private let report: (String) -> Void
     private var snapshot: FileMutationItem
@@ -105,11 +106,12 @@ private final class RemoteFileCopy {
     private var upload: Task<Void, Never>?
 
     init(copy: LocalFileWorkspace.ExportedCopy, snapshot: FileMutationItem, editor: (any RemoteFileEditor)?, workspace: LocalFileWorkspace,
-         saved: @escaping (URL) -> Void, report: @escaping (String) -> Void) throws {
+         archiveTransfers: TransferManager?, saved: @escaping (URL) -> Void, report: @escaping (String) -> Void) throws {
         self.copy = copy
         self.snapshot = snapshot
         self.editor = editor
         self.workspace = workspace
+        self.archiveTransfers = archiveTransfers
         self.saved = saved
         self.report = report
         synchronized = try CopiedFileVersion.metadata(at: copy.url)
@@ -148,7 +150,14 @@ private final class RemoteFileCopy {
             if previousDigest != digest {
                 let operation = try workspace.begin()
                 defer { operation.end() }
-                snapshot = try await editor.replaceFile(snapshot, with: copy.url, version: version)
+                if let archiveTransfers {
+                    let title = L10n.format("Saving %@ to archive", "\(snapshot.url.lastPathComponent)")
+                    snapshot = try await archiveTransfers.trackOperation(title) {
+                        try await editor.replaceFile(snapshot, with: copy.url, version: version)
+                    }
+                } else {
+                    snapshot = try await editor.replaceFile(snapshot, with: copy.url, version: version)
+                }
                 saved(snapshot.url)
             }
             synchronized = metadata
@@ -159,7 +168,12 @@ private final class RemoteFileCopy {
             let message = error.localizedDescription
             if lastError != message {
                 lastError = message
-                report(L10n.format("Couldn’t upload %@. %@ The local copy is at %@.", "\(snapshot.url.lastPathComponent)", "\(message)", "\(copy.url.path)"))
+                if snapshot.url.scheme == ArchiveFileSystem.scheme {
+                    report(L10n.format("Couldn’t save %@ to the archive. %@ The local copy is at %@.",
+                                       "\(snapshot.url.lastPathComponent)", "\(message)", "\(copy.url.path)"))
+                } else {
+                    report(L10n.format("Couldn’t upload %@. %@ The local copy is at %@.", "\(snapshot.url.lastPathComponent)", "\(message)", "\(copy.url.path)"))
+                }
             }
         }
     }

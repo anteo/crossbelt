@@ -189,7 +189,10 @@ final class ExternalToolStore {
     }
 
     func editor(in context: CommandContext) -> ExternalTool? {
-        guard !context.items.isEmpty else { return nil }
+        let selection = context.items
+        guard !selection.isEmpty, selection.allSatisfy({ item in
+            item.url.scheme != ArchiveFileSystem.scheme || context.pane.fileSystems.remoteEditor(for: item) != nil
+        }) else { return nil }
         let matches = items.filter { $0.useForEdit && $0.canRun(in: context) }
         return matches.first { $0.hasFileTypeFilter } ?? matches.first
     }

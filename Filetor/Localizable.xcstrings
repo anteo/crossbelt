@@ -1,6 +1,204 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Archive Password" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Пароль архива"
+          }
+        }
+      }
+    },
+    "Enter the password for “%@”." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Введите пароль для «%@»."
+          }
+        }
+      }
+    },
+    "Incorrect password. Try again." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Неверный пароль. Попробуйте ещё раз."
+          }
+        }
+      }
+    },
+    "This archive requires a password." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Для этого архива требуется пароль."
+          }
+        }
+      }
+    },
+    "Unlock" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Разблокировать"
+          }
+        }
+      }
+    },
+    "“%@” will be permanently deleted from the archive “%@”." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "«%@» будет безвозвратно удалено из архива «%@»."
+          }
+        }
+      }
+    },
+    "Finishing %@…" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Завершение записи %@…"
+          }
+        }
+      }
+    },
+    "Updating %@…" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Обновление %@…"
+          }
+        }
+      }
+    },
+    "Another entry in the archive depends on the item being deleted." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "На удаляемый элемент ссылается другой элемент архива."
+          }
+        }
+      }
+    },
+    "Read-only archive" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Архив только для чтения"
+          }
+        }
+      }
+    },
+    "Close Archive" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Закрыть архив"
+          }
+        }
+      }
+    },
+    "Couldn’t save %@ to the archive. %@ The local copy is at %@." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не удалось сохранить %@ в архив. %@ Локальная копия находится по адресу %@."
+          }
+        }
+      }
+    },
+    "Extracting %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Извлечение %@"
+          }
+        }
+      }
+    },
+    "Opening %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Открытие %@"
+          }
+        }
+      }
+    },
+    "Saving %@ to archive" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сохранение %@ в архив"
+          }
+        }
+      }
+    },
+    "The archive changed before the operation could finish." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Архив изменился до завершения операции."
+          }
+        }
+      }
+    },
+    "The archive operation failed." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Операция с архивом не удалась."
+          }
+        }
+      }
+    },
+    "This archive entry cannot be opened." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Этот элемент архива невозможно открыть."
+          }
+        }
+      }
+    },
     "" : {
       "shouldTranslate" : false
     },

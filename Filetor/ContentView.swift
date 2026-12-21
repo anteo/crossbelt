@@ -119,6 +119,7 @@ struct ContentView: View {
         .background { windowShortcutAliases }
         .sheet(item: Binding<FileOperationPrompt?>(
             get: {
+                if let prompt = app.transfers.archivePasswords.pending { return .archivePassword(prompt) }
                 if let failure = app.undoFailure { return .history(failure.attemptID) }
                 if let request = app.transfers.pending { return .transfer(request) }
                 if let job = app.transfers.pendingFailureJobs.first { return .transferFailures(job.id) }
@@ -127,6 +128,9 @@ struct ContentView: View {
             set: { _ in }
         )) { prompt in
             switch prompt {
+            case .archivePassword(let prompt):
+                ArchivePasswordSheet(prompt: prompt, prompts: app.transfers.archivePasswords)
+                    .id(prompt.id)
             case .transfer(let request): ConflictSheet(request: request, manager: app.transfers)
             case .transferFailures: TransferFailureSheet(manager: app.transfers)
             case .history: UndoFailureSheet(app: app)
@@ -136,7 +140,10 @@ struct ContentView: View {
             ConnectSheet(app: app, request: request)
         }
         .modifier(AppAlerts(app: app))
-        .onDisappear { app.releaseRemoteConnections() }
+        .onDisappear {
+            app.transfers.archivePasswords.cancel()
+            app.releaseRemoteConnections()
+        }
         .task { await app.restoreSession() }
         .task {
             app.downloadSorter.onMoved = { text, undo in
@@ -464,12 +471,14 @@ struct NativeToolbarRemover: NSViewRepresentable {
 }
 
 private enum FileOperationPrompt: Identifiable {
+    case archivePassword(ArchivePasswordPrompts.Prompt)
     case transfer(ConflictRequest)
     case transferFailures(UUID)
     case history(UUID)
 
     var id: UUID {
         switch self {
+        case .archivePassword(let prompt): prompt.id
         case .transfer(let request): request.id
         case .transferFailures(let id), .history(let id): id
         }
@@ -601,12 +610,18 @@ private struct AppAlerts: ViewModifier {
         } message: { request in
             let items = request.items
             let file = items.count == 1 ? items.first?.url : nil
-            let selection = file.map { "\"\($0.lastPathComponent)\"" } ?? L10n.count("%lld items", items.count)
-            let folderObjects = items.compactMap(\.contentsCount).reduce(0, +)
-            let message = folderObjects > 0
-                ? L10n.format("%@ will be deleted right away, including %@ objects in S3 folders. You can't undo this.", "\(selection)", "\(folderObjects)")
-                : L10n.format("%@ will be deleted right away. You can't undo this.", "\(selection)")
-            Text(file.map { "\(message)\n\n\(FileReference($0).displayPath)" } ?? message)
+            if let file, file.scheme == ArchiveFileSystem.scheme, let archive = app.fileSystems.backingItem(for: file) {
+                let entryPath = FileReference(file).path.drop(while: { $0 == "/" })
+                Text(L10n.format("“%@” will be permanently deleted from the archive “%@”.",
+                                 "\(entryPath)", "\(archive.lastPathComponent)"))
+            } else {
+                let selection = file.map { "\"\($0.lastPathComponent)\"" } ?? L10n.count("%lld items", items.count)
+                let folderObjects = items.compactMap(\.contentsCount).reduce(0, +)
+                let message = folderObjects > 0
+                    ? L10n.format("%@ will be deleted right away, including %@ objects in S3 folders. You can't undo this.", "\(selection)", "\(folderObjects)")
+                    : L10n.format("%@ will be deleted right away. You can't undo this.", "\(selection)")
+                Text(file.map { "\(message)\n\n\(FileReference($0).displayPath)" } ?? message)
+            }
         }
     }
 }

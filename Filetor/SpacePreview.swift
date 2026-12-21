@@ -45,144 +45,40 @@ nonisolated enum FolderPreview {
 // MARK: - Archive listing (read only, nothing is extracted)
 
 nonisolated enum ArchiveListing {
-    nonisolated struct Raw { let path: String; let isDir: Bool; let size: Int64; let date: Date? }
-    nonisolated struct Result { let entries: [PreviewEntry]; let files: Int; let unpacked: Int64; let truncated: Bool }
+    struct Result { let entries: [PreviewEntry]; let files: Int; let unpacked: Int64; let truncated: Bool }
 
     static let rowLimit = 5000
 
-    static func list(_ url: URL) -> Result? {
-        let raws: [Raw]?
-        if url.pathExtension.lowercased() == "zip" { raws = zipList(url) } else { raws = tarList(url) }
-        guard let raws, !raws.isEmpty else { return nil }
-        return tree(raws)
-    }
-
-    private static func run(_ exe: String, _ args: [String]) -> String? {
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: exe)
-        p.arguments = args
-        let out = Pipe()
-        p.standardOutput = out
-        p.standardError = FileHandle.nullDevice
-        do { try p.run() } catch { return nil }
-        let data = out.fileHandleForReading.readDataToEndOfFile()
-        p.waitUntilExit()
-        if data.isEmpty { return nil }
-        return String(decoding: data, as: UTF8.self)
-    }
-
-    private static func zipList(_ url: URL) -> [Raw]? {
-        guard let text = run("/usr/bin/zipinfo", ["-l", "-T", url.path]) else { return nil }
-        var out: [Raw] = []
-        for line in text.split(separator: "\n") {
-            let parts = line.split(separator: " ", maxSplits: 8, omittingEmptySubsequences: true)
-            guard parts.count == 9, let size = Int64(parts[3]), let perms = parts[0].first, "-dl".contains(perms) else { continue }
-            let name = String(parts[8])
-            out.append(Raw(path: name, isDir: perms == "d" || name.hasSuffix("/"), size: size, date: zipDate(String(parts[7]))))
-        }
-        return out
-    }
-
-    private static func zipDate(_ token: String) -> Date? {
-        let left = token.split(separator: ".").first.map(String.init) ?? token
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.dateFormat = left.count == 8 ? "yyyyMMdd" : "yyMMdd"
-        return f.date(from: left)
-    }
-
-    private static func tarList(_ url: URL) -> [Raw]? {
-        guard let text = run("/usr/bin/tar", ["-tvf", url.path]) else { return nil }
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        let now = Date()
-        let year = Calendar.current.component(.year, from: now)
-        var out: [Raw] = []
-        for line in text.split(separator: "\n") {
-            let parts = line.split(separator: " ", maxSplits: 8, omittingEmptySubsequences: true)
-            guard parts.count == 9, let size = Int64(parts[4]), let perms = parts[0].first, "-dlh".contains(perms) else { continue }
-            var name = String(parts[8])
-            if perms == "l", let r = name.range(of: " -> ") { name = String(name[..<r.lowerBound]) }
-            let when = String(parts[7])
-            var date: Date?
-            if when.contains(":") {
-                f.dateFormat = "MMM d HH:mm yyyy"
-                date = f.date(from: "\(parts[5]) \(parts[6]) \(when) \(year)")
-                if let d = date, d > now { date = f.date(from: "\(parts[5]) \(parts[6]) \(when) \(year - 1)") }
-            } else {
-                f.dateFormat = "MMM d yyyy"
-                date = f.date(from: "\(parts[5]) \(parts[6]) \(when)")
-            }
-            out.append(Raw(path: name, isDir: perms == "d" || name.hasSuffix("/"), size: size, date: date))
-        }
-        return out
-    }
-
-    /// Builds the folder tree: missing parent folders are added, folders come first, sizes add up.
-    private static func tree(_ raws: [Raw]) -> Result {
-        struct Node { var isDir: Bool; var size: Int64; var date: Date? }
-        var nodes: [String: Node] = [:]
-        var children: [String: [String]] = [:]
+    static func list(_ url: URL, backend: any ArchiveBackend) -> Result? {
+        guard let index = try? backend.index(at: url) else { return nil }
+        var folderSizes: [[String]: Int64] = [:]
         var files = 0
-        var unpacked: Int64 = 0
-
-        func ensure(_ path: String, isDir: Bool, size: Int64, date: Date?) {
-            if nodes[path] == nil {
-                nodes[path] = Node(isDir: isDir, size: size, date: date)
-                let parent = path.contains("/") ? String(path[..<path.lastIndex(of: "/")!]) : ""
-                children[parent, default: []].append(path)
-            } else if isDir {
-                nodes[path]?.isDir = true
-                if nodes[path]?.date == nil { nodes[path]?.date = date }
+        for entry in index.entries.values where !entry.isDirectory && entry.path.first != "__MACOSX" {
+            files += 1
+            for depth in 0..<entry.path.count {
+                let folder = Array(entry.path.prefix(depth))
+                let (size, overflow) = folderSizes[folder, default: 0].addingReportingOverflow(entry.size)
+                folderSizes[folder] = overflow ? .max : size
             }
         }
 
-        for r in raws {
-            var path = r.path
-            while path.hasPrefix("./") { path.removeFirst(2) }
-            while path.hasSuffix("/") { path.removeLast() }
-            if path.isEmpty || path.hasPrefix("__MACOSX") { continue }
-            let comps = path.split(separator: "/").map(String.init)
-            var prefix = ""
-            for (i, c) in comps.enumerated() {
-                prefix = prefix.isEmpty ? c : prefix + "/" + c
-                let last = i == comps.count - 1
-                if last { ensure(prefix, isDir: r.isDir, size: r.isDir ? 0 : r.size, date: r.date) }
-                else { ensure(prefix, isDir: true, size: 0, date: nil) }
-            }
-            if !r.isDir { files += 1; unpacked += r.size }
-        }
-
-        // Folder sizes.
-        for r in raws where !r.isDir {
-            var path = r.path
-            while path.hasPrefix("./") { path.removeFirst(2) }
-            let comps = path.split(separator: "/").map(String.init)
-            var prefix = ""
-            for c in comps.dropLast() {
-                prefix = prefix.isEmpty ? c : prefix + "/" + c
-                nodes[prefix]?.size += r.size
+        func children(of path: [String]) -> [ArchiveEntry] {
+            (index.children[path] ?? []).filter { $0.path.first != "__MACOSX" }.sorted {
+                if $0.isDirectory != $1.isDirectory { return $0.isDirectory }
+                return ($0.path.last ?? "").localizedStandardCompare($1.path.last ?? "") == .orderedAscending
             }
         }
 
-        var out: [PreviewEntry] = []
-        var truncated = false
-        func walk(_ parent: String, depth: Int) {
-            let kids = (children[parent] ?? []).sorted { a, b in
-                let da = nodes[a]!.isDir, db = nodes[b]!.isDir
-                if da != db { return da }
-                return a.localizedStandardCompare(b) == .orderedAscending
-            }
-            for k in kids {
-                if out.count >= rowLimit { truncated = true; return }
-                let n = nodes[k]!
-                out.append(PreviewEntry(path: k, name: String(k.split(separator: "/").last ?? ""), isDirectory: n.isDir,
-                                        size: n.size, date: n.date, depth: depth))
-                if n.isDir { walk(k, depth: depth + 1) }
-            }
+        var rows: [PreviewEntry] = []
+        var pending = Array(children(of: []).reversed())
+        while rows.count < rowLimit, let entry = pending.popLast() {
+            guard let name = entry.path.last else { continue }
+            rows.append(PreviewEntry(path: entry.path.joined(separator: "/"), name: name,
+                                     isDirectory: entry.isDirectory, size: entry.isDirectory ? folderSizes[entry.path, default: 0] : entry.size,
+                                     date: entry.modified, depth: entry.path.count - 1))
+            if entry.isDirectory { pending.append(contentsOf: children(of: entry.path).reversed()) }
         }
-        walk("", depth: 0)
-        return Result(entries: out, files: files, unpacked: unpacked, truncated: truncated)
+        return Result(entries: rows, files: files, unpacked: folderSizes[[], default: 0], truncated: !pending.isEmpty)
     }
 }
 
@@ -246,7 +142,9 @@ struct SpacePreviewPanel: View {
         let target = folder
         let archive = isArchive
         if archive {
-            let r = await Task.detached(priority: .userInitiated) { ArchiveListing.list(url) }.value
+            let r = await Task.detached(priority: .userInitiated) { [url, backend = app.archiveBackend] in
+                ArchiveListing.list(url, backend: backend)
+            }.value
             if let r {
                 entries = r.entries; files = r.files; unpacked = r.unpacked; truncated = r.truncated
                 expanded = r.entries.count <= 300 ? Set(r.entries.filter(\.isDirectory).map(\.path)) : []

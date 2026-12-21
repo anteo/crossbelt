@@ -109,6 +109,10 @@ struct FolderPaneHeader: View {
         Divider()
         crumbAction("favorites", in: context)
         crumbAction("saveConnection", in: context)
+        if url.scheme == ArchiveFileSystem.scheme, FileReference(url).path == "/" {
+            Divider()
+            Button(L10n.text("Close Archive")) { app.closeFileSystem(at: url) }
+        }
         if ejectable {
             Divider()
             crumbAction("eject", in: context)
@@ -136,6 +140,11 @@ struct FolderPaneHeader: View {
         } status: {
             if let status {
                 HStack(spacing: 8 * s) {
+                    if pane.currentURL.scheme == ArchiveFileSystem.scheme, !pane.fileSystems.allows(.write, at: pane.currentURL) {
+                        Image(systemName: "lock")
+                            .help(L10n.text("Read-only archive"))
+                            .accessibilityLabel(L10n.text("Read-only archive"))
+                    }
                     Text(status)
                         .help(status)
                         .frame(maxWidth: .infinity, alignment: .leading)

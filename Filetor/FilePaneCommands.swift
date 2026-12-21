@@ -271,6 +271,8 @@ final class FilePaneCommands: NSObject, QLPreviewPanelDataSource, QLPreviewPanel
                     try Task.checkCancellation()
                     let copy = try await app.remoteCopy(for: file)
                     copies[file.url] = copy
+                } catch is CancellationError {
+                    break
                 } catch {
                     if Task.isCancelled { return }
                     lastError = error

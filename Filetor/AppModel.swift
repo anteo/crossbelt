@@ -132,6 +132,7 @@ final class AppModel {
     }
 
     let fileSystems: FileSystems
+    let archiveBackend: any ArchiveBackend
     let groups: [PaneGroup]
     var activeIndex = 0
     var dual = UserDefaults.standard.object(forKey: "startDual") as? Bool ?? true
@@ -381,8 +382,9 @@ final class AppModel {
         refresh()
     }
 
-    init(fileSystems: FileSystems = .shared) {
+    init(fileSystems: FileSystems = .shared, archiveBackend: any ArchiveBackend = ArchiveBackendRouter()) {
         self.fileSystems = fileSystems
+        self.archiveBackend = archiveBackend
         groups = [PaneGroup(fileSystems: fileSystems), PaneGroup(fileSystems: fileSystems)]
         transfers = TransferManager(fileSystems: fileSystems)
         transfers.onShowDetails = { [weak self] in
@@ -576,7 +578,9 @@ final class AppModel {
     @discardableResult
     func closeFileSystem(at root: URL) -> Bool {
         let backingItem = fileSystems.backingItem(for: root)
+        let archive = fileSystems.archiveProvider(for: root)
         guard fileSystems.unregister(root) else { return false }
+        if let archive { Task { await archive.disconnect() } }
         RemoteFileCopies.shared.finish(at: root)
         Self.windows.removeAll { $0.model == nil }
         for window in Self.windows.compactMap(\.model) where window.fileSystems === fileSystems {
@@ -586,6 +590,7 @@ final class AppModel {
     }
 
     private func fileSystemDidClose(at root: URL, backedBy backingItem: URL?) {
+        transfers.archivePasswords.cancel(at: root)
         for job in transfers.jobs where !job.isFinished && job.items.contains(where: {
             FileReference($0.src).root == root || FileReference($0.dstDir).root == root
         }) {
@@ -637,7 +642,7 @@ final class AppModel {
     func openSelection() { openFiles(activeFileSelection, in: active) }
 
     func openFiles(_ urls: Set<URL>, in pane: PaneModel) {
-        pane.open(urls) { item in
+        pane.open(urls, openArchive: { openArchive($0, in: pane) }) { item in
             Task { [weak self] in
                 guard let self else { return }
                 do {
@@ -659,11 +664,16 @@ final class AppModel {
     }
 
     func remoteCopy(for item: FileItem) async throws -> LocalFileWorkspace.ExportedCopy {
-        try await RemoteFileCopies.shared.copy(for: item, using: fileSystems, saved: { [weak self] url in
-            self?.refreshParents(of: [url])
-        }, report: { [weak self] message in
-            self?.alert = message
-        })
+        let archiveTransfers = item.url.scheme == ArchiveFileSystem.scheme ? transfers : nil
+        func copy() async throws -> LocalFileWorkspace.ExportedCopy {
+            try await RemoteFileCopies.shared.copy(for: item, using: fileSystems, archiveTransfers: archiveTransfers,
+                                                   saved: { [weak self] url in self?.refreshParents(of: [url]) },
+                                                   report: { [weak self] message in self?.alert = message })
+        }
+        if let archiveTransfers {
+            return try await archiveTransfers.trackOperation(L10n.format("Extracting %@", "\(item.name)"), operation: copy)
+        }
+        return try await copy()
     }
 
     func openProjectFolder() {
@@ -1075,24 +1085,54 @@ final class AppModel {
         let items = request.items
         pendingDelete = nil
         // Runs in the background and reports progress like a copy.
-        let job = TransferJob(title: items.count == 1 ? L10n.format("Deleting %@", "\(items[0].url.lastPathComponent)") : L10n.format("Deleting %@ items", "\(items.count)"))
+        let title = items.count == 1 ? L10n.format("Deleting %@", "\(items[0].url.lastPathComponent)") : L10n.format("Deleting %@ items", "\(items.count)")
+        let job = TransferJob(title: title, operationItemCount: items.count)
         let worker = Task {
-            var failed: [String] = []
-            var removed: Set<URL> = []
-            for (i, item) in items.enumerated() {
-                guard !job.control.cancelled else { break }
-                job.currentName = item.url.lastPathComponent
-                do {
-                    try await fileSystems.delete(item)
-                    removed.insert(item.url)
-                } catch {
-                    if Task.isCancelled, !(error is PartialTransferError) { break }
-                    failed.append("\(item.url.lastPathComponent): \(error.localizedDescription)")
+            await transfers.withStageUpdates(for: job) {
+                var failed: [String] = []
+                var removed: Set<URL> = []
+                var finished = 0
+                var archiveItems: [URL: [FileMutationItem]] = [:]
+                for item in items where item.url.scheme == ArchiveFileSystem.scheme {
+                    if let root = FileReference(item.url).root { archiveItems[root, default: []].append(item) }
                 }
-                job.fraction = Double(i + 1) / Double(items.count)
+                for item in items {
+                    guard !job.control.cancelled else { break }
+                    let group: [FileMutationItem]
+                    let archive = fileSystems.archiveProvider(for: item.url)
+                    if item.url.scheme == ArchiveFileSystem.scheme, let root = FileReference(item.url).root {
+                        guard let batch = archiveItems.removeValue(forKey: root) else { continue }
+                        group = batch
+                    } else {
+                        group = [item]
+                    }
+                    job.currentName = item.url.lastPathComponent
+                    do {
+                        if let archive {
+                            let report = TransferStageProgress.report
+                            try await TransferStageProgress.$report.withValue({ stage in
+                                let grouped = stage.map {
+                                    TransferStageProgress(title: $0.title, fraction: $0.fraction, itemCount: group.count)
+                                }
+                                report?(grouped)
+                            }) {
+                                try await archive.delete(group)
+                            }
+                        } else {
+                            guard group.count == 1 else { throw CocoaError(.featureUnsupported) }
+                            try await fileSystems.delete(item)
+                        }
+                        removed.formUnion(group.map(\.url))
+                    } catch {
+                        if error is CancellationError || Task.isCancelled && !(error is PartialTransferError) { break }
+                        failed.append(contentsOf: group.map { "\($0.url.lastPathComponent): \(error.localizedDescription)" })
+                    }
+                    finished += group.count
+                    job.fraction = Double(finished) / Double(items.count)
+                }
+                request.updateSelection?(removed)
+                return failed
             }
-            request.updateSelection?(removed)
-            return failed
         }
         job.worker = worker
         transfers.enqueue(job)

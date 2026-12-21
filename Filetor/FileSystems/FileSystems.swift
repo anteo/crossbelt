@@ -116,18 +116,21 @@ nonisolated struct PartialTransferError: LocalizedError {
     var errorDescription: String? { message }
 }
 
-/// Capabilities must be cheap to query from menus. Providers enforce their
-/// actual access rights again during I/O. Directory URLs carry a trailing slash.
-nonisolated protocol FileSystemProvider: Sendable {
-    var root: URL { get }
-    func capabilities(at reference: FileReference) -> Set<FileOperation>
-    func list(_ directory: FileReference, hidden: Bool, unlessUnchanged: Int?) async throws -> FolderListing?
+nonisolated protocol TransferWriter: Sendable {
     func item(_ reference: FileReference) async throws -> FileItem
 
     /// Create a new node exclusively. An existing destination must never be replaced.
     func create(_ target: FileReference, directory: Bool, contentsOf staged: URL?, reportBytes: TransferByteReport?) async throws -> FileMutationItem
     func replacementSnapshot(_ target: FileReference) async throws -> FileMutationItem?
     func replace(_ target: FileMutationItem, contentsOf staged: URL, reportBytes: TransferByteReport?) async throws -> FileMutationItem
+}
+
+/// Capabilities must be cheap to query from menus. Providers enforce their
+/// actual access rights again during I/O. Directory URLs carry a trailing slash.
+nonisolated protocol FileSystemProvider: TransferWriter {
+    var root: URL { get }
+    func capabilities(at reference: FileReference) -> Set<FileOperation>
+    func list(_ directory: FileReference, hidden: Bool, unlessUnchanged: Int?) async throws -> FolderListing?
     func rename(_ pairs: [(URL, String)]) async throws -> FileUndoWork?
     func snapshot(_ reference: FileReference) async throws -> FileMutationItem
     func trash(_ item: FileMutationItem) async throws -> FileMutationItem?
@@ -144,9 +147,6 @@ extension FileSystemProvider {
         throw CocoaError(.featureUnsupported)
     }
     func snapshot(_ reference: FileReference) async throws -> FileMutationItem { throw CocoaError(.featureUnsupported) }
-    func create(_ target: FileReference, directory: Bool, contentsOf staged: URL?) async throws -> FileMutationItem {
-        try await create(target, directory: directory, contentsOf: staged, reportBytes: nil)
-    }
     func create(_ target: FileReference, directory: Bool, contentsOf staged: URL?, reportBytes: TransferByteReport?) async throws -> FileMutationItem {
         throw CocoaError(.featureUnsupported)
     }
@@ -158,6 +158,12 @@ extension FileSystemProvider {
     }
     func export(_ reference: FileReference, to staged: URL, reportBytes: TransferByteReport?) async throws -> FileMutationItem {
         throw CocoaError(.featureUnsupported)
+    }
+}
+
+extension TransferWriter {
+    func create(_ target: FileReference, directory: Bool, contentsOf staged: URL?) async throws -> FileMutationItem {
+        try await create(target, directory: directory, contentsOf: staged, reportBytes: nil)
     }
 }
 
@@ -215,6 +221,14 @@ nonisolated final class FileSystems: @unchecked Sendable {
 
     func backingItem(for url: URL) -> URL? { registration(for: url)?.backingItem }
 
+    func archiveRoot(backedBy item: URL) -> URL? {
+        lock.lock()
+        defer { lock.unlock() }
+        return providers.first { root, registration in
+            root.scheme == ArchiveFileSystem.scheme && registration.backingItem.map(FileReference.init)?.sameLocation(as: item) == true
+        }?.key
+    }
+
     func handles(_ url: URL) -> Bool { provider(for: url) != nil }
 
     func allows(_ operation: FileOperation, at url: URL) -> Bool {
@@ -227,6 +241,7 @@ nonisolated final class FileSystems: @unchecked Sendable {
 
     func canOpen(_ item: FileItem) -> Bool {
         if item.isDirectory { return allows(.list, at: item.url) }
+        if item.url.scheme == ArchiveFileSystem.scheme { return canPreview(item) }
         return item.url.isFileURL ? allows(.read, at: item.url) : remoteEditor(for: item) != nil
     }
 
@@ -237,6 +252,7 @@ nonisolated final class FileSystems: @unchecked Sendable {
     func remoteEditor(for item: FileItem) -> (any RemoteFileEditor)? {
         guard !item.isDirectory, Self.canStage(item), let provider = provider(for: item.url) as? any RemoteFileEditor,
               provider.isConnected else { return nil }
+        if item.url.scheme == ArchiveFileSystem.scheme, !allows(.write, at: item.url) { return nil }
         return provider
     }
 
@@ -359,6 +375,10 @@ nonisolated final class FileSystems: @unchecked Sendable {
         try await require(.delete, at: item.url).delete(item)
     }
 
+    func archiveProvider(for url: URL) -> ArchiveFileSystem? {
+        provider(for: url) as? ArchiveFileSystem
+    }
+
     private func writeTransferTarget(_ target: URL, duplicating: Bool, cancelled: @Sendable () -> Bool,
                                      write: (URL) async throws -> FileMutationItem) async throws -> FileMutationItem {
         var suffix = 2
@@ -425,12 +445,12 @@ nonisolated final class FileSystems: @unchecked Sendable {
         return TransferPlan(url: item.url, size: size, children: keepingCopyPlan ? children : nil)
     }
 
-    private func existingItem(at url: URL, using writer: any FileSystemProvider) async throws -> FileItem? {
+    private func existingItem(at url: URL, using writer: any TransferWriter) async throws -> FileItem? {
         do { return try await writer.item(FileReference(url)) }
         catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile { return nil }
     }
 
-    private func chooseDestination(for item: FileItem, at target: URL, using writer: any FileSystemProvider, duplicating: Bool,
+    private func chooseDestination(for item: FileItem, at target: URL, using writer: any TransferWriter, duplicating: Bool,
                                    resolveConflict: (@Sendable (ConflictInfo) async -> ConflictChoice)?) async throws -> TransferDestination {
         if duplicating { return .create(target, duplicate: true) }
         guard let resolveConflict, let existing = try await existingItem(at: target, using: writer) else {
@@ -468,7 +488,7 @@ nonisolated final class FileSystems: @unchecked Sendable {
         }
     }
 
-    private func publishFile(_ staged: URL, from item: FileItem, destination: TransferDestination, using writer: any FileSystemProvider,
+    private func publishFile(_ staged: URL, from item: FileItem, destination: TransferDestination, using writer: any TransferWriter,
                              resolveConflict: (@Sendable (ConflictInfo) async -> ConflictChoice)?,
                              cancelled: @Sendable () -> Bool, reportBytes: TransferByteReport?) async throws -> URL? {
         var next = destination
@@ -503,14 +523,16 @@ nonisolated final class FileSystems: @unchecked Sendable {
     @concurrent
     @discardableResult
     func transfer(_ source: URL, into directory: URL, move: Bool, progress: FileTransferProgress? = nil,
+                  archiveBatch: ArchiveFileSystem.WriteBatch? = nil,
                   resolveConflict: (@Sendable (ConflictInfo) async -> ConflictChoice)? = nil,
                   cancelled: @Sendable () -> Bool = { false }) async throws -> URL? {
         try await transfer(source, into: directory, move: move, plan: nil, progress: progress,
-                           resolveConflict: resolveConflict, cancelled: cancelled)
+                           archiveBatch: archiveBatch, resolveConflict: resolveConflict, cancelled: cancelled)
     }
 
     @discardableResult
     private func transfer(_ source: URL, into directory: URL, move: Bool, plan: TransferPlan?, progress: FileTransferProgress?,
+                          archiveBatch: ArchiveFileSystem.WriteBatch?,
                           resolveConflict: (@Sendable (ConflictInfo) async -> ConflictChoice)?,
                           cancelled: @Sendable () -> Bool) async throws -> URL? {
         guard !cancelled() else { throw CancellationError() }
@@ -520,8 +542,9 @@ nonisolated final class FileSystems: @unchecked Sendable {
             throw CocoaError(.featureUnsupported)
         }
         guard allowsTransfer([source], to: directory, move: move),
-              let reader = provider(for: source), let writer = provider(for: directory),
+              let reader = provider(for: source), let destinationProvider = provider(for: directory),
               Self.validName(source.lastPathComponent) else { throw CocoaError(.featureUnsupported) }
+        let writer: any TransferWriter = archiveBatch.map { $0 as any TransferWriter } ?? destinationProvider
         let item = try await reader.item(FileReference(source))
         guard item.url == source, item.name == source.lastPathComponent, Self.canStage(item),
               !item.isDirectory || !move,
@@ -552,7 +575,7 @@ nonisolated final class FileSystems: @unchecked Sendable {
                 var merged = false
                 for child in children {
                     if try await transfer(child.url, into: existing, move: false, plan: child, progress: progress,
-                                          resolveConflict: resolveConflict, cancelled: cancelled) != nil {
+                                          archiveBatch: archiveBatch, resolveConflict: resolveConflict, cancelled: cancelled) != nil {
                         merged = true
                     }
                 }
@@ -571,7 +594,7 @@ nonisolated final class FileSystems: @unchecked Sendable {
             do {
                 for child in children {
                     try await transfer(child.url, into: created.url, move: false, plan: child, progress: progress,
-                                       resolveConflict: resolveConflict, cancelled: cancelled)
+                                       archiveBatch: archiveBatch, resolveConflict: resolveConflict, cancelled: cancelled)
                 }
                 if stageLocally {
                     try created.verify()
@@ -583,6 +606,7 @@ nonisolated final class FileSystems: @unchecked Sendable {
                 }
                 return created.url
             } catch {
+                if archiveBatch != nil { throw error }
                 if stageLocally {
                     if let identity = created.identity { workspace.discard(created.url, expected: identity) }
                     throw error
@@ -595,7 +619,8 @@ nonisolated final class FileSystems: @unchecked Sendable {
         let operation = try workspace.beginExport()
         defer { operation.end() }
         let staged = try operation.exportFile()
-        defer { workspace.discard(staged) }
+        let copy = archiveBatch.map { _ in LocalFileWorkspace.ExportedCopy(url: staged, owner: workspace) }
+        defer { if copy == nil { workspace.discard(staged) } }
         let countsRead = !source.isFileURL
         let countsWrite = !directory.isFileURL || source.isFileURL
         let meter = progress.map {
@@ -614,17 +639,23 @@ nonisolated final class FileSystems: @unchecked Sendable {
                                                   resolveConflict: resolveConflict, cancelled: cancelled,
                                                   reportBytes: reportWrite) else { return nil }
         meter?.finish()
-        if move {
-            let path = written.isFileURL ? written.path : written.absoluteString
-            guard !cancelled(), !Task.isCancelled else {
-                throw PartialTransferError(message: L10n.format("Copied to %@. The move stopped before removing the source.", "\(path)"))
-            }
-            do {
-                try await delete(snapshot)
-            } catch {
-                throw PartialTransferError(message: L10n.format("Copied to %@. Source deletion could not be confirmed. %@", "\(path)", "\(error.localizedDescription)"))
-            }
+        if let archiveBatch, let copy {
+            await archiveBatch.retain(copy, moving: move ? snapshot : nil)
+        } else if move {
+            try await completeMove(snapshot, to: written, cancelled: cancelled)
         }
         return written
+    }
+
+    func completeMove(_ source: FileMutationItem, to destination: URL, cancelled: @Sendable () -> Bool) async throws {
+        let path = destination.isFileURL ? destination.path : destination.absoluteString
+        guard !cancelled(), !Task.isCancelled else {
+            throw PartialTransferError(message: L10n.format("Copied to %@. The move stopped before removing the source.", "\(path)"))
+        }
+        do {
+            try await delete(source)
+        } catch {
+            throw PartialTransferError(message: L10n.format("Copied to %@. Source deletion could not be confirmed. %@", "\(path)", "\(error.localizedDescription)"))
+        }
     }
 }

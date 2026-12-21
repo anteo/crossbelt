@@ -13,6 +13,9 @@
   },
   "packages": [
     {
+      "kind": "local",
+      "path": "Libraries/ArchiveXAD",
+    }, {
       "kind": "remote",
       "repository": "https://github.com/apple/swift-nio.git",
       "version": {
@@ -95,6 +98,10 @@
       ],
       "package-product-members": [
         {
+          "package": "ArchiveXAD",
+          "product-name": "ArchiveXADBridge",
+          "build-phase": { "build-phase": "frameworks" },
+        }, {
           "package": "Citadel",
           "product-name": "Citadel",
           "build-phase": { "build-phase": "frameworks" },
@@ -265,6 +272,7 @@
     "STRING_CATALOG_GENERATE_SYMBOLS": "YES",
     "SWIFT_ACTIVE_COMPILATION_CONDITIONS[config=Debug]": "DEBUG $(inherited)",
     "SWIFT_COMPILATION_MODE[config=Release]": "wholemodule",
+    "SWIFT_INCLUDE_PATHS": "$(inherited) $(SRCROOT)/Libraries/CLibArchive",
     "SWIFT_OPTIMIZATION_LEVEL[config=Debug]": "-Onone",
     "TVOS_DEPLOYMENT_TARGET": "27.2",
     "WATCHOS_DEPLOYMENT_TARGET": "27.2",
