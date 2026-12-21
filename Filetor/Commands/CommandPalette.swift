@@ -8,8 +8,6 @@ struct CommandPalette: View {
     @FocusState private var focused: Bool
     @AppStorage("textSize") private var textSize = 1
     @AppStorage("aiProvider") private var aiProvider = 0
-    @State private var appeared = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var s: CGFloat { UIScale.value(textSize) }
 
@@ -59,10 +57,7 @@ struct CommandPalette: View {
 
     var body: some View {
         let list = results
-        ZStack(alignment: .top) {
-            Color.black.opacity(0.16)
-                .ignoresSafeArea()
-                .onTapGesture { app.dismissFileOverlay(\.showPalette) }
+        FileCommandPanel(close: { app.dismissFileOverlay(\.showPalette) }) {
             VStack(spacing: 0) {
                 HStack(spacing: 10) {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
@@ -101,32 +96,14 @@ struct CommandPalette: View {
                     }
                 }
                 Divider()
-                HStack(spacing: 18) {
-                    Text(L10n.text("↑ ↓ to move"))
-                    Text(L10n.text("Return to run"))
-                    Text(L10n.text("Esc to close"))
-                    Spacer(minLength: 0)
-                }
-                .font(.system(size: 12 * s))
-                .foregroundStyle(Color.primary.opacity(0.5))
-                .padding(.horizontal, 18)
-                .frame(height: 36 * s)
-                .background(Color.primary.opacity(0.03))
+                FileCommandHints(scale: s)
             }
-            .frame(width: 560 * s)
-            .background(Color(nsColor: .windowBackgroundColor), in: RoundedRectangle(cornerRadius: 14))
-            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color.primary.opacity(0.12)))
-            .clipShape(RoundedRectangle(cornerRadius: 14))
-            .shadow(color: .black.opacity(0.3), radius: 24, y: 10)
-            .scaleEffect(reduceMotion || appeared ? 1 : 0.97, anchor: .top)
-            .padding(.top, 92)
         }
         .onAppear {
             // Let the menu key equivalent finish dispatching before focusing the new field.
             DispatchQueue.main.async {
                 if app.showPalette { focused = true }
             }
-            withAnimation(.easeOut(duration: 0.16)) { appeared = true }
         }
     }
 
@@ -158,6 +135,51 @@ struct CommandPalette: View {
         .background(RoundedRectangle(cornerRadius: 8).fill(selected ? selectionColor : .clear))
         .padding(.horizontal, 8)
         .contentShape(Rectangle())
+    }
+}
+
+struct FileCommandPanel<Content: View>: View {
+    let close: () -> Void
+    @ViewBuilder let content: () -> Content
+    @AppStorage("textSize") private var textSize = 1
+    @State private var appeared = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            Color.black.opacity(0.16)
+                .ignoresSafeArea()
+                .onTapGesture(perform: close)
+            content()
+                .frame(width: 560 * UIScale.value(textSize))
+                .background(Color(nsColor: .windowBackgroundColor), in: RoundedRectangle(cornerRadius: 14))
+                .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color.primary.opacity(0.12)).allowsHitTesting(false))
+                .clipShape(RoundedRectangle(cornerRadius: 14))
+                .shadow(color: .black.opacity(0.3), radius: 24, y: 10)
+                .scaleEffect(reduceMotion || appeared ? 1 : 0.97, anchor: .top)
+                .padding(.top, 92)
+        }
+        .onAppear {
+            withAnimation(.easeOut(duration: 0.16)) { appeared = true }
+        }
+    }
+}
+
+struct FileCommandHints: View {
+    let scale: CGFloat
+
+    var body: some View {
+        HStack(spacing: 18) {
+            Text(L10n.text("↑ ↓ to move"))
+            Text(L10n.text("Return to run"))
+            Text(L10n.text("Esc to close"))
+            Spacer(minLength: 0)
+        }
+        .font(.system(size: 12 * scale))
+        .foregroundStyle(Color.primary.opacity(0.5))
+        .padding(.horizontal, 18)
+        .frame(height: 36 * scale)
+        .background(Color.primary.opacity(0.03))
     }
 }
 

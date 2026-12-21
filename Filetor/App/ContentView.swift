@@ -101,9 +101,11 @@ struct ContentView: View {
                 if app.showTransfers { TransfersOverlay(app: app).transition(.opacity) }
                 if app.showPalette { CommandPalette(app: app).transition(.opacity) }
                 if app.showGoTo { GoToFolderPopup(app: app).id(app.goToSession).transition(.opacity) }
+                if app.showQuickSelect { QuickSelectPopup(app: app, pane: pane).transition(.opacity) }
             }
             .animation(app.showPalette ? .easeOut(duration: 0.16) : .easeIn(duration: 0.10), value: app.showPalette)
             .animation(app.showGoTo ? .easeOut(duration: 0.16) : .easeIn(duration: 0.10), value: app.showGoTo)
+            .animation(app.showQuickSelect ? .easeOut(duration: 0.16) : .easeIn(duration: 0.10), value: app.showQuickSelect)
         }
         .onAppear {
             Self.applyAppearance(appearance)

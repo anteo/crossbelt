@@ -96,6 +96,12 @@ Press **⌘F** to focus the toolbar search field. Type a name to filter the acti
 - **Recent Searches** recalls named queries with their filters and scope. Use **Save** in Search Options to add a reusable search to the sidebar, or start with **+** beside **Searches** to choose a folder and build a search from scratch.
 - Press **Return** to focus the results. By default, **Esc** clears the search when the text field has focus and stops a running search from the results pane. **⌘↑** exits the results and returns to the folder.
 
+### Quick Select
+
+Press **⌘S** to select files and folders in the active pane. With an empty field, choose **Select All** or **Deselect All**. Type part of a name or a wildcard pattern such as `*.zip` to preview matches, then choose **Select Matches**, **Add to Selection** or **Remove from Selection**. Use **↑** and **↓** to choose a command and **Return** to run it.
+
+The **Actions** palette (**⌘K**) also offers **Select Files**, **Select Folders** and **Invert Selection**.
+
 ### AI Search
 
 AI Search is optional and off by default. In **Settings → AI Search**, choose a local model through [Ollama](https://ollama.com) or an OpenAI-compatible provider. Type a request such as “PDFs larger than 5 MB” or “images from last month” and click the sparkles. The model fills in the same filters available in Search Options, and Filetor+ runs the search.

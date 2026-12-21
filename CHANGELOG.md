@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Features
+
+- Press **⌘S** to open **Quick Select** in the active pane. Select or deselect everything, or preview files and folders by name or wildcard pattern and replace, extend or narrow the current selection.
+
 ## 1.3.0
 
 ### Features

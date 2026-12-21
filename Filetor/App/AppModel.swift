@@ -148,6 +148,7 @@ final class AppModel {
     var showCustomize = false
     var showSettings = false
     var showWhatsNew = false
+    var showQuickSelect = false
     /// Page to open when Settings is shown from somewhere else (nil = the last one).
     var settingsPage: SettingsPage?
     var showShortcuts = false
@@ -158,9 +159,22 @@ final class AppModel {
         guard let directory = active.fileDirectory, fileSystems.allows(.list, at: directory) else { return }
         showPalette = false
         showGoTo = false
+        showQuickSelect = false
         showSearchOptions = false
         filterFocusRequest += 1
     }
+
+    func toggleQuickSelect() {
+        if showQuickSelect {
+            dismissFileOverlay(\.showQuickSelect)
+            return
+        }
+        showPalette = false
+        showGoTo = false
+        showSearchOptions = false
+        showQuickSelect = true
+    }
+
     var showGoTo = false {
         didSet { if showGoTo != oldValue { goToSession = UUID() } }
     }
@@ -196,6 +210,7 @@ final class AppModel {
 
     func openGoTo() {
         showPalette = false
+        showQuickSelect = false
         showSearchOptions = false
         goToPrefill = nil
         showGoTo = true
@@ -205,6 +220,7 @@ final class AppModel {
     /// Opens Go to with an SMB address prefix.
     func openConnect() {
         showPalette = false
+        showQuickSelect = false
         showSearchOptions = false
         goToPrefill = "smb://"
         showGoTo = true
@@ -214,6 +230,7 @@ final class AppModel {
 
     func toggleCommandPalette(dropStackSelection: [URL]?) {
         if !showPalette { paletteDropStackSelection = dropStackSelection }
+        showQuickSelect = false
         showSearchOptions = false
         showPalette.toggle()
     }
@@ -543,7 +560,7 @@ final class AppModel {
     }
 
     func canFocusContent(of pane: PaneModel) -> Bool {
-        active === pane && !showGoTo && !showPalette && !showTransfers && !showSettings
+        active === pane && !showGoTo && !showPalette && !showTransfers && !showSettings && !showQuickSelect
     }
 
     func handlePaneFocusShortcut(_ event: NSEvent, from pane: PaneModel, isEditing: Bool = false) -> Bool {

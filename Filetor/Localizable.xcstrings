@@ -664,6 +664,39 @@
         }
       }
     },
+    "Select Files" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Выделить файлы"
+          }
+        }
+      }
+    },
+    "Select Folders" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Выделить папки"
+          }
+        }
+      }
+    },
+    "Select Matches" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Выделить совпадения"
+          }
+        }
+      }
+    },
     "Selected Files" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -1508,6 +1541,59 @@
         }
       }
     },
+    "%lld matches" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld match"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld matches"
+                }
+              }
+            }
+          }
+        },
+        "ru" : {
+          "variations" : {
+            "plural" : {
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld совпадения"
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld совпадений"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld совпадение"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld совпадений"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "%lld items failed" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -2151,6 +2237,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Добавить в Избранное"
+          }
+        }
+      }
+    },
+    "Add to Selection" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Добавить к выделению"
           }
         }
       }
@@ -4267,6 +4364,17 @@
         }
       }
     },
+    "Deselect All" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Снять выделение"
+          }
+        }
+      }
+    },
     "Design" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -5945,6 +6053,17 @@
         }
       }
     },
+    "Invert Selection" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Инвертировать выделение"
+          }
+        }
+      }
+    },
     "Keep Both" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -6781,6 +6900,17 @@
         }
       }
     },
+    "Name or mask, e.g. *.zip" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Имя или маска, например *.zip"
+          }
+        }
+      }
+    },
     "Network" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -6986,6 +7116,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Подходящих команд нет"
+          }
+        }
+      }
+    },
+    "No matching items" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Нет совпадений"
           }
         }
       }
@@ -8002,6 +8143,28 @@
         }
       }
     },
+    "Quick Select" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Быстрое выделение"
+          }
+        }
+      }
+    },
+    "Quick Select…" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Быстрое выделение…"
+          }
+        }
+      }
+    },
     "Recent" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -8207,6 +8370,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Убрать из истории поиска"
+          }
+        }
+      }
+    },
+    "Remove from Selection" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Убрать из выделения"
           }
         }
       }

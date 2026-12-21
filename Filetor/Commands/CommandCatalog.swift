@@ -286,6 +286,15 @@ struct AppCommand: Identifiable {
             else if let responder = c.responder ?? c.pane.previewCommands { responder.selectFiles() }
             else { c.pane.selection = Set(c.pane.visibleFiles(ordered: false).map(\.url)) }
         }),
+        .init(id: "quickSelect", title: L10n.text("Quick Select…"), section: .files,
+              shortcuts: [.init("s", nonLatinKeyCode: 1)], menu: .edit, requirement: .fileDirectory,
+              run: { $0.app.toggleQuickSelect() }),
+        .init(id: "selectFiles", title: L10n.text("Select Files"), section: .files, requirement: .fileDirectory,
+              run: { $0.pane.applyQuickSelection(.replace, to: $0.pane.visibleFiles(ordered: false).filter { !$0.expandable }) }),
+        .init(id: "selectFolders", title: L10n.text("Select Folders"), section: .files, requirement: .fileDirectory,
+              run: { $0.pane.applyQuickSelection(.replace, to: $0.pane.visibleFiles(ordered: false).filter(\.expandable)) }),
+        .init(id: "invertSelection", title: L10n.text("Invert Selection"), section: .files, requirement: .fileDirectory,
+              run: { $0.pane.applyQuickSelection(.invert, to: $0.pane.visibleFiles(ordered: false)) }),
         .init(id: "copyToClipboard", title: L10n.text("Copy"), section: .files,
               shortcuts: [.init("c", scope: .pane, nonLatinKeyCode: 8)],
               isEnabled: { $0.pane.fileSystems.allowsTransfer(Array($0.urls), to: nil, move: false, knownItems: $0.items) }, run: {
@@ -432,9 +441,11 @@ struct AppCommand: Identifiable {
         .init(id: "closeOverlay", title: L10n.text("Close Overlay"), section: .window, shortcuts: [.init(.escape, [], scope: .window)],
               inPalette: false, inShortcuts: false, isEnabled: {
                   let app = $0.app
-                  return app.showTransfers || app.showPalette || app.showGoTo || app.showShortcuts || app.showSearchOptions
+                  return app.showTransfers || app.showPalette || app.showGoTo || app.showQuickSelect
+                      || app.showShortcuts || app.showSearchOptions
               }, run: { c in
-            if c.app.showTransfers { c.app.showTransfers = false }
+            if c.app.showQuickSelect { c.app.dismissFileOverlay(\.showQuickSelect) }
+            else if c.app.showTransfers { c.app.showTransfers = false }
             else if c.app.showPalette { c.app.dismissFileOverlay(\.showPalette) }
             else if c.app.showGoTo { c.app.dismissFileOverlay(\.showGoTo) }
             else if c.app.showSearchOptions { c.app.dismissFileOverlay(\.showSearchOptions) }
