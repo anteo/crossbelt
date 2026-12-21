@@ -7,7 +7,6 @@ import re
 import subprocess
 import xml.etree.ElementTree as ET
 from email.utils import formatdate
-from html import escape
 from pathlib import Path
 from urllib.parse import quote
 
@@ -145,7 +144,7 @@ def write_appcast(info, title, tag, notes):
     ET.SubElement(item, "title").text = title
     ET.SubElement(item, "link").text = f"{GITHUB}/releases/tag/{tag}"
     ET.SubElement(item, "pubDate").text = formatdate(usegmt=True)
-    ET.SubElement(item, "description").text = f'<div style="white-space: pre-wrap">{escape(notes)}</div>'
+    ET.SubElement(item, "description", {f"{{{SPARKLE_NS}}}format": "markdown"}).text = notes
     ET.SubElement(item, f"{{{SPARKLE_NS}}}version").text = info["CFBundleVersion"]
     ET.SubElement(item, f"{{{SPARKLE_NS}}}shortVersionString").text = info["CFBundleShortVersionString"]
     if minimum_system_version := info.get("LSMinimumSystemVersion"):
