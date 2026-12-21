@@ -2,11 +2,22 @@
 
 ## Unreleased
 
-### Archives
+### Features
+
+#### Archives
 
 - Browse ZIP, TAR (including gzip, bzip2 and xz), 7z and RAR archives directly in a pane. Open individual files or copy them out, including from archives on SFTP and S3. Older solid RAR archives are supported.
 - Add, replace or delete entries in writable local ZIP and TAR archives. Save editor changes back into the archive. Filetor+ rewrites each archive once per batch and shows progress in **Transfers**.
 - Read password-protected ZIP, 7z and RAR archives. Filetor+ prompts for a password when opening an encrypted listing or accessing an encrypted file, with the option to retry or cancel.
+
+#### File management
+
+- Use **Create Link** in the file context menu to make Finder aliases or symbolic links for selected files and folders in the current or opposite pane. Filetor+ selects the new links in the destination.
+- Enable the **Permissions**, **Owner** and **Group** columns from the file list header. The columns support sorting for local and SFTP files. Permissions appear in symbolic and octal form, and SFTP shows numeric owner and group IDs.
+
+### Bug fixes
+
+- Finder aliases and symbolic links to folders now open in the current Filetor+ pane.
 
 ## 1.2.0
 
