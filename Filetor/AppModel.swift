@@ -723,7 +723,15 @@ final class AppModel {
         guard !urls.isEmpty, urls.allSatisfy(\.isFileURL),
               let destination = linkDestination(from: source, inOtherPane: inOtherPane),
               let directory = destination.fileWriteDirectory else { return }
-        let select = transferSelection(to: directory, in: destination)
+        let sourceFocus = source.contentFocusRequest
+        let sourceLocation = source.navigationGeneration
+        let sourceSelection = source.selection
+        let select = transferSelection(to: directory, in: destination, didSelect: { [weak self, weak source, weak destination] in
+            guard inOtherPane, let self, let source, let destination, self.active === source,
+                  source.contentFocusRequest == sourceFocus, source.navigationGeneration == sourceLocation,
+                  source.selection == sourceSelection else { return }
+            self.focusContent(of: destination)
+        })
         Task { [weak self] in
             var created: [FileMutationItem] = []
             do {
@@ -1204,7 +1212,7 @@ final class AppModel {
         transfers.start(items: items, move: move, selectResults: transferSelection(to: dir, in: destinationPane ?? active))
     }
 
-    private func transferSelection(to directory: URL, in preferredPane: PaneModel) -> (([URL]) -> Void)? {
+    private func transferSelection(to directory: URL, in preferredPane: PaneModel, didSelect: (() -> Void)? = nil) -> (([URL]) -> Void)? {
         let destination = FileReference(directory)
         let showingDestination = groups.prefix(dual ? 2 : 1).filter {
             $0.current.fileWriteDirectory.map { destination.sameLocation(as: $0) } ?? false
@@ -1212,7 +1220,7 @@ final class AppModel {
         guard let group = showingDestination.first(where: { $0.current === preferredPane }) ?? showingDestination.first else { return nil }
         let pane = group.current
         let revision = group.tabSelectionRevision
-        return pane.selectionAfterTransfer(to: directory) { [weak self, weak group, weak pane] in
+        return pane.selectionAfterTransfer(to: directory, didSelect: didSelect) { [weak self, weak group, weak pane] in
             guard let self, let group, let pane, group.tabSelectionRevision == revision, group.current === pane else { return false }
             return self.groups.prefix(self.dual ? 2 : 1).contains { $0 === group }
         }

@@ -129,6 +129,52 @@ func waitForPane(_ condition: () -> Bool) async throws -> Bool {
 }
 
 @Suite @MainActor struct LinkCommandTests {
+    private final class ContextMenuTable: PaneTableView {
+        override var clickedRow: Int { 0 }
+    }
+
+    @Test func openingTheLeftFileMenuMovesKeyboardFocusFromTheRightPane() async throws {
+        let app = AppModel()
+        app.dual = true
+        app.activeIndex = 1
+        let left = app.groups[0].current
+        let right = app.groups[1].current
+        left.viewMode = 0
+        let items = ["one", "two"].map { FileItem(reference: FileReference(URL(filePath: "/test/\($0)")), isDirectory: false) }
+        let view = FileTableView(pane: left, app: app, navigationGeneration: left.navigationGeneration,
+                                 items: items, selection: [], renameRequest: nil, folderToReveal: nil,
+                                 selectionColor: nil, sortOrder: left.sortOrder, nameLeadingInset: 0, scale: 1,
+                                 striped: false, compact: false, iconSize: 17, showExtensions: true,
+                                 previews: false, themed: false, tint: FolderTint("multi"), loading: [])
+        let coordinator = view.makeCoordinator()
+        let frame = NSRect(x: 0, y: 0, width: 400, height: 180)
+        let table = ContextMenuTable(frame: frame)
+        let rightTable = PaneTableView(frame: frame)
+        coordinator.items = items
+        coordinator.table = table
+        table.dataSource = coordinator
+        table.delegate = coordinator
+        table.allowsMultipleSelection = true
+        table.addPaneColumn("name", title: "Name", width: 180, minWidth: 140)
+        table.reloadData()
+        table.selectRowIndexes([0, 1], byExtendingSelection: false)
+
+        let window = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSStackView(views: [table.makePaneScrollView(), rightTable.makePaneScrollView()])
+        defer { window.close() }
+        table.paneFocus.update(app: app, pane: left, view: table)
+        rightTable.paneFocus.update(app: app, pane: right, view: rightTable)
+        try #require(window.makeFirstResponder(rightTable))
+
+        coordinator.menuNeedsUpdate(NSMenu())
+        table.paneFocus.update(app: app, pane: left, view: table)
+
+        #expect(app.active === left)
+        #expect(left.selection == Set(items.map(\.url)))
+        #expect(try await waitForPane { window.firstResponder === table })
+    }
+
     @Test(arguments: ["makeAliasHere", "makeAliasInOtherPane", "makeSymlinkHere", "makeSymlinkInOtherPane"], [0, 1])
     func linkCommandsCreateAndSelectTheRequestedLink(_ id: String, _ sourceIndex: Int) async throws {
         let root = try temporaryDirectory()
@@ -152,6 +198,8 @@ func waitForPane(_ condition: () -> Bool) async throws -> Bool {
         let inOtherPane = id.hasSuffix("InOtherPane")
         let destinationIndex = inOtherPane ? 1 - sourceIndex : sourceIndex
         let destination = panes[destinationIndex]
+        app.activeIndex = destinationIndex
+        let initialDestinationFocus = destination.contentFocusRequest
         let folder = directories[destinationIndex]
         let stem = inOtherPane ? "report" : (isAlias ? "report alias" : "report link")
         let preferred = folder.appending(path: "\(stem).txt")
@@ -175,7 +223,8 @@ func waitForPane(_ condition: () -> Bool) async throws -> Bool {
         let link = try #require(destination.items.first { $0.reference.sameLocation(as: expected) })
         #expect(destination.selection == [link.url])
         #expect(app.renameRequest(in: destination) == nil)
-        #expect(app.active === sourcePane)
+        #expect(app.active === destination)
+        #expect(destination.contentFocusRequest == initialDestinationFocus + (inOtherPane ? 1 : 0))
         if inOtherPane { #expect(sourcePane.selection == [source]) }
         let properties = try expected.resourceValues(forKeys: [.isAliasFileKey, .isSymbolicLinkKey])
         #expect(properties.isSymbolicLink == !isAlias)

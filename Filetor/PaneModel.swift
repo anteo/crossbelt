@@ -30,6 +30,7 @@ final class PaneModel: Identifiable {
         let directory: FileReference
         let isCurrent: () -> Bool
         var paths: Set<String>
+        var didSelect: ((Set<String>) -> Void)? = nil
     }
     @ObservationIgnored private var transferSelection: TransferSelection?
     var selection: Set<URL> {
@@ -639,7 +640,8 @@ final class PaneModel: Identifiable {
         }
     }
 
-    func selectionAfterTransfer(to directory: URL, whileVisible: @escaping () -> Bool) -> (([URL]) -> Void)? {
+    func selectionAfterTransfer(to directory: URL, didSelect: (() -> Void)? = nil,
+                                whileVisible: @escaping () -> Bool) -> (([URL]) -> Void)? {
         let destination = FileReference(directory)
         guard let fileWriteDirectory, destination.sameLocation(as: fileWriteDirectory) else { return nil }
         let revision = selectionRevision
@@ -664,6 +666,11 @@ final class PaneModel: Identifiable {
                 self.transferSelection?.paths.formUnion(paths)
             } else {
                 self.transferSelection = TransferSelection(directory: destination, isCurrent: isCurrent, paths: paths)
+            }
+            if let didSelect {
+                self.transferSelection?.didSelect = { selectedPaths in
+                    if !selectedPaths.isDisjoint(with: paths) { didSelect() }
+                }
             }
         }
     }
@@ -1146,6 +1153,7 @@ final class PaneModel: Identifiable {
         enclosingFolderSelection = first.url
         if viewMode == 1 { iconSelectionCursor.reset(to: first.url) }
         if viewMode == 2 { columns.selectionCursor.reset(to: first.url) }
+        pending.didSelect?(Set(results.map { $0.reference.path }))
     }
 
     /// Shows a folder that was read in the background, keeping the selection and the calculated folder sizes.

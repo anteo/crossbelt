@@ -917,9 +917,7 @@ struct FileTableView: NSViewRepresentable {
                 }
                 return
             }
-            // A right-click does not pass the tap gesture that makes a pane active, so make this pane the active one
-            // here: the menu commands (New Folder, Rename, Compress …) act on the active pane.
-            parent.app.activate(parent.pane)
+            parent.app.focusContent(of: parent.pane)
             let row = table.clickedRow
             if row >= 0, row < items.count, !table.selectedRowIndexes.contains(row) {
                 table.selectRowIndexes([row], byExtendingSelection: false)
