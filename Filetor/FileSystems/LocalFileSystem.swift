@@ -64,7 +64,28 @@ nonisolated struct LocalFileSystem: FileSystemProvider {
     static let rootURL = URL(filePath: "/", directoryHint: .isDirectory)
     var root: URL { Self.rootURL }
     var searchFeatures: FileSearchFeatures { .indexed }
+    var synchronizationFeatures: SynchronizationFeatures { [.nativeTransfers, .directoryScan, .suggestDateOnlyUpdates] }
     private static let operations = Set(FileOperation.allCases)
+
+    func nativeURL(at reference: FileReference) -> URL? { reference.url.isFileURL ? reference.url : nil }
+
+    func synchronizationIdentity(at reference: FileReference) -> SyncFolderIdentity? {
+        nativeURL(at: reference).flatMap(SyncFolderIdentity.forVolume)
+    }
+
+    @concurrent
+    func scanForComparison(_ directory: FileReference, scope: FolderScanScope) async throws -> FolderAnalysis.ComparisonListing? {
+        guard scope.includesSubfolders else {
+            return FolderAnalysis.ComparisonListing(files: try FolderAnalysis.scan(directory.url, scope: scope))
+        }
+        var folders: Set<String> = []
+        let files = try FolderAnalysis.scan(directory.url, scope: scope) { folders.insert($0) }
+        return FolderAnalysis.ComparisonListing(files: files, folders: folders)
+    }
+
+    func isComparableFile(_ item: FileItem) throws -> Bool {
+        try item.url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true
+    }
 
     @MainActor
     func search(_ query: SavedSearch, at directory: FileReference, using fileSystems: FileSystems,

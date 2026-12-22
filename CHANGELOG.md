@@ -6,6 +6,8 @@
 
 - Press **⌘S** to open **Quick Select** in the active pane. Select or deselect everything, or preview files and folders by name or wildcard pattern and replace, extend or narrow the current selection.
 - Search SFTP and S3 folders by name, file type, extension, size or modification date. Combine filters and optionally include subfolders. These searches use metadata and can run with an empty name field. Unreadable folders stay visible with a warning.
+- Compare and synchronize folders across local disks, mounted shares, SFTP and S3. Review differences as a folder tree, choose actions for individual files or entire branches, and see the total size by direction.
+- Synchronization history tracks previously synchronized copies and remembers manual Skip and copy choices. In **Both ways**, review conflicting edits and choose whether to restore a removed file or move its remaining local copy to Trash.
 
 ## 1.3.0
 

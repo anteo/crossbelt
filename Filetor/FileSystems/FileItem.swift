@@ -57,6 +57,7 @@ nonisolated struct FileItem: Identifiable, Hashable, Sendable {
     let added: Date
     let lastOpened: Date
     let access: FileAccessMetadata?
+    let providerVersion: String?
     /// Finder tag names (standard colour tags and named tags).
     var tags: [String]
 
@@ -82,7 +83,7 @@ nonisolated struct FileItem: Identifiable, Hashable, Sendable {
     init(reference: FileReference, isDirectory: Bool, isPackage: Bool = false, isLink: Bool = false,
          size: Int64 = 0, modified: Date = .distantPast, kind: String = "", created: Date = .distantPast,
          added: Date = .distantPast, lastOpened: Date = .distantPast, tags: [String] = [], access: FileAccessMetadata? = nil,
-         hasKnownSize: Bool = true) {
+         providerVersion: String? = nil, hasKnownSize: Bool = true) {
         self.reference = reference
         self.name = reference.url.lastPathComponent
         self.isDirectory = isDirectory
@@ -97,6 +98,7 @@ nonisolated struct FileItem: Identifiable, Hashable, Sendable {
         self.lastOpened = lastOpened
         self.tags = tags
         self.access = access
+        self.providerVersion = providerVersion
     }
 }
 

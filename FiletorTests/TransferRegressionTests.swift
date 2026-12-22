@@ -128,6 +128,26 @@ private actor GatedUploadProvider: FileSystemProvider {
     #expect(try Data(contentsOf: destination.appending(path: "document")) == Data(repeating: 1, count: 8))
 }
 
+@Test func cancellingAReviewedCopyDuringExportLeavesNoDestinationFolder() async throws {
+    let started = AsyncStream<Void>.makeStream()
+    let release = AsyncStream<Void>.makeStream()
+    defer { release.continuation.finish() }
+    let source = GatedExportProvider(started: started.continuation, release: release.stream)
+    let destination = MemoryProvider("cancel-reviewed-destination")
+    let systems = FileSystems(additional: [source, destination])
+    let plan = ReviewedFileCopy(source: source.root.appending(path: "document"),
+                                sourceMetadata: .init(size: 8, modified: .distantPast, providerVersion: nil),
+                                destination: destination.root.appending(path: "Projects/document"),
+                                destinationRoot: destination.root, destinationMetadata: nil)
+    let worker = Task { try await systems.transferReviewedCopy(plan) }
+    for await _ in started.stream {}
+    worker.cancel()
+    release.continuation.finish()
+    await #expect(throws: CancellationError.self) { try await worker.value }
+    let listing = try await systems.list(destination.root, hidden: true)
+    #expect(listing?.items.isEmpty == true)
+}
+
 @Test(arguments: [false, true])
 @MainActor func completedDuplicateRespectsTheDestinationSelection(selectionChanged: Bool) async throws {
     let folder = try temporaryDirectory()

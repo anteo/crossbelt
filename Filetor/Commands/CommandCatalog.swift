@@ -494,7 +494,7 @@ struct AppCommand: Identifiable {
         .init(id: "dupes", title: L10n.text("Find Duplicates…"), section: .tools, menu: .tools, group: 1,
               requirement: .localDirectory, run: { $0.app.findDuplicates() }),
         .init(id: "compare", title: L10n.text("Compare Folders…"), section: .tools, menu: .tools, group: 1,
-              requirement: .localDirectories, run: { $0.app.compareFolders() }),
+              requirement: .comparisonDirectories, run: { $0.app.compareFolders() }),
         .init(id: "touch", title: L10n.text("Touch"), section: .files, toolbar: .init("touch", "clock"),
               requirement: .localSelection, run: { $0.app.touch($0.urls) }),
         .init(id: "airdrop", title: L10n.text("AirDrop"), section: .files, toolbar: .init("airdrop", "airplayaudio"),

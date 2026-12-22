@@ -9,6 +9,7 @@ nonisolated final class S3FileSystem: RemoteFileEditor, Sendable {
     private let region: String
     private let basePrefix: String
     private let pathStyle: Bool
+    private let synchronizationNamespace: [String]
     private let credentials: ConnectionSecrets
     private let session: URLSession
 
@@ -30,6 +31,8 @@ nonisolated final class S3FileSystem: RemoteFileEditor, Sendable {
         let prefix = connection.prefix.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         basePrefix = prefix.isEmpty ? "" : prefix + "/"
         pathStyle = connection.pathStyle
+        synchronizationNamespace = ["s3", (connection.url ?? endpoint).absoluteString, connection.bucket, connection.region,
+                                    connection.prefix, connection.pathStyle ? "path" : "virtual"]
         self.credentials = credentials
         configuration.urlCredentialStorage = nil
         configuration.httpCookieStorage = nil
@@ -39,6 +42,10 @@ nonisolated final class S3FileSystem: RemoteFileEditor, Sendable {
 
     var isConnected: Bool { true }
     func disconnect() async { session.invalidateAndCancel() }
+
+    func synchronizationIdentity(at reference: FileReference) -> SyncFolderIdentity? {
+        FileReference.relativePath(of: reference.url, under: root).map { SyncFolderIdentity(synchronizationNamespace + $0) }
+    }
 
     func capabilities(at reference: FileReference) -> Set<FileOperation> {
         if reference.sameLocation(as: root) { return [.list, .listTree, .read, .write, .createFile, .createDirectory, .copy] }
@@ -96,7 +103,7 @@ nonisolated final class S3FileSystem: RemoteFileEditor, Sendable {
                 guard SavedConnection.validSegment(name), hidden || !name.hasPrefix(".") else { continue }
                 let child = directory.url.appending(path: name, directoryHint: .notDirectory)
                 items.append(FileItem(reference: FileReference(child), isDirectory: false,
-                                      size: value.size ?? 0, modified: Self.date(value.modified),
+                                      size: value.size ?? 0, modified: Self.date(value.modified), providerVersion: value.etag,
                                       hasKnownSize: value.size != nil))
             }
         }
@@ -120,7 +127,8 @@ nonisolated final class S3FileSystem: RemoteFileEditor, Sendable {
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
         let modified = headers.value(forHTTPHeaderField: "Last-Modified").flatMap(formatter.date(from:)) ?? .distantPast
-        return FileItem(reference: reference, isDirectory: false, size: size, modified: modified)
+        return FileItem(reference: reference, isDirectory: false, size: size, modified: modified,
+                        providerVersion: headers.value(forHTTPHeaderField: "ETag"))
     }
 
     func create(_ target: FileReference, directory: Bool, contentsOf staged: URL?, reportBytes: TransferByteReport?) async throws -> FileMutationItem {

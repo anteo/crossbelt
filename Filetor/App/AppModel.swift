@@ -133,6 +133,7 @@ final class AppModel {
 
     let fileSystems: FileSystems
     let archiveBackend: any ArchiveBackend
+    let syncHistory: SyncHistory
     let groups: [PaneGroup]
     var activeIndex = 0
     var dual = UserDefaults.standard.object(forKey: "startDual") as? Bool ?? true
@@ -400,9 +401,11 @@ final class AppModel {
         refresh()
     }
 
-    init(fileSystems: FileSystems = .shared, archiveBackend: any ArchiveBackend = ArchiveBackendRouter()) {
+    init(fileSystems: FileSystems = .shared, archiveBackend: any ArchiveBackend = ArchiveBackendRouter(),
+         syncHistory: SyncHistory = .shared) {
         self.fileSystems = fileSystems
         self.archiveBackend = archiveBackend
+        self.syncHistory = syncHistory
         groups = [PaneGroup(fileSystems: fileSystems), PaneGroup(fileSystems: fileSystems)]
         transfers = TransferManager(fileSystems: fileSystems)
         transfers.onShowDetails = { [weak self] in
@@ -494,15 +497,10 @@ final class AppModel {
     var active: PaneModel { activeGroup.current }
     var activeFileSelection: Set<URL> { Set(active.selectedFiles(ordered: false).map(\.url)) }
 
-    var filePaneDirectories: (left: URL, right: URL)? {
+    var comparisonDirectories: (left: URL, right: URL)? {
         guard dual, let left = groups[0].current.fileDirectory,
-              let right = groups[1].current.fileDirectory else { return nil }
-        return (left, right)
-    }
-
-    var localSyncDirectories: (left: URL, right: URL)? {
-        guard dual, let left = groups[0].current.fileWriteDirectory, let right = groups[1].current.fileWriteDirectory,
-              left.isFileURL, right.isFileURL else { return nil }
+              let right = groups[1].current.fileDirectory,
+              fileSystems.allows(.listTree, at: left), fileSystems.allows(.listTree, at: right) else { return nil }
         return (left, right)
     }
 
@@ -945,7 +943,7 @@ final class AppModel {
     }
 
     func enqueueTrash(_ urls: Set<URL>, in pane: PaneModel? = nil,
-                      verifiedItem: (@Sendable (URL) throws -> FileMutationItem)? = nil,
+                      verifiedItem: (@Sendable (URL) async throws -> FileMutationItem)? = nil,
                       completion: ((Set<URL>) -> Void)? = nil) {
         let updateSelection = pane?.selectionAfterRemoving(urls)
         // Off the main thread: on a network disk trashItem can take a while before it fails, which showed the spinning wheel.
@@ -977,7 +975,7 @@ final class AppModel {
             let result = await Task.detached(priority: .userInitiated) { [fileSystems] in
                 await Self.trashAll(urls, using: fileSystems, control: control) { url in
                     guard let orphan = byURL[url] else { throw CocoaError(.fileReadNoSuchFile) }
-                    try orphan.verify()
+                    try await orphan.verify(using: fileSystems)
                     return orphan.item
                 }
             }.value
@@ -992,7 +990,7 @@ final class AppModel {
     }
 
     nonisolated private static func trashAll(_ urls: Set<URL>, using fileSystems: FileSystems, control: TransferControl,
-                                             verifiedItem: (@Sendable (URL) throws -> FileMutationItem)? = nil) async
+                                             verifiedItem: (@Sendable (URL) async throws -> FileMutationItem)? = nil) async
         -> (failed: [String], noTrash: [FileMutationItem], moved: [(original: URL, trashed: URL, identity: FileObjectIdentity?)], removed: Set<URL>) {
         var failed: [String] = []
         var noTrash: [FileMutationItem] = []
@@ -1003,7 +1001,7 @@ final class AppModel {
             let original: FileMutationItem
             do {
                 if let verifiedItem {
-                    original = try verifiedItem(url)
+                    original = try await verifiedItem(url)
                 } else {
                     original = try await fileSystems.snapshot(url, for: .trash)
                 }

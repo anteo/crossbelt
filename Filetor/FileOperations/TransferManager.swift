@@ -31,6 +31,7 @@ final class TransferJob: Identifiable {
     var wasCancelled = false
     @ObservationIgnored var conflict: ConflictChoice?
     @ObservationIgnored var items: [(src: URL, dstDir: URL)] = []
+    @ObservationIgnored var reviewedCopies: [URL: ReviewedFileCopy] = [:]
     @ObservationIgnored var worker: Task<[String], Never>?
     @ObservationIgnored var selectResults: (([URL]) -> Void)?
 
@@ -141,6 +142,7 @@ final class TransferManager {
     }
 
     func start(items: [(src: URL, dstDir: URL)], move: Bool, conflict: ConflictChoice? = nil, batch: UUID? = nil,
+               reviewedCopies: [URL: ReviewedFileCopy] = [:],
                selectResults: (([URL]) -> Void)? = nil) {
         guard !items.isEmpty else { return }
         let verb = move ? L10n.text("Moving") : L10n.text("Copying")
@@ -151,6 +153,7 @@ final class TransferManager {
         job.move = move
         job.conflict = conflict
         job.items = items
+        job.reviewedCopies = reviewedCopies
         job.selectResults = selectResults
         enqueue(job, opensDetails: true)
 
@@ -161,7 +164,9 @@ final class TransferManager {
         let pairs = items
         let portable = pairs.contains { !$0.src.isFileURL || !$0.dstDir.isFileURL }
         let worker = Task.detached(priority: .userInitiated) { [archivePasswords] in
-            await ArchivePasswords.$prompts.withValue(archivePasswords) { await engine.run(items: pairs) }
+            await ArchivePasswords.$prompts.withValue(archivePasswords) {
+                await engine.run(items: pairs, reviewedCopies: reviewedCopies)
+            }
         }
         job.worker = worker
 
@@ -282,7 +287,10 @@ final class TransferManager {
         guard !again.isEmpty else { return }
         job.files.removeAll { retryIDs.contains($0.id) }
         if job.failedFiles.isEmpty { dismiss(job) }
-        start(items: again, move: job.move, conflict: job.conflict, selectResults: job.selectResults)
+        let reviewed = Dictionary(uniqueKeysWithValues: Set(again.map(\.src)).compactMap { source in
+            job.reviewedCopies[source].map { (source, $0) }
+        })
+        start(items: again, move: job.move, conflict: job.conflict, reviewedCopies: reviewed, selectResults: job.selectResults)
     }
 
     private func askUser(_ info: ConflictInfo, for job: TransferJob) async -> ConflictAnswer {

@@ -34,11 +34,13 @@ nonisolated final class SFTPFileSystem: RemoteFileEditor, @unchecked Sendable {
     private let ssh: SSHClient
     private let sftp: SFTPClient
     private let base: String
+    private let synchronizationAddress: String
 
-    private init(ssh: SSHClient, sftp: SFTPClient, base: String) {
+    private init(ssh: SSHClient, sftp: SFTPClient, base: String, address: String) {
         self.ssh = ssh
         self.sftp = sftp
         self.base = base
+        synchronizationAddress = address
     }
 
     @concurrent
@@ -103,7 +105,7 @@ nonisolated final class SFTPFileSystem: RemoteFileEditor, @unchecked Sendable {
                                            reason: L10n.text("Expected a directory"), port: port)
             }
             ConnectionDiagnostic.event(.sftp, L10n.text("Connected"), port: port)
-            return SFTPFileSystem(ssh: ssh, sftp: sftp, base: base)
+            return SFTPFileSystem(ssh: ssh, sftp: sftp, base: base, address: (connection.url ?? address).absoluteString)
         } catch {
             try? await ssh.close()
             try Task.checkCancellation()
@@ -233,6 +235,15 @@ nonisolated final class SFTPFileSystem: RemoteFileEditor, @unchecked Sendable {
     var isConnected: Bool { sftp.isActive }
     func disconnect() async { try? await ssh.close() }
 
+    func synchronizationIdentity(at reference: FileReference) -> SyncFolderIdentity? {
+        FileReference.relativePath(of: reference.url, under: root).map { SyncFolderIdentity(["sftp", synchronizationAddress] + $0) }
+    }
+
+    func confirmsPublishedVersion(_ written: FileMutationItem, of item: FileItem) async throws -> Bool {
+        guard let confirmed = written.version, !confirmed.isEmpty else { return false }
+        return try await replacementSnapshot(item.reference)?.version == confirmed
+    }
+
     func capabilities(at reference: FileReference) -> Set<FileOperation> {
         if reference.sameLocation(as: root) { return [.list, .listTree, .read, .write, .createFile, .createDirectory, .copy] }
         if reference.url.hasDirectoryPath { return [.list, .listTree, .read, .write, .createFile, .createDirectory, .copy, .rename, .delete] }
@@ -275,12 +286,14 @@ nonisolated final class SFTPFileSystem: RemoteFileEditor, @unchecked Sendable {
         let destination = try path(target)
         do {
             let parent = try await checkedPath(FileReference(target.parentDirectory))
+            var version = ""
             if directory {
                 try await sftp.createDirectory(atPath: destination)
             } else if let staged {
                 let temporary = (parent as NSString).appendingPathComponent(".filetor-\(UUID().uuidString).part")
                 do {
                     try await upload(staged, to: temporary, reportBytes: reportBytes)
+                    version = (try? Self.version(of: await sftp.getAttributes(at: temporary))) ?? ""
                     try Task.checkCancellation()
                     // Standard SFTP rename rejects an existing destination.
                     try await sftp.rename(at: temporary, to: destination)
@@ -292,7 +305,7 @@ nonisolated final class SFTPFileSystem: RemoteFileEditor, @unchecked Sendable {
                 let handle = try await sftp.openFile(filePath: destination, flags: [.write, .create, .forceCreate])
                 try await handle.close()
             }
-            return FileMutationItem(url: target.url, version: "")
+            return FileMutationItem(url: target.url, version: version)
         } catch {
             if !(error is CancellationError), (try? await sftp.getAttributes(at: destination)) != nil {
                 throw CocoaError(.fileWriteFileExists)
@@ -458,7 +471,7 @@ nonisolated final class SFTPFileSystem: RemoteFileEditor, @unchecked Sendable {
             } else {
                 let current = try await sftp.getAttributes(at: location)
                 guard try Self.version(of: current) == metadata else { throw changed }
-                uploadedVersion = ""
+                uploadedVersion = (try? Self.version(of: await sftp.getAttributes(at: updated))) ?? ""
             }
             _ = try await checkedPath(reference)
             try Task.checkCancellation()

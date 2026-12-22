@@ -227,7 +227,7 @@ nonisolated final class TransferEngine: @unchecked Sendable {
     }
 
     /// Returns a list of human readable failures (empty when everything went fine).
-    func run(items: [(src: URL, dstDir: URL)]) async -> [String] {
+    func run(items: [(src: URL, dstDir: URL)], reviewedCopies: [URL: ReviewedFileCopy] = [:]) async -> [String] {
         var failures: [String] = []
         let sizes = items.map { $0.src.isFileURL && $0.dstDir.isFileURL ? size(of: $0.src) : 0 }
         control.setFiles(items.enumerated().map {
@@ -255,7 +255,24 @@ nonisolated final class TransferEngine: @unchecked Sendable {
                     throw CocoaError(.featureUnsupported)
                 }
                 let destination: URL?
-                if item.src.isFileURL && item.dstDir.isFileURL {
+                if let reviewed = reviewedCopies[item.src] {
+                    control.setName(item.src.lastPathComponent)
+                    if item.src.isFileURL && item.dstDir.isFileURL {
+                        try fileSystems.verifyLocalReviewedCopy(reviewed)
+                        destination = try await process(item.src, into: item.dstDir)
+                        if let destination, destination == reviewed.destination {
+                            let verified = records.last.flatMap { $0.src == item.src && $0.dst == destination ? $0.copiedFileVersion : nil }
+                            await fileSystems.recordReviewedCopy(reviewed, written: FileMutationItem(destination),
+                                                                 checksumURL: destination, verified: verified) { [control] in
+                                control.cancelled
+                            }
+                        }
+                    } else {
+                        destination = try await fileSystems.transferReviewedCopy(reviewed, progress: fileProgress) { [control] in
+                            control.cancelled
+                        }
+                    }
+                } else if item.src.isFileURL && item.dstDir.isFileURL {
                     destination = try await process(item.src, into: item.dstDir)
                 } else {
                     control.setName(item.src.lastPathComponent)
@@ -272,7 +289,8 @@ nonisolated final class TransferEngine: @unchecked Sendable {
             } catch {
                 let message = friendly(error)
                 failures.append("\(item.src.lastPathComponent): \(message)")
-                control.finish(i, .failed, message: message, failureCanRetry: !(error is PartialTransferError))
+                control.finish(i, .failed, message: message,
+                               failureCanRetry: !(error is PartialTransferError) && !(error is ReviewedCopyConflict))
             }
         }
         control.cancelRemaining()

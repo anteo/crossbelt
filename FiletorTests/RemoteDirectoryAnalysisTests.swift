@@ -75,6 +75,42 @@ struct RemoteDirectoryAnalysisTests {
         #expect(await provider.exportCount == 0)
     }
 
+    @Test func comparisonReportsBothSidesWithoutClassifyingUnseenFilesAsMissing() async throws {
+        let left = MemoryProvider("compare-left-incomplete", unreadable: ["/Private"])
+        let right = MemoryProvider("compare-right-incomplete", unreadable: ["/Finance/Payroll"])
+        let systems = FileSystems(additional: [left, right])
+        await left.seed("Private")
+        await left.seed("Finance")
+        await left.seed("Finance/Payroll")
+        await left.seed("Finance/Payroll/statement.txt", data: Data())
+        await left.seed("left.txt", data: Data())
+        await right.seed("Private")
+        await right.seed("Private/budget.txt", data: Data())
+        await right.seed("Private Archive")
+        await right.seed("Private Archive/report.txt", data: Data())
+        await right.seed("Finance")
+        await right.seed("Finance/Payroll")
+        await right.seed("right.txt", data: Data())
+
+        let result = try await FolderAnalysis.compare(left.root, right.root, scope: FolderScanScope(), using: systems)
+        let warnings = result.rows.filter(\.isUnreadableFolder)
+        #expect(Set(warnings.map(\.rel)) == ["Private", "Finance/Payroll"])
+        #expect(warnings.first { $0.rel == "Private" }?.leftReadError != nil)
+        #expect(warnings.first { $0.rel == "Private" }?.rightReadError == nil)
+        #expect(warnings.first { $0.rel == "Finance/Payroll" }?.rightReadError != nil)
+        #expect(Set(result.rows.filter { !$0.isUnreadableFolder }.map(\.rel)) == ["left.txt", "right.txt", "Private Archive/report.txt"])
+    }
+
+    @Test func comparisonReportsAnUnreadableRootAsAnError() async {
+        let provider = MemoryProvider("compare-unreadable-root", unreadable: ["/"])
+        let other = MemoryProvider("compare-readable-root")
+        let systems = FileSystems(additional: [provider, other])
+        let error = await #expect(throws: DirectoryWalkError.self) {
+            try await FolderAnalysis.compare(provider.root, other.root, scope: FolderScanScope(), using: systems)
+        }
+        #expect(error?.directory == provider.root)
+    }
+
     @Test @MainActor func warningsAreExcludedFromFileActions() async {
         let provider = MemoryProvider("search-actions")
         let app = AppModel(fileSystems: FileSystems(additional: [provider]))
@@ -102,5 +138,39 @@ struct RemoteDirectoryAnalysisTests {
             }
         }
         await #expect(throws: CancellationError.self) { try await walk.value }
+    }
+
+    @Test func comparesLocalAndRemoteFilesByRelativePathSizeAndDate() async throws {
+        let provider = MemoryProvider("compare-remote", permissions: [.list, .listTree])
+        let systems = FileSystems(additional: [provider])
+        let local = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: local) }
+        let date = Date(timeIntervalSince1970: 1_700_000_000)
+        let folder = local.appending(path: "Projects", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        await provider.seed("Projects")
+
+        for name in ["same.txt", "size.txt", "date.txt", "local.txt"] {
+            let file = folder.appending(path: name)
+            try Data([0]).write(to: file)
+            try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: file.path)
+        }
+        await provider.seed("Projects/same.txt", data: Data([0]), modified: date)
+        await provider.seed("Projects/size.txt", data: Data([0, 0]), modified: date)
+        await provider.seed("Projects/date.txt", data: Data([0]), modified: date.addingTimeInterval(60))
+        let remoteOnly = await provider.seed("Projects/remote.txt", data: Data(), modified: date)
+        await provider.seed(".internal.txt", data: Data(), modified: date)
+
+        let result = try await FolderAnalysis.compare(local, provider.root, scope: FolderScanScope(), using: systems)
+        #expect(result.same == 1)
+        #expect(Set(result.rows.map(\.rel)) == ["Projects/size.txt", "Projects/date.txt", "Projects/local.txt", "Projects/remote.txt"])
+        #expect(result.rows.first { $0.rel == "Projects/remote.txt" }?.right?.url == remoteOnly)
+        #expect(result.rows.allSatisfy { $0.orphan == nil })
+
+        let shallow = try await FolderAnalysis.compare(provider.root, local,
+            scope: FolderScanScope(includesSubfolders: false, includesHidden: true), using: systems)
+        #expect(shallow.rows.map(\.rel) == [".internal.txt"])
+        #expect(shallow.same == 0)
+        #expect(await provider.exportCount == 0)
     }
 }

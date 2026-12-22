@@ -4,6 +4,49 @@ import Testing
 @testable import Filetor
 
 struct S3FileSystemTests {
+    @Test func synchronizationIdentityIsStableAcrossConnectionsAndIncludesTheFolder() throws {
+        let host = "identity.s3.example.invalid"
+        let first = try makeS3Provider(host: host)
+        let next = try makeS3Provider(host: host)
+        let systems = FileSystems(additional: [first, next])
+        let a = first.root.appending(path: "Projects", directoryHint: .isDirectory)
+        let b = next.root.appending(path: "Projects", directoryHint: .isDirectory)
+        let original = try #require(systems.synchronizationIdentity(at: a))
+        #expect(original == systems.synchronizationIdentity(at: b))
+        #expect(original != systems.synchronizationIdentity(at: next.root))
+        #expect(first.root != next.root)
+    }
+
+    @Test func reviewedS3ReplacementChecksETagAndPublishesWithIfMatch() async throws {
+        let host = "reviewed-copy.s3.example.invalid"
+        let provider = try makeS3Provider(host: host)
+        let systems = FileSystems(additional: [provider])
+        let temporary = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: temporary) }
+        let data = Data("edited".utf8)
+        let source = temporary.appending(path: "changed.txt")
+        try data.write(to: source)
+        let item = try await systems.item(at: source)
+        let destination = provider.root.appending(path: "changed.txt")
+        let metadata = ReviewedFileCopy.Metadata(size: item.size, modified: item.modified, providerVersion: nil)
+
+        func plan(version: String) -> ReviewedFileCopy {
+            ReviewedFileCopy(source: source, sourceMetadata: metadata, destination: destination, destinationRoot: provider.root,
+                             destinationMetadata: .init(size: 8, modified: Date(timeIntervalSince1970: 1_700_000_000.4),
+                                                        providerVersion: version))
+        }
+
+        await #expect(throws: ReviewedCopyConflict.self) {
+            try await systems.transferReviewedCopy(plan(version: S3StubProtocol.originalETag))
+        }
+        #expect(S3StubProtocol.log.requests(for: host).allSatisfy { $0.httpMethod == "HEAD" })
+        let result = try await systems.transferReviewedCopy(plan(version: S3StubProtocol.editedETag))
+        #expect(result == destination)
+        let writes = S3StubProtocol.log.requests(for: host).filter { $0.httpMethod == "PUT" }
+        #expect(writes.count == 1)
+        #expect(writes.first?.value(forHTTPHeaderField: "If-Match") == S3StubProtocol.editedETag)
+    }
+
     @Test func recursiveSearchListsPrefixesWithoutDownloadingObjects() async throws {
         let host = "recursive.s3.example.invalid"
         let provider = try makeS3Provider(host: host)
@@ -231,6 +274,11 @@ private final class S3StubProtocol: URLProtocol, @unchecked Sendable {
         var body = Data()
         switch request.httpMethod {
         case "HEAD":
+            if host == "reviewed-copy.s3.example.invalid" {
+                headers["ETag"] = serverETag
+                headers["Content-Length"] = "8"
+                headers["Last-Modified"] = "Tue, 14 Nov 2023 22:13:20 GMT"
+            }
             if url.lastPathComponent == "unverified.txt" { headers.removeValue(forKey: "ETag") }
             if ["new+ name.txt", "copy-error.txt"].contains(url.lastPathComponent) { status = 404 }
         case "GET":

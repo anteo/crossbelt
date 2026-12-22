@@ -11,6 +11,7 @@ actor MemoryProvider: FileSystemProvider {
     let unreadable: Set<String>
     let failWrites: Bool
     let failDeletes: Bool
+    let writtenModificationDate: Date?
     private var files: [URL: Data] = [:]
     private var directories: Set<URL> = []
     private var links: Set<URL> = []
@@ -20,13 +21,15 @@ actor MemoryProvider: FileSystemProvider {
     private(set) var exportCount = 0
 
     init(_ host: String, permissions: Set<FileOperation> = Set(FileOperation.allCases),
-         blocked: Set<String> = [], unreadable: Set<String> = [], failWrites: Bool = false, failDeletes: Bool = false) {
+         blocked: Set<String> = [], unreadable: Set<String> = [], failWrites: Bool = false, failDeletes: Bool = false,
+         writtenModificationDate: Date? = nil) {
         root = URL(string: "memory://\(host)/")!
         self.permissions = permissions
         self.blocked = blocked
         self.unreadable = unreadable
         self.failWrites = failWrites
         self.failDeletes = failDeletes
+        self.writtenModificationDate = writtenModificationDate
         directories.insert(root)
     }
 
@@ -91,6 +94,7 @@ actor MemoryProvider: FileSystemProvider {
         guard files[target.url] != nil, target.version == String(revision) else { throw CocoaError(.fileWriteUnknown) }
         let data = try Data(contentsOf: staged)
         files[target.url] = data
+        if let writtenModificationDate { modifiedDates[target.url] = writtenModificationDate }
         revision += 1
         reportBytes?(Int64(data.count))
         return FileMutationItem(url: target.url, version: String(revision))
@@ -104,6 +108,7 @@ actor MemoryProvider: FileSystemProvider {
         else {
             let data = try staged.map { try Data(contentsOf: $0) } ?? Data()
             files[url] = data
+            if let writtenModificationDate { modifiedDates[url] = writtenModificationDate }
             reportBytes?(Int64(data.count))
         }
         revision += 1

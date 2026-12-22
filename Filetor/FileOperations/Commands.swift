@@ -9,11 +9,21 @@ nonisolated struct FolderScanScope: Equatable, Sendable {
 }
 
 nonisolated enum FolderAnalysis {
-    struct Entry { let url: URL; let size: Int64; let date: Date }
+    struct Entry {
+        let url: URL
+        let size: Int64
+        let date: Date
+        var providerVersion: String? = nil
+        var copyMetadata: ReviewedFileCopy.Metadata {
+            ReviewedFileCopy.Metadata(size: size, modified: date, providerVersion: providerVersion)
+        }
+    }
 
-    static func scan(_ root: URL, scope: FolderScanScope, tolerateErrors: Bool = false) throws -> [String: Entry] {
+    static func scan(_ root: URL, scope: FolderScanScope, tolerateErrors: Bool = false,
+                     onFolder: ((String) -> Void)? = nil) throws -> [String: Entry] {
         var entries: [String: Entry] = [:]
-        let keys: Set<URLResourceKey> = [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey]
+        var keys: Set<URLResourceKey> = [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey]
+        if onFolder != nil { keys.insert(.isDirectoryKey) }
         var options: FileManager.DirectoryEnumerationOptions = [.skipsPackageDescendants]
         if !scope.includesHidden { options.insert(.skipsHiddenFiles) }
         if !scope.includesSubfolders { options.insert(.skipsSubdirectoryDescendants) }
@@ -29,10 +39,15 @@ nonisolated enum FolderAnalysis {
             try Task.checkCancellation()
             do {
                 let values = try url.resourceValues(forKeys: keys)
-                guard values.isRegularFile == true else { continue }
+                guard values.isRegularFile == true || values.isDirectory == true else { continue }
                 let path = url.standardizedFileURL.path
                 guard path.hasPrefix(prefix) else { continue }
-                entries[String(path.dropFirst(prefix.count))] = Entry(
+                let relativePath = String(path.dropFirst(prefix.count))
+                if values.isDirectory == true {
+                    onFolder?(relativePath)
+                    continue
+                }
+                entries[relativePath] = Entry(
                     url: url, size: Int64(values.fileSize ?? 0), date: values.contentModificationDate ?? .distantPast
                 )
             } catch {
@@ -105,19 +120,23 @@ nonisolated struct SyncOrphan: Sendable {
     let date: Date
     let missingCounterpart: URL
 
-    func verify() throws {
+    func verify(using fileSystems: FileSystems) async throws {
+        do {
+            if let native = fileSystems.nativeURL(at: missingCounterpart) {
+                _ = try native.resourceValues(forKeys: [.isRegularFileKey])
+            } else {
+                _ = try await fileSystems.item(at: missingCounterpart)
+            }
+            throw changedSinceComparison
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+            // The other side is still missing.
+        }
         try item.verify()
         let current = try URL(fileURLWithPath: item.url.path).resourceValues(
             forKeys: [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey]
         )
         guard current.isRegularFile == true, current.fileSize.map(Int64.init) == size,
               current.contentModificationDate == date else { throw changedSinceComparison }
-        do {
-            _ = try missingCounterpart.resourceValues(forKeys: [.isRegularFileKey])
-        } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
-            return
-        }
-        throw changedSinceComparison
     }
 
     private var changedSinceComparison: NSError {
@@ -128,37 +147,172 @@ nonisolated struct SyncOrphan: Sendable {
 }
 
 nonisolated struct SyncRow: Identifiable, Sendable {
+    enum HistoryChange: Equatable, Sendable {
+        case modifiedOnLeft, modifiedOnRight, deleted, conflict
+
+        var reviewMessage: String? {
+            switch self {
+            case .deleted: L10n.text("One copy was removed since the last synchronization.")
+            case .conflict: L10n.text("Both copies changed since the last synchronization.")
+            case .modifiedOnLeft, .modifiedOnRight: nil
+            }
+        }
+    }
+
     let rel: String
     let left: FolderAnalysis.Entry?
     let right: FolderAnalysis.Entry?
+    var leftReadError: DirectoryWalkError? = nil
+    var rightReadError: DirectoryWalkError? = nil
     var orphan: SyncOrphan? = nil
     var action: SyncAction = .skip
-    var id: String { rel }
+    var historyChange: HistoryChange? = nil
+    var isUnreadableFolder: Bool { leftReadError != nil || rightReadError != nil }
+    var id: String { isUnreadableFolder ? rel + "/" : rel }
+}
+
+nonisolated struct SyncPlanSummary {
+    struct Amount {
+        private(set) var count = 0
+        private(set) var bytes: Int64 = 0
+
+        mutating func add(_ size: Int64?) {
+            count += 1
+            let (total, overflow) = bytes.addingReportingOverflow(max(0, size ?? 0))
+            bytes = overflow ? .max : total
+        }
+
+        var sizeSuffix: String {
+            guard count > 0 else { return "" }
+            return " (\(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)))"
+        }
+    }
+
+    private(set) var toRight = Amount()
+    private(set) var toLeft = Amount()
+    private(set) var trash = Amount()
+    private(set) var skipped = 0
+    private(set) var unreadable = 0
+
+    var hasActions: Bool { toRight.count + toLeft.count + trash.count > 0 }
+
+    init(_ rows: [SyncRow]) {
+        for row in rows {
+            if row.isUnreadableFolder {
+                unreadable += 1
+                continue
+            }
+            switch row.action {
+            case .toRight: toRight.add(row.left?.size)
+            case .toLeft: toLeft.add(row.right?.size)
+            case .trash: trash.add((row.left ?? row.right)?.size)
+            case .skip: skipped += 1
+            }
+        }
+    }
 }
 
 nonisolated extension FolderAnalysis {
+    struct Comparison: Sendable {
+        var rows: [SyncRow]
+        var same: Int
+        var leftFolders: Set<String>
+        var rightFolders: Set<String>
+        var newMatches: [String: SyncHistory.Record]
+    }
+
+    struct ComparisonListing: Sendable {
+        var files: [String: Entry] = [:]
+        var readErrors: [String: DirectoryWalkError] = [:]
+        var folders: Set<String> = []
+    }
+
+    private static func hasUnreadableParent(_ path: String, among unreadablePaths: Set<String>) -> Bool {
+        guard !unreadablePaths.isEmpty else { return false }
+        var prefix = path[...]
+        while let separator = prefix.lastIndex(of: "/") {
+            prefix = prefix[..<separator]
+            if unreadablePaths.contains(String(prefix)) { return true }
+        }
+        return false
+    }
+
     @concurrent
-    static func compare(_ leftRoot: URL, _ rightRoot: URL, scope: FolderScanScope) async throws -> (rows: [SyncRow], same: Int) {
-        let left = try scan(leftRoot, scope: scope)
-        let right = try scan(rightRoot, scope: scope)
+    static func compare(_ leftRoot: URL, _ rightRoot: URL, scope: FolderScanScope,
+                        using fileSystems: FileSystems, pair: SyncFolderPair? = nil,
+                        history: SyncHistory? = nil) async throws -> Comparison {
+        let previous: [String: SyncHistory.Record]
+        if let pair, let history { previous = try await history.records(for: pair) }
+        else { previous = [:] }
+        let features = fileSystems.synchronizationFeatures(at: leftRoot).intersection(fileSystems.synchronizationFeatures(at: rightRoot))
+        let preferScan = features.contains(.directoryScan)
+        let left = try await fileSystems.comparisonListing(at: leftRoot, scope: scope, preferScan: preferScan)
+        let right = try await fileSystems.comparisonListing(at: rightRoot, scope: scope, preferScan: preferScan)
+        let unreadable = Set(left.readErrors.keys).union(right.readErrors.keys)
         var same = 0
-        var rows: [SyncRow] = []
-        for rel in Set(left.keys).union(right.keys) {
+        var newMatches: [String: SyncHistory.Record] = [:]
+        var rows = unreadable.map {
+            SyncRow(rel: $0, left: nil, right: nil, leftReadError: left.readErrors[$0], rightReadError: right.readErrors[$0])
+        }
+        for rel in Set(left.files.keys).union(right.files.keys) {
             try Task.checkCancellation()
-            let l = left[rel], r = right[rel]
-            if let l, let r, l.size == r.size, abs(l.date.timeIntervalSince(r.date)) <= 2 {
+            guard !hasUnreadableParent(rel, among: unreadable) else { continue }
+            let l = left.files[rel], r = right.files[rel]
+            let change: SyncRow.HistoryChange?
+            if let pair, let stored = previous[rel] {
+                change = try historyChange(left: l, right: r, pair: pair, stored: stored)
+                if change == nil {
+                    same += 1
+                    continue
+                }
+            } else if let l, let r, l.size == r.size, abs(l.date.timeIntervalSince(r.date)) <= 2,
+                      preferScan || (l.date != .distantPast && r.date != .distantPast) {
+                if let pair, l.date != .distantPast, r.date != .distantPast {
+                    newMatches[rel] = pair.record(left: l.copyMetadata, right: r.copyMetadata)
+                }
                 same += 1
                 continue
+            } else {
+                change = nil
             }
-            var row = SyncRow(rel: rel, left: l, right: r)
-            if let entry = l ?? r, l == nil || r == nil {
+            var row = SyncRow(rel: rel, left: l, right: r, historyChange: change)
+            if features.contains(.nativeTransfers) || change == .deleted, let entry = l ?? r, l == nil || r == nil,
+               fileSystems.allows(.trash, at: entry.url), let native = fileSystems.nativeURL(at: entry.url),
+               let item = try? FileMutationItem(exporting: native) {
                 let otherRoot = l == nil ? leftRoot : rightRoot
-                row.orphan = SyncOrphan(item: FileMutationItem(entry.url), size: entry.size, date: entry.date,
-                                       missingCounterpart: otherRoot.appending(path: rel))
+                row.orphan = SyncOrphan(item: item, size: entry.size, date: entry.date,
+                                       missingCounterpart: otherRoot.appending(path: rel, directoryHint: .notDirectory))
             }
             rows.append(row)
         }
-        return (rows.sorted { $0.rel.localizedStandardCompare($1.rel) == .orderedAscending }, same)
+        return Comparison(rows: rows.sorted { $0.id.localizedStandardCompare($1.id) == .orderedAscending },
+                          same: same, leftFolders: left.folders, rightFolders: right.folders, newMatches: newMatches)
+    }
+
+    private static func historyChange(left: Entry?, right: Entry?, pair: SyncFolderPair,
+                                      stored: SyncHistory.Record) throws -> SyncRow.HistoryChange? {
+        guard let left, let right else { return .deleted }
+        let saved = pair.sides(of: stored)
+        let leftMatches = try saved.left.matchesHistory(left.copyMetadata)
+            || matchesChecksum(left, on: pair.left, saved: saved.left, checksum: stored.checksum)
+        let rightMatches = try saved.right.matchesHistory(right.copyMetadata)
+            || matchesChecksum(right, on: pair.right, saved: saved.right, checksum: stored.checksum)
+        switch (leftMatches, rightMatches) {
+        case (true, true): return nil
+        case (false, false): return .conflict
+        case (false, true): return .modifiedOnLeft
+        case (true, false): return .modifiedOnRight
+        }
+    }
+
+    private static func matchesChecksum(_ entry: Entry, on folder: SyncFolderIdentity,
+                                        saved: ReviewedFileCopy.Metadata, checksum: Data?) throws -> Bool {
+        guard folder.isLocal, let checksum, entry.size == saved.size else { return false }
+        let version = try? CopiedFileVersion(at: entry.url, cancelled: { Task.isCancelled })
+        try Task.checkCancellation()
+        guard let version, version.checksum == checksum else { return false }
+        let current = FileItem(url: URL(fileURLWithPath: entry.url.path), access: nil)
+        return entry.copyMetadata.matches(current) && (try? CopiedFileVersion.metadata(at: entry.url)) == version.metadata
     }
 }
 
@@ -167,7 +321,18 @@ final class SyncSession {
     let leftRoot: URL
     let rightRoot: URL
     let canSynchronize: Bool
+    let synchronizationFeatures: SynchronizationFeatures
+    var usesNativeTransfers: Bool { synchronizationFeatures.contains(.nativeTransfers) }
+    let historyPair: SyncFolderPair?
+    private let fileSystems: FileSystems
     private let foldersOverlap: Bool
+    var savedActions: [SyncHistory.ChoiceKey: SyncAction] = [:]
+    // A nil value explicitly clears the saved choice for that key.
+    private var draftActions: [SyncHistory.ChoiceKey: SyncAction?] = [:]
+    private var draftTrash: Set<String> = []
+    var actionChanges: [SyncHistory.ChoiceKey: SyncAction?] {
+        draftActions.filter { savedActions[$0.key] != $0.value }
+    }
     var scope = FolderScanScope()
     var direction = SyncDirection.both {
         didSet {
@@ -178,35 +343,65 @@ final class SyncSession {
     var updatesFiles = true
     var trashOrphans = false
     var rows: [SyncRow] = []
+    var leftFolders: Set<String> = []
+    var rightFolders: Set<String> = []
     var same = 0
+    var newMatches: [String: SyncHistory.Record] = [:]
+    var savingHistory = false
     var loadedScope: FolderScanScope?
     var error: String?
     var loading: Bool { loadedScope != scope }
-    var canTrashOrphans: Bool { canSynchronize && direction != .both && !foldersOverlap }
+    var canTrashOrphans: Bool { usesNativeTransfers && canSynchronize && direction != .both && !foldersOverlap }
 
-    init(left: URL, right: URL, canSynchronize: Bool) {
+    init(left: URL, right: URL, canSynchronize: Bool, fileSystems: FileSystems, historyPair: SyncFolderPair? = nil) {
         leftRoot = left
         rightRoot = right
         self.canSynchronize = canSynchronize
-        let l = left.resolvingSymlinksInPath().pathComponents
-        let r = right.resolvingSymlinksInPath().pathComponents
-        foldersOverlap = l.starts(with: r) || r.starts(with: l)
+        self.fileSystems = fileSystems
+        self.historyPair = historyPair
+        synchronizationFeatures = fileSystems.synchronizationFeatures(at: left).intersection(fileSystems.synchronizationFeatures(at: right))
+        if canSynchronize, let leftPath = fileSystems.nativeURL(at: left), let rightPath = fileSystems.nativeURL(at: right) {
+            let l = leftPath.resolvingSymlinksInPath().pathComponents
+            let r = rightPath.resolvingSymlinksInPath().pathComponents
+            foldersOverlap = l.starts(with: r) || r.starts(with: l)
+        } else {
+            foldersOverlap = false
+        }
     }
 
     func choices(for row: SyncRow) -> [SyncAction] {
-        guard canSynchronize else { return [.skip] }
+        guard canSynchronize, !row.isUnreadableFolder else { return [.skip] }
         switch (row.left, row.right) {
-        case (.some, nil):
+        case (let left?, nil):
             if direction == .rightToLeft { return orphanChoices(row) }
-            return addsFiles ? [.toRight, .skip] : [.skip]
-        case (nil, .some):
+            return missingFileChoices(row, source: left, destination: rightRoot, copy: .toRight)
+        case (nil, let right?):
             if direction == .leftToRight { return orphanChoices(row) }
-            return addsFiles ? [.toLeft, .skip] : [.skip]
-        case (.some, .some):
-            return updatesFiles ? [.toRight, .toLeft, .skip] : [.skip]
+            return missingFileChoices(row, source: right, destination: leftRoot, copy: .toLeft)
+        case (let left?, let right?):
+            guard updatesFiles else { return [.skip] }
+            var actions: [SyncAction] = []
+            if canCopy(left, into: rightRoot) { actions.append(.toRight) }
+            if canCopy(right, into: leftRoot) { actions.append(.toLeft) }
+            return actions + [.skip]
         default:
             return [.skip]
         }
+    }
+
+    private func canCopy(_ entry: FolderAnalysis.Entry, into root: URL) -> Bool {
+        fileSystems.allowsTransfer([entry.url], to: root, move: false)
+    }
+
+    private func missingFileChoices(_ row: SyncRow, source: FolderAnalysis.Entry,
+                                    destination: URL, copy: SyncAction) -> [SyncAction] {
+        var choices: [SyncAction] = []
+        if addsFiles && canCopy(source, into: destination) { choices.append(copy) }
+        if direction == .both, row.historyChange == .deleted, !foldersOverlap,
+           let orphan = row.orphan, orphan.item.identity != nil, fileSystems.allows(.trash, at: orphan.item.url) {
+            choices.append(.trash)
+        }
+        return choices + [.skip]
     }
 
     private func orphanChoices(_ row: SyncRow) -> [SyncAction] {
@@ -217,80 +412,250 @@ final class SyncSession {
         for index in rows.indices {
             let row = rows[index]
             let allowed = choices(for: row)
-            if let l = row.left, let r = row.right {
-                let difference = l.date.timeIntervalSince(r.date)
-                if difference > 2, direction != .rightToLeft, allowed.contains(.toRight) {
-                    rows[index].action = .toRight
-                } else if difference < -2, direction != .leftToRight, allowed.contains(.toLeft) {
-                    rows[index].action = .toLeft
-                } else {
-                    rows[index].action = .skip
-                }
+            if draftTrash.contains(row.id), allowed.contains(.trash) {
+                rows[index].action = .trash
             } else {
-                rows[index].action = allowed.first ?? .skip
+                let choice = customAction(for: .init(path: row.rel, isFolder: false)) ?? inheritedAction(for: row.rel)
+                rows[index].action = resolvedAction(choice, for: row, allowed: allowed)
             }
         }
     }
 
+    private func defaultAction(for row: SyncRow, allowed: [SyncAction]) -> SyncAction {
+        let toRight = direction != .rightToLeft && allowed.contains(.toRight)
+        let toLeft = direction != .leftToRight && allowed.contains(.toLeft)
+        switch row.historyChange {
+        case .modifiedOnLeft: return toRight ? .toRight : .skip
+        case .modifiedOnRight: return toLeft ? .toLeft : .skip
+        case .deleted:
+            if direction == .leftToRight && toRight { return .toRight }
+            if direction == .rightToLeft && toLeft { return .toLeft }
+            return .skip
+        case .conflict: return .skip
+        case nil: break
+        }
+        guard let left = row.left, let right = row.right else { return allowed.first ?? .skip }
+        if !synchronizationFeatures.contains(.suggestDateOnlyUpdates)
+            && (left.size == right.size || left.date == .distantPast || right.date == .distantPast) {
+            return .skip
+        }
+        let difference = left.date.timeIntervalSince(right.date)
+        if difference > 2 && toRight { return .toRight }
+        if difference < -2 && toLeft { return .toLeft }
+        return .skip
+    }
+
+    private func resolvedAction(_ choice: (action: SyncAction, saved: Bool)?, for row: SyncRow,
+                                allowed: [SyncAction]) -> SyncAction {
+        guard let choice else { return defaultAction(for: row, allowed: allowed) }
+        if choice.saved, choice.action != .skip {
+            if row.historyChange == .deleted || row.historyChange == .conflict {
+                return defaultAction(for: row, allowed: allowed)
+            }
+            if (choice.action == .toRight && direction == .rightToLeft)
+                || (choice.action == .toLeft && direction == .leftToRight) { return .skip }
+        }
+        return allowed.contains(choice.action) ? choice.action : .skip
+    }
+
     func setAction(_ action: SyncAction, for id: String) {
-        guard let index = rows.firstIndex(where: { $0.id == id }), choices(for: rows[index]).contains(action) else { return }
+        guard let index = rows.firstIndex(where: { $0.id == id && !$0.isUnreadableFolder }) else { return }
+        let row = rows[index]
+        let allowed = choices(for: row)
+        guard allowed.contains(action) else { return }
+        let key = SyncHistory.ChoiceKey(path: row.rel, isFolder: false)
+        if action == .trash {
+            draftTrash.insert(id)
+            draftActions.removeValue(forKey: key)
+        } else {
+            draftTrash.remove(id)
+            let fallback = resolvedAction(inheritedAction(for: row.rel), for: row, allowed: allowed)
+            draftActions.updateValue(action == fallback ? nil : action, forKey: key)
+        }
         rows[index].action = action
     }
 
+    func setFolderAction(_ action: SyncAction, for path: String) {
+        let prefix = path + "/"
+        guard scope.includesSubfolders, canSynchronize, action != .trash else { return }
+        let descendants = rows.filter { !$0.isUnreadableFolder && $0.rel.hasPrefix(prefix) }
+        guard descendants.contains(where: { choices(for: $0).contains(action) }) else { return }
+        let inherited = inheritedAction(for: path)
+        let differs = descendants.contains { row in
+            let allowed = choices(for: row)
+            let fallback = resolvedAction(inherited, for: row, allowed: allowed)
+            return (allowed.contains(action) ? action : .skip) != fallback
+        }
+        for key in Set(savedActions.keys).union(draftActions.keys) where key.path.hasPrefix(prefix) {
+            draftActions.updateValue(nil, forKey: key)
+        }
+        draftTrash = draftTrash.filter { !$0.hasPrefix(prefix) }
+        draftActions.updateValue(differs ? action : nil, forKey: .init(path: path, isFolder: true))
+        applyOptions()
+    }
+
+    func hasFolderOverride(_ path: String) -> Bool {
+        customAction(for: .init(path: path, isFolder: true)) != nil
+    }
+
+    func resetFolderAction(_ path: String) {
+        draftActions.updateValue(nil, forKey: .init(path: path, isFolder: true))
+        applyOptions()
+    }
+
+    private func customAction(for key: SyncHistory.ChoiceKey) -> (action: SyncAction, saved: Bool)? {
+        if let edited = draftActions[key] { return edited.map { ($0, false) } }
+        return savedActions[key].map { ($0, true) }
+    }
+
+    private func inheritedAction(for path: String) -> (action: SyncAction, saved: Bool)? {
+        guard scope.includesSubfolders, !draftActions.isEmpty || !savedActions.isEmpty else { return nil }
+        var parent = path[...]
+        while let separator = parent.lastIndex(of: "/") {
+            parent = parent[..<separator]
+            if let choice = customAction(for: .init(path: String(parent), isFolder: true)) { return choice }
+        }
+        return nil
+    }
+
     func count(_ action: SyncAction) -> Int { rows.filter { $0.action == action }.count }
+
+    func reviewedCopies(history: SyncHistory? = nil) -> [ReviewedFileCopy] {
+        rows.compactMap { row in
+            guard row.action == .toRight || row.action == .toLeft, choices(for: row).contains(row.action) else { return nil }
+            let toRight = row.action == .toRight
+            guard let source = toRight ? row.left : row.right else { return nil }
+            let root = toRight ? rightRoot : leftRoot
+            let destination = toRight ? row.right : row.left
+            let historyCopy = if let history, let historyPair {
+                SyncHistory.Copy(store: history, pair: historyPair, path: row.rel, toRight: toRight)
+            } else { nil as SyncHistory.Copy? }
+            return ReviewedFileCopy(source: source.url, sourceMetadata: source.copyMetadata,
+                                    destination: destination?.url ?? root.appending(path: row.rel, directoryHint: .notDirectory),
+                                    destinationRoot: root, destinationMetadata: destination?.copyMetadata, history: historyCopy)
+        }
+    }
 }
 
 extension AppModel {
+    private func syncFolderIdentity(_ folder: URL) -> SyncFolderIdentity? {
+        if let identity = fileSystems.synchronizationIdentity(at: folder) { return identity }
+        guard let native = fileSystems.nativeURL(at: folder),
+              let mount = connectionSessions.containing(native, preferSaved: connections), mount.provider == nil,
+              let address = SavedConnection.historyAddress(mount.connection.address),
+              let path = FileReference.relativePath(of: native, under: mount.root) else { return nil }
+        return SyncFolderIdentity.mounted(address, path: path)
+    }
+
     func compareFolders() {
-        guard let (left, right) = filePaneDirectories, left.isFileURL, right.isFileURL else { return }
-        let differentFolders = left.resolvingSymlinksInPath().standardizedFileURL != right.resolvingSymlinksInPath().standardizedFileURL
-        sync = SyncSession(left: left, right: right, canSynchronize: localSyncDirectories != nil && differentFolders)
+        guard let (left, right) = comparisonDirectories else { return }
+        let canSynchronize: Bool
+        let usesWritableFolders = groups.allSatisfy { $0.current.fileWriteDirectory != nil }
+            && [left, right].contains { fileSystems.allows(.createFile, at: $0) }
+        if let nativeLeft = fileSystems.nativeURL(at: left), let nativeRight = fileSystems.nativeURL(at: right) {
+            canSynchronize = usesWritableFolders
+                && nativeLeft.resolvingSymlinksInPath().standardizedFileURL != nativeRight.resolvingSymlinksInPath().standardizedFileURL
+        } else {
+            canSynchronize = usesWritableFolders
+                && FileReference.relativePath(of: left, under: right) == nil
+                && FileReference.relativePath(of: right, under: left) == nil
+        }
+        let pair = if let leftFolder = syncFolderIdentity(left), let rightFolder = syncFolderIdentity(right) {
+            SyncFolderPair(left: leftFolder, right: rightFolder)
+        } else { nil as SyncFolderPair? }
+        let session = SyncSession(left: left, right: right, canSynchronize: canSynchronize, fileSystems: fileSystems, historyPair: pair)
+        session.scope.includesHidden = active.showHidden
+        sync = session
     }
 
     func loadComparison(_ session: SyncSession, scope: FolderScanScope) async {
         session.loadedScope = nil
         session.error = nil
         do {
-            let comparison = try await FolderAnalysis.compare(session.leftRoot, session.rightRoot, scope: scope)
+            let actions: [SyncHistory.ChoiceKey: SyncAction]
+            if let pair = session.historyPair { actions = try await syncHistory.choices(for: pair) }
+            else { actions = [:] }
+            let comparison = try await FolderAnalysis.compare(session.leftRoot, session.rightRoot, scope: scope,
+                                                              using: fileSystems, pair: session.historyPair, history: syncHistory)
             guard !Task.isCancelled, sync === session, session.scope == scope else { return }
             session.rows = comparison.rows
+            session.leftFolders = comparison.leftFolders
+            session.rightFolders = comparison.rightFolders
             session.same = comparison.same
+            session.newMatches = comparison.newMatches
+            session.savedActions = actions
             session.applyOptions()
             session.loadedScope = scope
         } catch {
             guard !Task.isCancelled, sync === session, session.scope == scope else { return }
             session.rows = []
+            session.newMatches = [:]
             session.error = error.localizedDescription
             session.loadedScope = scope
         }
     }
 
     func runSync(_ session: SyncSession) {
-        guard sync === session, session.canSynchronize, !session.loading, session.error == nil else { return }
+        guard sync === session, session.canSynchronize, !session.loading, !session.savingHistory, session.error == nil else { return }
+        let matches = session.newMatches
+        let choices = session.actionChanges
+        if let pair = session.historyPair, !matches.isEmpty || !choices.isEmpty {
+            session.savingHistory = true
+            Task {
+                defer { session.savingHistory = false }
+                do {
+                    try await syncHistory.save(matches, for: pair, observed: .distantPast, choices: choices)
+                    guard sync === session else { return }
+                    session.newMatches = [:]
+                    startSync(session)
+                } catch {
+                    alert = L10n.format("Could not save synchronization history. %@", error.localizedDescription)
+                }
+            }
+        } else {
+            startSync(session)
+        }
+    }
+
+    private func startSync(_ session: SyncSession) {
+        let copies = session.reviewedCopies(history: syncHistory)
+        let orphans = session.rows.compactMap { row -> SyncOrphan? in
+            guard row.action == .trash, session.choices(for: row).contains(.trash) else { return nil }
+            return row.orphan
+        }
+        if !session.usesNativeTransfers {
+            sync = nil
+            let batch = orphans.isEmpty ? nil : UUID()
+            if let batch { syncBatches[batch] = SyncBatchState(remaining: copies.isEmpty ? 1 : 2) }
+            transfers.start(items: copies.map { (src: $0.source, dstDir: $0.destinationDirectory) }, move: false, batch: batch,
+                            reviewedCopies: Dictionary(uniqueKeysWithValues: copies.map { ($0.source, $0) }))
+            if let batch { trashSyncOrphans(orphans, batch: batch) }
+            return
+        }
         func items(_ action: SyncAction) -> [(src: URL, dstDir: URL)] {
             var out: [(src: URL, dstDir: URL)] = []
             for row in session.rows where row.action == action {
                 guard let src = action == .toRight ? row.left?.url : row.right?.url else { continue }
                 let root = action == .toRight ? session.rightRoot : session.leftRoot
                 let dir = root.appending(path: row.rel).deletingLastPathComponent()
-                do { try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true) }
+                do { try fileSystems.prepareNativeTransferDirectory(dir) }
                 catch { alert = error.localizedDescription; continue }
                 out.append((src: src, dstDir: dir))
             }
             return out
         }
         let right = items(.toRight), left = items(.toLeft)
-        let orphans = session.rows.compactMap { row -> SyncOrphan? in
-            guard row.action == .trash, session.choices(for: row).contains(.trash) else { return nil }
-            return row.orphan
-        }
         sync = nil
         let parts = [!right.isEmpty, !left.isEmpty, !orphans.isEmpty].filter { $0 }.count
         guard parts > 0 else { return }
         let batch = UUID()
         syncBatches[batch] = SyncBatchState(remaining: parts)
-        transfers.start(items: right, move: false, conflict: .replace, batch: batch)
-        transfers.start(items: left, move: false, conflict: .replace, batch: batch)
+        func reviewed(to root: URL) -> [URL: ReviewedFileCopy] {
+            guard session.historyPair != nil else { return [:] }
+            return Dictionary(uniqueKeysWithValues: copies.filter { $0.destinationRoot == root }.map { ($0.source, $0) })
+        }
+        transfers.start(items: right, move: false, conflict: .replace, batch: batch, reviewedCopies: reviewed(to: session.rightRoot))
+        transfers.start(items: left, move: false, conflict: .replace, batch: batch, reviewedCopies: reviewed(to: session.leftRoot))
         if !orphans.isEmpty { trashSyncOrphans(orphans, batch: batch) }
     }
 }
@@ -308,7 +673,9 @@ struct SyncContent: View {
     @Environment(\.closePanel) private var close
     @AppStorage("textSize") private var textSize = 1
     @State private var showsTrashConfirmation = false
+    @State private var collapsedFolders: Set<String> = []
     private var s: CGFloat { UIScale.value(textSize) }
+    private var showsSyncControls: Bool { session.canSynchronize || session.usesNativeTransfers }
 
     private func columns(_ left: some View, _ action: some View, _ right: some View) -> some View {
         HStack(spacing: 12 * s) {
@@ -318,9 +685,11 @@ struct SyncContent: View {
         }
     }
 
-    private func fileColumns(_ name: some View, size: String, modified: String) -> some View {
+    private func fileColumns(_ name: some View, depth: Int = 0, size: String, modified: String) -> some View {
         HStack(spacing: 9 * s) {
-            name.lineLimit(1).frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+            name.lineLimit(1)
+                .padding(.leading, CGFloat(depth) * 14 * s)
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
             Text(size).lineLimit(1).frame(width: 62 * s, alignment: .trailing)
             Text(modified).lineLimit(1).frame(width: 94 * s, alignment: .trailing)
         }
@@ -339,30 +708,55 @@ struct SyncContent: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3 * s) {
                 Text(title).fontWeight(.semibold)
-                FilePathText(url: url, lines: 1).font(.system(size: 12 * s))
+                if let native = app.fileSystems.nativeURL(at: url) {
+                    FilePathText(url: native, lines: 1).font(.system(size: 12 * s))
+                } else {
+                    let reference = FileReference(url)
+                    let connection = app.connectionSessions.active.values.first { $0.root == reference.root }
+                    let path = (connection?.connection.title ?? "") + reference.path
+                    Text(path)
+                        .font(.system(size: 12 * s))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .help(path)
+                }
             }
         }
         .padding(9 * s)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func file(_ entry: FolderAnalysis.Entry?, path: String, paneIndex: Int) -> some View {
-        Group {
-            if let entry {
-                fileColumns(Text(path).truncationMode(.middle).foregroundStyle(.primary).help(path),
+    private func file(_ entry: FolderAnalysis.Entry?, error: DirectoryWalkError?, path: String,
+                      depth: Int, paneIndex: Int) -> some View {
+        let name = path.split(separator: "/").last.map(String.init) ?? path
+        return Group {
+            if let error {
+                fileColumns(HStack(spacing: 6 * s) {
+                    Image(systemName: "folder.fill").foregroundStyle(Color.filetor).accessibilityHidden(true)
+                    Text(name).truncationMode(.middle).foregroundStyle(.primary)
+                    Spacer(minLength: 0)
+                    Image(systemName: "exclamationmark.triangle").foregroundStyle(.red).accessibilityHidden(true)
+                }, depth: depth, size: "", modified: "")
+                .accessibilityElement(children: .combine)
+                .accessibilityHint(error.reason)
+                .help(error.reason)
+            } else if let entry {
+                fileColumns(Text(name).truncationMode(.middle).foregroundStyle(.primary).help(path), depth: depth,
                             size: ByteCountFormatter.string(fromByteCount: entry.size, countStyle: .file),
-                            modified: entry.date.formatted(.dateTime.day().month(.abbreviated).year()))
+                            modified: entry.date == .distantPast
+                                ? "—" : entry.date.formatted(.dateTime.day().month(.abbreviated).year()))
                 .foregroundStyle(.secondary)
             } else {
-                fileColumns(Text("—").foregroundStyle(.tertiary), size: "", modified: "")
+                fileColumns(Text("—").foregroundStyle(.tertiary), depth: depth, size: "", modified: "")
                     .accessibilityHidden(true)
             }
         }
         .contextMenu {
-            if let entry {
+            if let url = entry?.url ?? error?.directory {
                 Button(L10n.text("Show in Folder")) {
                     let pane = app.groups[paneIndex].current
-                    pane.navigate(to: entry.url.deletingLastPathComponent(), selecting: entry.url)
+                    pane.navigate(to: FileReference(url).parentDirectory, selecting: url)
                     app.activate(pane)
                     close()
                 }
@@ -370,33 +764,49 @@ struct SyncContent: View {
         }
     }
 
+    private func difference(_ row: SyncRow) -> some View {
+        let label = if row.isUnreadableFolder { L10n.text("Unreadable") }
+            else if row.left == nil { L10n.text("Right only") }
+            else if row.right == nil { L10n.text("Left only") }
+            else { L10n.text("Different") }
+        return Text(label).foregroundStyle(.secondary)
+    }
+
     private func actionControl(_ row: SyncRow) -> some View {
         let choices = session.choices(for: row)
         let canTrash = choices.contains(.trash)
         let left: SyncAction = canTrash && row.left != nil ? .trash : .toLeft
         let right: SyncAction = canTrash && row.right != nil ? .trash : .toRight
-        let ordered: [SyncAction] = [left, .skip, right]
-        return HStack(spacing: 2 * s) {
+        return actionButtons([left, .skip, right], choices: Set(choices), selected: row.action,
+                             enabled: choices.count > 1, skipHelp: row.historyChange?.reviewMessage) {
+            session.setAction($0, for: row.id)
+        }
+    }
+
+    private func actionButtons(_ ordered: [SyncAction], choices: Set<SyncAction>, selected: SyncAction?,
+                               enabled: Bool = true, skipHelp: String? = nil,
+                               perform: @escaping (SyncAction) -> Void) -> some View {
+        HStack(spacing: 2 * s) {
             ForEach(ordered, id: \.self) { action in
                 Group {
                     if choices.contains(action) {
-                        let selected = action == row.action
+                        let isSelected = action == selected
                         let color = action == .trash ? Color.red : action == .skip ? .primary : .filetor
                         Button {
-                            session.setAction(action, for: row.id)
+                            perform(action)
                         } label: {
                             Image(systemName: action.symbol)
-                                .font(.system(size: 12 * s, weight: selected ? .semibold : .regular))
-                                .foregroundStyle(selected ? color : .secondary)
+                                .font(.system(size: 12 * s, weight: isSelected ? .semibold : .regular))
+                                .foregroundStyle(isSelected ? color : .secondary)
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                .background(selected ? color.opacity(0.18) : Color.primary.opacity(0.06),
+                                .background(isSelected ? color.opacity(0.18) : Color.primary.opacity(0.06),
                                             in: RoundedRectangle(cornerRadius: 4 * s))
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .help(action.title)
+                        .help(action == .skip ? skipHelp ?? action.title : action.title)
                         .accessibilityLabel(action.title)
-                        .accessibilityAddTraits(selected ? .isSelected : [])
+                        .accessibilityAddTraits(isSelected ? .isSelected : [])
                     } else {
                         Color.clear.accessibilityHidden(true)
                     }
@@ -404,7 +814,69 @@ struct SyncContent: View {
                 .frame(width: 27 * s, height: 23 * s)
             }
         }
-        .disabled(choices.count == 1)
+        .disabled(!enabled)
+    }
+
+    @ViewBuilder
+    private func folderName(_ folder: SyncTree.Folder, depth: Int, exists: Bool, disclosure: Bool) -> some View {
+        if exists {
+            let collapsed = collapsedFolders.contains(folder.path)
+            let name = folder.path.split(separator: "/").last.map(String.init) ?? folder.path
+            let label = HStack(spacing: 6 * s) {
+                Image(systemName: collapsed ? "chevron.right" : "chevron.down")
+                    .font(.system(size: 9 * s, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 10 * s)
+                    .opacity(disclosure ? 1 : 0)
+                    .accessibilityHidden(true)
+                Image(systemName: "folder.fill").foregroundStyle(Color.filetor).accessibilityHidden(true)
+                Text(name).fontWeight(.semibold).truncationMode(.middle)
+            }
+            fileColumns(Group {
+                if disclosure {
+                    Button {
+                        if collapsed { collapsedFolders.remove(folder.path) }
+                        else { collapsedFolders.insert(folder.path) }
+                    } label: { label.contentShape(Rectangle()) }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(L10n.format(collapsed ? "Expand %@" : "Collapse %@", folder.path))
+                } else {
+                    label
+                }
+            }, depth: depth, size: "", modified: "")
+            .help(folder.path)
+        } else {
+            Color.clear.frame(height: 0).accessibilityHidden(true)
+        }
+    }
+
+    @ViewBuilder
+    private func resultRow(_ item: SyncTree.Item) -> some View {
+        switch item.contents {
+        case .folder(let folder):
+            columns(folderName(folder, depth: item.depth, exists: folder.existsOnLeft, disclosure: true), Group {
+                if session.canSynchronize {
+                    actionButtons([.toLeft, .skip, .toRight], choices: folder.choices, selected: folder.selectedAction) {
+                        session.setFolderAction($0, for: folder.path)
+                    }
+                } else {
+                    Color.clear.frame(height: 0).accessibilityHidden(true)
+                }
+            }, folderName(folder, depth: item.depth, exists: folder.existsOnRight, disclosure: !folder.existsOnLeft))
+            .padding(.vertical, 3 * s)
+            .background(Color.primary.opacity(0.045))
+            .contextMenu {
+                if session.canSynchronize && session.hasFolderOverride(folder.path) {
+                    Button(L10n.text("Use Default Action")) { session.resetFolderAction(folder.path) }
+                }
+            }
+        case .file(let row):
+            columns(file(row.left, error: row.leftReadError, path: row.rel, depth: item.depth, paneIndex: 0), Group {
+                if row.isUnreadableFolder || !showsSyncControls { difference(row) }
+                else { actionControl(row) }
+            }, file(row.right, error: row.rightReadError, path: row.rel, depth: item.depth, paneIndex: 1))
+            .padding(.vertical, 3 * s)
+        }
     }
 
     private var direction: some View {
@@ -423,15 +895,19 @@ struct SyncContent: View {
                 Toggle(L10n.text("Subfolders"), isOn: $session.scope.includesSubfolders)
                 Toggle(L10n.text("Hidden files"), isOn: $session.scope.includesHidden)
             }
-            Rectangle().fill(Color.primary.opacity(0.15)).frame(width: 1, height: 16 * s)
-            HStack(spacing: 12 * s) {
-                Toggle(L10n.text("Add missing files"), isOn: $session.addsFiles)
-                    .disabled(!session.canSynchronize)
-                Toggle(L10n.text("Update existing files"), isOn: $session.updatesFiles)
-                    .disabled(!session.canSynchronize)
-                Toggle(L10n.text("Delete orphaned files"), isOn: $session.trashOrphans)
-                    .disabled(!session.canTrashOrphans)
-                    .help(L10n.text("Available for one-way synchronization between separate folders."))
+            if showsSyncControls {
+                Rectangle().fill(Color.primary.opacity(0.15)).frame(width: 1, height: 16 * s)
+                HStack(spacing: 12 * s) {
+                    Toggle(L10n.text("Add missing files"), isOn: $session.addsFiles)
+                        .disabled(!session.canSynchronize)
+                    Toggle(L10n.text("Update existing files"), isOn: $session.updatesFiles)
+                        .disabled(!session.canSynchronize)
+                    if session.usesNativeTransfers {
+                        Toggle(L10n.text("Delete orphaned files"), isOn: $session.trashOrphans)
+                            .disabled(!session.canTrashOrphans)
+                            .help(L10n.text("Available for one-way synchronization between separate folders."))
+                    }
+                }
             }
             Spacer(minLength: 0)
         }
@@ -448,17 +924,23 @@ struct SyncContent: View {
                 HStack(spacing: 8) { ProgressView().controlSize(.small); Text(L10n.text("Comparing…")) }
                     .foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.top, 24 * s)
             } else if let error = session.error {
-                Text(error).foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.top, 24 * s)
+                VStack(spacing: 8 * s) {
+                    Image(systemName: "exclamationmark.triangle")
+                        .font(.system(size: 23 * s))
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                    Text(L10n.text("Could not compare folders")).fontWeight(.semibold)
+                    Text(error).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(24 * s)
             } else if session.rows.isEmpty {
-                Text(L10n.text("The folders are already in sync."))
+                Text(L10n.text(session.usesNativeTransfers ? "The folders are already in sync." : "No differences in file size or date."))
                     .foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.top, 24 * s)
             } else {
                 LazyVStack(spacing: 0) {
-                    ForEach(session.rows) { row in
-                        columns(file(row.left, path: row.rel, paneIndex: 0), actionControl(row),
-                                file(row.right, path: row.rel, paneIndex: 1))
-                            .font(.system(size: 12 * s))
-                            .padding(.vertical, 3 * s)
+                    ForEach(SyncTree(session: session, collapsed: collapsedFolders).items) { item in
+                        resultRow(item).font(.system(size: 12 * s))
                         Divider()
                     }
                 }
@@ -469,12 +951,18 @@ struct SyncContent: View {
 
     var body: some View {
         let scope = session.scope
-        let toRight = session.count(.toRight), toLeft = session.count(.toLeft), trash = session.count(.trash)
+        let plan = SyncPlanSummary(session.rows)
+        let trash = plan.trash.count
+        let savesChoices = session.historyPair != nil && !session.actionChanges.isEmpty
+        let confirmTitle = if plan.hasActions { L10n.text("Synchronize") }
+            else if savesChoices { L10n.text("Save Choices") }
+            else if !session.newMatches.isEmpty { L10n.text("Save Sync History") }
+            else { L10n.text("Synchronize") }
         VStack(alignment: .leading, spacing: 12 * s) {
             HStack {
                 Text(L10n.text("Compare Folders")).font(.system(size: 22 * s))
                 Spacer()
-                direction
+                if showsSyncControls { direction }
             }
             options
             columns(folder(L10n.text("Left Folder"), session.leftRoot),
@@ -482,7 +970,7 @@ struct SyncContent: View {
                     folder(L10n.text("Right Folder"), session.rightRoot))
                 .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 7 * s))
             VStack(spacing: 5 * s) {
-                columns(fileHeader, Text(L10n.text("Action")), fileHeader)
+                columns(fileHeader, Text(L10n.text(showsSyncControls ? "Action" : "Difference")), fileHeader)
                     .font(.system(size: 11 * s, weight: .medium))
                     .foregroundStyle(.secondary)
                 Divider()
@@ -491,11 +979,20 @@ struct SyncContent: View {
             HStack(alignment: .center, spacing: 12 * s) {
                 VStack(alignment: .leading, spacing: 3 * s) {
                     if !session.loading && session.error == nil {
+                        if plan.unreadable > 0 { Text(L10n.text("Comparison is incomplete.")) }
                         Text(L10n.format("Matching files: %lld of %lld", Int64(session.same),
-                                         Int64(session.same + session.rows.count)))
-                        if !session.rows.isEmpty {
-                            Text(L10n.format("%@ right · %@ left · %@ to Trash · %@ skipped",
-                                             "\(toRight)", "\(toLeft)", "\(trash)", "\(session.count(.skip))"))
+                                         Int64(session.same + session.rows.count - plan.unreadable)))
+                        if showsSyncControls, session.rows.count > plan.unreadable {
+                            if !session.usesNativeTransfers && trash == 0 {
+                                Text(L10n.format("%@ right%@ · %@ left%@ · %@ skipped",
+                                                 plan.toRight.count.formatted(), plan.toRight.sizeSuffix,
+                                                 plan.toLeft.count.formatted(), plan.toLeft.sizeSuffix, plan.skipped.formatted()))
+                            } else {
+                                Text(L10n.format("%@ right%@ · %@ left%@ · %@ to Trash%@ · %@ skipped",
+                                                 plan.toRight.count.formatted(), plan.toRight.sizeSuffix,
+                                                 plan.toLeft.count.formatted(), plan.toLeft.sizeSuffix,
+                                                 trash.formatted(), plan.trash.sizeSuffix, plan.skipped.formatted()))
+                            }
                         }
                     }
                 }
@@ -505,12 +1002,15 @@ struct SyncContent: View {
                 Button(L10n.text("Done")) { close() }
                     .buttonStyle(PathsButtonStyle(scale: s))
                     .keyboardShortcut(.cancelAction)
-                Button(L10n.text("Synchronize")) {
-                    if trash > 0 { showsTrashConfirmation = true }
-                    else { app.runSync(session) }
+                if showsSyncControls {
+                    Button(confirmTitle) {
+                        if trash > 0 { showsTrashConfirmation = true }
+                        else { app.runSync(session) }
+                    }
+                    .buttonStyle(PathsButtonStyle(scale: s, prominent: true))
+                    .disabled(!session.canSynchronize || session.loading || session.error != nil
+                              || (!plan.hasActions && !savesChoices && session.newMatches.isEmpty))
                 }
-                .buttonStyle(PathsButtonStyle(scale: s, prominent: true))
-                .disabled(!session.canSynchronize || session.loading || toRight + toLeft + trash == 0)
             }
         }
         .font(.system(size: 13 * s))
@@ -521,9 +1021,10 @@ struct SyncContent: View {
         .onChange(of: session.addsFiles) { session.applyOptions() }
         .onChange(of: session.updatesFiles) { session.applyOptions() }
         .onChange(of: session.trashOrphans) { session.applyOptions() }
-        .alert(L10n.text("Move orphaned files to Trash?"), isPresented: $showsTrashConfirmation) {
-            Button(L10n.text("Cancel"), role: .cancel) {}
+        .disabled(session.savingHistory)
+        .confirmationDialog(L10n.text("Move orphaned files to Trash?"), isPresented: $showsTrashConfirmation) {
             Button(L10n.text("Synchronize"), role: .destructive) { app.runSync(session) }
+            Button(L10n.text("Cancel"), role: .cancel) {}
         } message: {
             Text(L10n.format("Files to move to Trash: %@", "\(trash)"))
         }

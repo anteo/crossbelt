@@ -12,6 +12,28 @@
         }
       }
     },
+    "Both copies changed since the last synchronization." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Обе копии изменились после последней синхронизации."
+          }
+        }
+      }
+    },
+    "Could not save synchronization history. %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не удалось сохранить историю синхронизации. %@"
+          }
+        }
+      }
+    },
     "Enter the password for “%@”." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -30,6 +52,50 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Неверный пароль. Попробуйте ещё раз."
+          }
+        }
+      }
+    },
+    "One copy was removed since the last synchronization." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Одна из копий удалена после последней синхронизации."
+          }
+        }
+      }
+    },
+    "Save Choices" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сохранить выбор"
+          }
+        }
+      }
+    },
+    "Save Sync History" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сохранить историю синхронизации"
+          }
+        }
+      }
+    },
+    "Use Default Action" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Использовать действие по умолчанию"
           }
         }
       }
@@ -1207,13 +1273,24 @@
         }
       }
     },
-    "%@ right · %@ left · %@ to Trash · %@ skipped" : {
+    "%@ right%@ · %@ left%@ · %@ skipped" : {
       "extractionState" : "manual",
       "localizations" : {
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@ вправо · %@ влево · %@ в Корзину · %@ пропустить"
+            "value" : "%@ вправо%@ · %@ влево%@ · %@ пропущено"
+          }
+        }
+      }
+    },
+    "%@ right%@ · %@ left%@ · %@ to Trash%@ · %@ skipped" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ вправо%@ · %@ влево%@ · %@ в корзину%@ · %@ пропущено"
           }
         }
       }
@@ -3374,6 +3451,17 @@
         }
       }
     },
+    "Comparison is incomplete." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Часть папок не удалось сравнить."
+          }
+        }
+      }
+    },
     "Comparing…" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -3810,6 +3898,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Не удалось открыть свойства в Finder."
+          }
+        }
+      }
+    },
+    "Could not compare folders" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не удалось сравнить папки"
           }
         }
       }
@@ -4437,6 +4536,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Диктовать запрос"
+          }
+        }
+      }
+    },
+    "Difference" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Отличие"
           }
         }
       }
@@ -6240,6 +6350,17 @@
         }
       }
     },
+    "Left only" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Только слева"
+          }
+        }
+      }
+    },
     "Left size" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -7083,6 +7204,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Рядом с оригиналом"
+          }
+        }
+      }
+    },
+    "No differences in file size or date." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Различий по размеру или дате файлов нет."
           }
         }
       }
@@ -8733,6 +8865,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Изменён справа"
+          }
+        }
+      }
+    },
+    "Right only" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Только справа"
           }
         }
       }
@@ -11512,6 +11655,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Папка без названия"
+          }
+        }
+      }
+    },
+    "Unreadable" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не прочитано"
           }
         }
       }
