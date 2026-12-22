@@ -1,7 +1,9 @@
 import AppKit
+import AVFoundation
 import ImageIO
 import QuickLookThumbnailing
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Icon view: grid of large icons with names under them.
 struct IconGridView: View, FilePaneCommandTarget {
@@ -240,7 +242,7 @@ struct PaneFileIcon: View {
     @AppStorage("themedFolders") private var themedFolders = false
     @AppStorage("folderColor") private var folderColor = "multi"
     @State private var image: NSImage?
-    @State private var photoPreview: NSImage?
+    @State private var mediaPreview: NSImage?
 
     init(item: FileItem, side: CGFloat, preview: Bool = false, large: Bool = false,
          selected: Bool = false, interaction: PaneItemInteraction? = nil) {
@@ -266,14 +268,15 @@ struct PaneFileIcon: View {
     var body: some View {
         let tint = FolderTint(folderColor)
         let previewItem = self.previewItem
+        let style = thumbnailStyle
         let thumbnail = previewItem.flatMap {
-            PaneFilePreview.cachedImage(for: $0, side: side, preserveAspect: preservesPhotoAspect)
-                ?? (preservesPhotoAspect ? photoPreview : nil)
+            PaneFilePreview.cachedImage(for: $0, side: side, style: style)
+                ?? (style != .quickLook ? mediaPreview : nil)
         }
         let displayImage = thumbnail ?? image ?? previewItem.map { FileTableView.Coordinator.rowIcon(for: $0) }
         let inset = interaction == nil ? 0 : PaneIconGridLayout.iconSelectionInset
         Group {
-            if preservesPhotoAspect, let thumbnail, thumbnail.size.width > 0, thumbnail.size.height > 0 {
+            if style != .quickLook, let thumbnail, thumbnail.size.width > 0, thumbnail.size.height > 0 {
                 let fit = side / max(thumbnail.size.width, thumbnail.size.height)
                 let corners = RoundedRectangle(cornerRadius: min(8, side * 0.1))
                 Image(nsImage: thumbnail)
@@ -310,7 +313,12 @@ struct PaneFileIcon: View {
         }
     }
 
-    private var preservesPhotoAspect: Bool { large && FileTools.isImage(url) }
+    private var thumbnailStyle: PaneFilePreview.Style {
+        guard large, previewItem != nil, let type = UTType(filenameExtension: url.pathExtension) else { return .quickLook }
+        if type.conforms(to: .image) { return .photo }
+        if type.conforms(to: .movie) || type.conforms(to: .video) { return .video }
+        return .quickLook
+    }
 
     private var previewItem: FileItem? {
         guard preview, url.isFileURL, let item, !item.isDirectory else { return nil }
@@ -342,9 +350,10 @@ struct PaneFileIcon: View {
         if let item = previewItem {
             let linksToFolder = item.isLink && !item.isPackage ? await ThemedFolderIcon.resolveLinkDestination(for: item) : false
             guard !Task.isCancelled else { return }
-            if !linksToFolder, let thumbnail = await PaneFilePreview.image(for: item, side: side, preserveAspect: preservesPhotoAspect) {
+            let style = thumbnailStyle
+            if !linksToFolder, let thumbnail = await PaneFilePreview.image(for: item, side: side, style: style) {
                 if !Task.isCancelled {
-                    if preservesPhotoAspect { photoPreview = thumbnail }
+                    if style != .quickLook { mediaPreview = thumbnail }
                     else { image = thumbnail }
                 }
                 return
@@ -354,7 +363,7 @@ struct PaneFileIcon: View {
         guard !Task.isCancelled else { return }
         let fileImage = await PanePathIcon.image(for: url, side: side, item: item)
         if !Task.isCancelled {
-            photoPreview = nil
+            mediaPreview = nil
             image = fileImage
         }
     }
@@ -372,6 +381,10 @@ struct PaneFileIcon: View {
 }
 
 @MainActor enum PaneFilePreview {
+    enum Style: String {
+        case quickLook, photo, video
+    }
+
     private static let cache: NSCache<NSString, NSImage> = {
         let cache = NSCache<NSString, NSImage>()
         cache.totalCostLimit = 64 * 1024 * 1024
@@ -379,16 +392,16 @@ struct PaneFileIcon: View {
     }()
     private static var loading: [String: Task<Void, Never>] = [:]
 
-    static func cachedImage(for item: FileItem, side: CGFloat, preserveAspect: Bool = false) -> NSImage? {
-        let key = cacheKey(for: item, side: roundedSide(side), scale: backingScale, preserveAspect: preserveAspect)
+    static func cachedImage(for item: FileItem, side: CGFloat, style: Style = .quickLook) -> NSImage? {
+        let key = cacheKey(for: item, side: roundedSide(side), scale: backingScale, style: style)
         return cache.object(forKey: key as NSString)
     }
 
-    static func image(for item: FileItem, side: CGFloat, preserveAspect: Bool = false) async -> NSImage? {
+    static func image(for item: FileItem, side: CGFloat, style: Style = .quickLook) async -> NSImage? {
         guard item.url.isFileURL, !Task.isCancelled else { return nil }
         let side = roundedSide(side)
         let scale = backingScale
-        let key = cacheKey(for: item, side: side, scale: scale, preserveAspect: preserveAspect)
+        let key = cacheKey(for: item, side: side, scale: scale, style: style)
         if let image = cache.object(forKey: key as NSString) { return image }
 
         let task: Task<Void, Never>
@@ -398,9 +411,18 @@ struct PaneFileIcon: View {
             task = Task { @MainActor in
                 defer { loading[key] = nil }
                 let pixels = Int((side * scale).rounded(.up))
-                if preserveAspect, let bitmap = await Task.detached(priority: .utility, operation: {
-                    Self.photoThumbnail(at: item.url, maxPixels: pixels)
-                }).value {
+                let bitmap: CGImage?
+                switch style {
+                case .quickLook:
+                    bitmap = nil
+                case .photo:
+                    bitmap = await Task.detached(priority: .utility) {
+                        photoThumbnail(at: item.url, maxPixels: pixels)
+                    }.value
+                case .video:
+                    bitmap = await videoThumbnail(at: item.url, maxPixels: pixels)
+                }
+                if let bitmap {
                     let image = NSImage(cgImage: bitmap, size: NSSize(width: bitmap.width, height: bitmap.height))
                     cache.setObject(image, forKey: key as NSString, cost: bitmap.bytesPerRow * bitmap.height)
                     return
@@ -415,6 +437,13 @@ struct PaneFileIcon: View {
         }
         await task.value
         return cache.object(forKey: key as NSString)
+    }
+
+    private static func videoThumbnail(at url: URL, maxPixels: Int) async -> CGImage? {
+        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = CGSize(width: maxPixels, height: maxPixels)
+        return (try? await generator.image(at: .zero))?.image
     }
 
     private nonisolated static func photoThumbnail(at url: URL, maxPixels: Int) -> CGImage? {
@@ -434,8 +463,8 @@ struct PaneFileIcon: View {
     /// Groups nearby icon sizes so a zoom step can reuse the same thumbnail.
     private static func roundedSide(_ side: CGFloat) -> CGFloat { (side / 16).rounded(.up) * 16 }
 
-    private static func cacheKey(for item: FileItem, side: CGFloat, scale: CGFloat, preserveAspect: Bool) -> String {
-        "\(item.url.absoluteString)|\(side)|\(scale)|\(preserveAspect)|\(item.created.timeIntervalSinceReferenceDate)|\(item.modified.timeIntervalSinceReferenceDate)|\(item.size)"
+    private static func cacheKey(for item: FileItem, side: CGFloat, scale: CGFloat, style: Style) -> String {
+        "\(item.url.absoluteString)|\(side)|\(scale)|\(style.rawValue)|\(item.created.timeIntervalSinceReferenceDate)|\(item.modified.timeIntervalSinceReferenceDate)|\(item.size)"
     }
 }
 
