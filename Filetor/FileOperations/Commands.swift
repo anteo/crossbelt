@@ -1021,12 +1021,15 @@ struct SyncContent: View {
         .onChange(of: session.addsFiles) { session.applyOptions() }
         .onChange(of: session.updatesFiles) { session.applyOptions() }
         .onChange(of: session.trashOrphans) { session.applyOptions() }
-        .disabled(session.savingHistory)
-        .confirmationDialog(L10n.text("Move orphaned files to Trash?"), isPresented: $showsTrashConfirmation) {
-            Button(L10n.text("Synchronize"), role: .destructive) { app.runSync(session) }
-            Button(L10n.text("Cancel"), role: .cancel) {}
-        } message: {
-            Text(L10n.format("Files to move to Trash: %@", "\(trash)"))
+        .disabled(showsTrashConfirmation || session.savingHistory)
+        .floatingPanel(isPresented: $showsTrashConfirmation) {
+            FiletorDialog(title: L10n.text("Move orphaned files to Trash?"), confirmTitle: L10n.text("Synchronize"),
+                          kind: .destructive, confirm: {
+                showsTrashConfirmation = false
+                app.runSync(session)
+            }) {
+                Text(L10n.format("Files to move to Trash: %@", "\(trash)"))
+            }
         }
     }
 }

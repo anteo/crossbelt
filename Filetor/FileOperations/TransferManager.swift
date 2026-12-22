@@ -400,12 +400,10 @@ struct TransferFailureSheet: View {
         let jobs = manager.pendingFailureJobs
         let failedCount = jobs.reduce(0) { $0 + $1.failedFiles.count }
 
-        VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(L10n.text("Transfer Errors")).font(.headline)
-                Text(L10n.count("%lld items failed", failedCount))
-                    .foregroundStyle(.secondary)
-            }
+        FiletorDialog(title: L10n.text("Transfer Errors"), confirmTitle: L10n.text("OK"),
+                      kind: .message, width: 460, confirm: { manager.acknowledgeFailures() }) {
+            Text(L10n.count("%lld items failed", failedCount))
+                .foregroundStyle(.secondary)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(jobs) { job in
@@ -430,15 +428,8 @@ struct TransferFailureSheet: View {
                 .padding(.trailing, 10)
             }
             .frame(height: min(320, CGFloat(max(1, failedCount)) * 84))
-
-            Button(L10n.text("OK")) { manager.acknowledgeFailures() }
-                .keyboardShortcut(.defaultAction)
-                .frame(maxWidth: .infinity, alignment: .trailing)
         }
-        .padding(20)
-        .frame(width: 460)
         .interactiveDismissDisabled()
-        .onExitCommand { manager.acknowledgeFailures() }
     }
 }
 

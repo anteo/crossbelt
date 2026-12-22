@@ -47,14 +47,6 @@ struct ContentView: View {
                         InfoPanel(app: app)
                     }
                 }
-                    .alert(L10n.text("Filetor+"), isPresented: Binding(
-                        get: { app.alert != nil },
-                        set: { if !$0 { app.alert = nil } }
-                    )) {
-                        Button(L10n.text("OK")) {}
-                    } message: {
-                        Text(app.alert ?? "")
-                    }
             }
             .ignoresSafeArea(.container, edges: .top)
             .onDrop(of: [.text], delegate: RemoveFavoriteDropDelegate(app: app))
@@ -144,7 +136,6 @@ struct ContentView: View {
         .sheet(isPresented: $model.showWhatsNew) {
             WhatsNewView(version: UpdateChecker.installedVersionLabel)
         }
-        .modifier(AppAlerts(app: app))
         .onDisappear {
             app.transfers.archivePasswords.cancel()
             app.releaseRemoteConnections()
@@ -552,9 +543,7 @@ private struct UndoFailureSheet: View {
 
     var body: some View {
         if let failure = app.undoFailure {
-            VStack(alignment: .leading, spacing: 12) {
-                Text(failure.undoing ? L10n.text("Couldn't Undo") : L10n.text("Couldn't Redo"))
-                    .font(.headline)
+            FiletorDialogLayout(title: failure.undoing ? L10n.text("Couldn't Undo") : L10n.text("Couldn't Redo"), width: 440) {
                 if let item = failure.item {
                     FileDialogItemRow(file: item.url, isDirectory: item.isDirectory, iconURL: item.iconURL) {
                         if item.size != nil || item.modified != nil {
@@ -581,21 +570,23 @@ private struct UndoFailureSheet: View {
                     }
                     .foregroundStyle(.secondary)
                 }
-                HStack {
+            } actions: { scale in
+                Group {
                     Button(L10n.text("Stop"), role: .cancel) { app.resolveUndoFailure(failure.id, choice: .stop) }
+                        .buttonStyle(PathsButtonStyle(scale: scale))
                         .keyboardShortcut(.cancelAction)
                     Spacer()
                     if app.resolvingUndoFailure { ProgressView().controlSize(.small) }
                     Button(L10n.text("Skip")) { app.resolveUndoFailure(failure.id, choice: .skip) }
+                        .buttonStyle(PathsButtonStyle(scale: scale))
                     if failure.canRetry {
                         Button(L10n.text("Retry")) { app.resolveUndoFailure(failure.id, choice: .retry) }
+                            .buttonStyle(PathsButtonStyle(scale: scale, prominent: true))
                             .keyboardShortcut(.defaultAction)
                     }
                 }
                 .disabled(app.resolvingUndoFailure)
             }
-            .padding(20)
-            .frame(width: 440)
             .interactiveDismissDisabled()
         }
     }
@@ -610,7 +601,40 @@ private struct AppDialogs: ViewModifier {
             .floatingPanel(isPresented: Binding(get: { app.hasFileDialog }, set: {
                 if !$0 { app.dismissFileDialog() }
             })) {
-                if let request = app.newFolderRequest {
+                if let message = app.alert {
+                    FiletorDialog(title: L10n.text("Filetor+"), confirmTitle: L10n.text("OK"), kind: .message, confirm: {
+                        if app.alert == message { app.dismissFileDialog() }
+                    }) {
+                        ViewThatFits(in: .vertical) {
+                            Text(message).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                            ScrollView {
+                                Text(message).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                        }
+                        .frame(maxHeight: 240)
+                    }
+                } else if let request = app.pendingDelete {
+                    FiletorDialog(title: L10n.text("Delete Immediately?"), confirmTitle: L10n.text("Delete"),
+                                  kind: .destructive, confirm: {
+                        guard app.pendingDelete?.id == request.id else { return }
+                        app.confirmDelete(request)
+                        app.restoreFileDialogFocus()
+                    }) {
+                        Text(deletionMessage(for: request))
+                    }
+                    .id(request.id)
+                } else if let request = app.modalRenameRequest {
+                    FiletorDialog(title: L10n.text("Rename"), confirmTitle: L10n.text("Rename"),
+                                  canConfirm: !app.renameText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                                  confirm: {
+                        app.commitRename(request, name: app.renameText)
+                        app.restoreFileDialogFocus()
+                    }) {
+                        FilePathText(url: request.url)
+                        FiletorDialogTextField(title: L10n.text("Name"), text: $model.renameText)
+                    }
+                    .id(request.id)
+                } else if let request = app.newFolderRequest {
                     FiletorDialog(title: L10n.text("New Folder"), confirmTitle: L10n.text("Create"),
                                   canConfirm: app.canSubmitNewFolderName, confirm: { app.confirmNewFolder(request) }) {
                         FiletorDialogTextField(title: L10n.text("Folder name"), text: $model.newFolderName)
@@ -618,36 +642,20 @@ private struct AppDialogs: ViewModifier {
                 }
             }
     }
-}
 
-/// The alerts live in their own modifier so the main view body stays quick to type-check.
-private struct AppAlerts: ViewModifier {
-    let app: AppModel
-
-    func body(content: Content) -> some View {
-        content
-            .alert(L10n.text("Delete Immediately?"), isPresented: Binding(
-            get: { app.pendingDelete != nil },
-            set: { if !$0 { app.pendingDelete = nil } }
-        ), presenting: app.pendingDelete) { request in
-            Button(L10n.text("Delete"), role: .destructive) { app.confirmDelete(request) }
-            Button(L10n.text("Cancel"), role: .cancel) { app.pendingDelete = nil }
-        } message: { request in
-            let items = request.items
-            let file = items.count == 1 ? items.first?.url : nil
-            if let file, let container = app.fileSystems.containerPresentation(at: file),
-               let backing = app.fileSystems.backingItem(for: file) {
-                let entryPath = FileReference(file).path.drop(while: { $0 == "/" })
-                Text(L10n.format(container.deleteEntryFormat, "\(entryPath)", backing.lastPathComponent))
-            } else {
-                let selection = file.map(deletionTarget) ?? L10n.count("%lld items", items.count)
-                let folderObjects = items.compactMap(\.contentsCount).reduce(0, +)
-                let message = folderObjects > 0
-                    ? L10n.format("%@ will be deleted right away, including %@ objects in the selected folders. You can't undo this.", "\(selection)", "\(folderObjects)")
-                    : L10n.format("%@ will be deleted right away. You can't undo this.", "\(selection)")
-                Text(message)
-            }
+    private func deletionMessage(for request: AppModel.DeleteRequest) -> String {
+        let items = request.items
+        let file = items.count == 1 ? items.first?.url : nil
+        if let file, let container = app.fileSystems.containerPresentation(at: file),
+           let backing = app.fileSystems.backingItem(for: file) {
+            let entryPath = FileReference(file).path.drop(while: { $0 == "/" })
+            return L10n.format(container.deleteEntryFormat, "\(entryPath)", backing.lastPathComponent)
         }
+        let selection = file.map(deletionTarget) ?? L10n.count("%lld items", items.count)
+        let folderObjects = items.compactMap(\.contentsCount).reduce(0, +)
+        return folderObjects > 0
+            ? L10n.format("%@ will be deleted right away, including %@ objects in the selected folders. You can't undo this.", selection, "\(folderObjects)")
+            : L10n.format("%@ will be deleted right away. You can't undo this.", selection)
     }
 
     private func deletionTarget(_ file: URL) -> String {

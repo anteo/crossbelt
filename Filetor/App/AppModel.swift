@@ -275,6 +275,7 @@ final class AppModel {
     }
     var alert: String?
     struct DeleteRequest {
+        let id = UUID()
         let items: [FileMutationItem]
         var updateSelection: ((Set<URL>) -> Void)? = nil
     }
@@ -573,9 +574,21 @@ final class AppModel {
             && !hasFileDialog
     }
 
-    var hasFileDialog: Bool { newFolderRequest != nil }
+    var modalRenameRequest: PaneRenameRequest? {
+        active.viewMode == 0 ? nil : renameRequest(in: active)
+    }
 
-    func dismissFileDialog() { cancelNewFolder() }
+    var hasFileDialog: Bool {
+        alert != nil || pendingDelete != nil || modalRenameRequest != nil || newFolderRequest != nil
+    }
+
+    func dismissFileDialog() {
+        if alert != nil { alert = nil }
+        else if pendingDelete != nil { pendingDelete = nil }
+        else if let request = modalRenameRequest { cancelRename(request) }
+        else { cancelNewFolder(); return }
+        restoreFileDialogFocus()
+    }
 
     func restoreFileDialogFocus() {
         DispatchQueue.main.async {

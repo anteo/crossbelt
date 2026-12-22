@@ -9,6 +9,10 @@
 - Compare and synchronize folders across local disks, mounted shares, SFTP and S3. Review differences as a folder tree, choose actions for individual files or entire branches, and see the total size by direction.
 - Synchronization history tracks previously synchronized copies and remembers manual Skip and copy choices. In **Both ways**, review conflicting edits and choose whether to restore a removed file or move its remaining local copy to Trash.
 
+### Improvements
+
+- File dialogs use the same style for renaming, deletion confirmations and error messages.
+
 ### Bug fixes
 
 - **New Folder** asks for a name before creating the folder on S3 and reports when that name is already in use.

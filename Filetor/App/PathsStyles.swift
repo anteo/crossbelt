@@ -21,17 +21,20 @@ struct FilePathText: View {
 struct PathsButtonStyle: ButtonStyle {
     var scale: CGFloat = 1
     var prominent = false
+    var destructive = false
 
     func makeBody(configuration: Configuration) -> some View {
         let shape = RoundedRectangle(cornerRadius: 7)
+        let filled = prominent || destructive
+        let fill = if destructive { Color(nsColor: .systemRed) }
+            else if prominent { Color.filetor }
+            else { Color(nsColor: .controlBackgroundColor) }
         configuration.label
             .padding(.horizontal, 12 * scale)
             .padding(.vertical, 5 * scale)
-            .foregroundStyle(prominent ? Color.white : Color.primary)
-            .background(
-                shape.fill(prominent ? AnyShapeStyle(Color.filetor) : AnyShapeStyle(Color(nsColor: .controlBackgroundColor)))
-            )
-            .overlay(shape.strokeBorder(Color.primary.opacity(prominent ? 0 : 0.18)))
+            .foregroundStyle(filled ? Color.white : Color.primary)
+            .background(shape.fill(fill))
+            .overlay(shape.strokeBorder(Color.primary.opacity(filled ? 0 : 0.18)))
             .overlay(shape.fill(prominent ? Color.black.opacity(configuration.isPressed ? 0.22 : 0) : Color.primary.opacity(configuration.isPressed ? 0.12 : 0)))
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
             .animation(.easeOut(duration: 0.08), value: configuration.isPressed)

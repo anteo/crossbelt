@@ -21,8 +21,11 @@ struct FiletorDialogLayout<Content: View, Actions: View>: View {
 }
 
 struct FiletorDialog<Content: View>: View {
+    enum Kind: Equatable { case form, destructive, message }
+
     let title: String
     let confirmTitle: String
+    var kind: Kind = .form
     var width: CGFloat = 360
     var canConfirm = true
     let confirm: () -> Void
@@ -34,18 +37,27 @@ struct FiletorDialog<Content: View>: View {
             content()
         } actions: { scale in
             Spacer()
-            Button(L10n.text("Cancel"), role: .cancel) { close() }
-                .buttonStyle(PathsButtonStyle(scale: scale))
-                .keyboardShortcut(.cancelAction)
-            primaryButton(scale: scale).keyboardShortcut(.defaultAction)
+            if kind != .message {
+                Button(L10n.text("Cancel"), role: .cancel) { close() }
+                    .buttonStyle(PathsButtonStyle(scale: scale))
+                    .keyboardShortcut(.cancelAction)
+            }
+            if kind == .destructive {
+                primaryButton(scale: scale)
+            } else {
+                primaryButton(scale: scale).keyboardShortcut(.defaultAction)
+            }
         }
-        .onSubmit { if canConfirm { confirm() } }
-        .onExitCommand { close() }
+        .onSubmit { if kind != .destructive && canConfirm { confirm() } }
+        .onExitCommand {
+            if kind == .message { confirm() }
+            else { close() }
+        }
     }
 
     private func primaryButton(scale: CGFloat) -> some View {
-        Button(confirmTitle, action: confirm)
-            .buttonStyle(PathsButtonStyle(scale: scale, prominent: true))
+        Button(confirmTitle, role: kind == .destructive ? .destructive : nil, action: confirm)
+            .buttonStyle(PathsButtonStyle(scale: scale, prominent: true, destructive: kind == .destructive))
             .opacity(canConfirm ? 1 : 0.45)
             .disabled(!canConfirm)
     }

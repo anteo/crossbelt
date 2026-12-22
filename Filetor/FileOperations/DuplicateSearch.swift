@@ -328,11 +328,15 @@ struct DuplicateSearchPanel: View {
         .task(id: scope) {
             if search.loadedScope != scope { await search.load(scope: scope) }
         }
-        .alert(L10n.text("Move marked copies to Trash?"), isPresented: $confirmsTrash) {
-            Button(L10n.text("Cancel"), role: .cancel) {}
-            Button(L10n.text("Move to Trash"), role: .destructive) { search.moveMarkedToTrash(using: app) }
-        } message: {
-            Text(L10n.format("Files to move to Trash: %@", String(search.marked.count)))
+        .disabled(confirmsTrash)
+        .floatingPanel(isPresented: $confirmsTrash) {
+            FiletorDialog(title: L10n.text("Move marked copies to Trash?"), confirmTitle: L10n.text("Move to Trash"),
+                          kind: .destructive, confirm: {
+                confirmsTrash = false
+                search.moveMarkedToTrash(using: app)
+            }) {
+                Text(L10n.format("Files to move to Trash: %@", String(search.marked.count)))
+            }
         }
     }
 }

@@ -32,8 +32,6 @@ struct FileListView: View {
     }
 
     private var filePane: some View {
-        @Bindable var model = app
-        let modalRename = pane.viewMode == 0 ? nil : app.renameRequest(in: pane)
         let freeSpaceURL = statusBar && pane.tagFilter == nil && !pane.searchActive && pane.fileDirectory?.isFileURL == true
             ? pane.fileDirectory : nil
         return PaneLayout(scale: scale, isActive: isActive, dual: app.dual) {
@@ -44,16 +42,6 @@ struct FileListView: View {
         } content: {
             SearchSummaryBar(pane: pane, scale: scale)
             table.focusEffectDisabled()
-        }
-        .alert(L10n.text("Rename"), isPresented: Binding(
-            get: { modalRename != nil && app.renameRequest(in: pane) == modalRename },
-            set: { _ in }
-        ), presenting: modalRename) { request in
-            TextField(L10n.text("Name"), text: $model.renameText)
-            Button(L10n.text("Cancel"), role: .cancel) { app.cancelRename(request) }
-            Button(L10n.text("Rename")) { app.commitRename(request, name: app.renameText) }
-        } message: { request in
-            Text(FileReference(request.url).displayPath)
         }
         .background {
             ForEach(pane.directoryWatches, id: \.self) { watch in
