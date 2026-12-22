@@ -635,10 +635,12 @@ extension View {
 }
 
 /// Slider in the Finder look: grey track, accent colour left of the knob, round white knob, no tick marks.
-private struct IconSlider: View {
+struct IconSlider: View {
     @Binding var value: Double
     let range: ClosedRange<Double>
     let scale: CGFloat
+    var step: Double = 1
+    var trackThickness: CGFloat = 4
 
     var body: some View {
         GeometryReader { geo in
@@ -647,8 +649,8 @@ private struct IconSlider: View {
             let fraction = (value - range.lowerBound) / (range.upperBound - range.lowerBound)
             let x = CGFloat(min(max(fraction, 0), 1)) * travel
             ZStack(alignment: .leading) {
-                Capsule().fill(Color.primary.opacity(0.12)).frame(height: 4 * scale)
-                Capsule().fill(Color.filetor).frame(width: x + knob / 2, height: 4 * scale)
+                Capsule().fill(Color.primary.opacity(0.12)).frame(height: trackThickness * scale)
+                Capsule().fill(Color.filetor).frame(width: x + knob / 2, height: trackThickness * scale)
                 Circle()
                     .fill(Color.white)
                     .overlay(Circle().strokeBorder(Color.black.opacity(0.12), lineWidth: 0.5))
@@ -661,7 +663,8 @@ private struct IconSlider: View {
             .gesture(
                 DragGesture(minimumDistance: 0).onChanged { g in
                     let f = min(max((g.location.x - knob / 2) / travel, 0), 1)
-                    value = (range.lowerBound + Double(f) * (range.upperBound - range.lowerBound)).rounded()
+                    let offset = Double(f) * (range.upperBound - range.lowerBound)
+                    value = min(range.upperBound, range.lowerBound + (offset / step).rounded() * step)
                 }
             )
         }
@@ -670,8 +673,8 @@ private struct IconSlider: View {
         .accessibilityValue("\(Int(value.rounded()))")
         .accessibilityAdjustableAction { direction in
             switch direction {
-            case .increment: value = min(value + 2, range.upperBound)
-            case .decrement: value = max(value - 2, range.lowerBound)
+            case .increment: value = min(value + max(2, step), range.upperBound)
+            case .decrement: value = max(value - max(2, step), range.lowerBound)
             @unknown default: break
             }
         }

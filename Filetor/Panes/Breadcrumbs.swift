@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 struct PaneLayout<Header: View, Content: View>: View {
@@ -27,6 +28,7 @@ struct PaneLayout<Header: View, Content: View>: View {
 
 struct PaneHeaderBar<Icon: View, Title: View, Status: View, Actions: View>: View {
     let scale: CGFloat
+    var gridIconSize: Binding<Double>? = nil
     @ViewBuilder let icon: () -> Icon
     @ViewBuilder let title: () -> Title
     @ViewBuilder let status: () -> Status
@@ -44,11 +46,18 @@ struct PaneHeaderBar<Icon: View, Title: View, Status: View, Actions: View>: View
                 title()
                     .font(.system(size: 14 * scale))
                     .frame(height: 19 * scale)
-                status()
-                    .font(.system(size: 13 * scale))
-                    .foregroundStyle(Color.primary.opacity(0.55))
-                    .lineLimit(1)
-                    .padding(.leading, 8 * scale)
+                HStack(spacing: 6 * scale) {
+                    status()
+                        .font(.system(size: 13 * scale))
+                        .foregroundStyle(Color.primary.opacity(0.55))
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if let gridIconSize {
+                        GridIconSizeControls(size: gridIconSize, scale: scale)
+                    }
+                }
+                .padding(.leading, 8 * scale)
+                .frame(maxWidth: .infinity, alignment: .trailing)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -58,12 +67,79 @@ struct PaneHeaderBar<Icon: View, Title: View, Status: View, Actions: View>: View
     }
 }
 
+private struct GridIconSizeControls: View {
+    @Binding var size: Double
+    let scale: CGFloat
+
+    private let sizes = 32.0...160.0
+    private let step = 16.0
+
+    var body: some View {
+        HStack(spacing: 3 * scale) {
+            Image(systemName: "square.grid.2x2")
+                .font(.system(size: 11 * scale))
+                .foregroundStyle(.secondary)
+                .help(L10n.text("Icon Size"))
+                .accessibilityHidden(true)
+            sizeButton("minus", title: L10n.text("Decrease Icon Size"), size: max(sizes.lowerBound, size - step))
+            IconSlider(value: $size, range: sizes, scale: 0.65 * scale, step: step, trackThickness: 3)
+                .frame(minWidth: 34 * scale, maxWidth: 52 * scale)
+                .help(L10n.text("Icon Size"))
+                .accessibilityLabel(L10n.text("Icon Size"))
+            sizeButton("plus", title: L10n.text("Increase Icon Size"), size: min(sizes.upperBound, size + step))
+        }
+    }
+
+    private func sizeButton(_ icon: String, title: String, size newSize: Double) -> some View {
+        SizeButton(icon: icon, title: title, scale: scale, enabled: newSize != size) { size = newSize }
+            .frame(width: 16 * scale, height: 17 * scale)
+    }
+
+    // Keep the click on the button when the surrounding pane also observes taps for activation.
+    private struct SizeButton: NSViewRepresentable {
+        let icon: String
+        let title: String
+        let scale: CGFloat
+        let enabled: Bool
+        let action: () -> Void
+
+        func makeNSView(context: Context) -> NSButton {
+            let button = NSButton()
+            button.isBordered = false
+            button.imagePosition = .imageOnly
+            button.setButtonType(.momentaryPushIn)
+            button.target = context.coordinator
+            button.action = #selector(Coordinator.press)
+            return button
+        }
+
+        func updateNSView(_ button: NSButton, context: Context) {
+            context.coordinator.action = action
+            button.image = NSImage(systemSymbolName: icon, accessibilityDescription: nil)?
+                .withSymbolConfiguration(.init(pointSize: 10 * scale, weight: .semibold))
+            button.contentTintColor = NSColor(Color.filetor)
+            button.isEnabled = enabled
+            button.toolTip = title
+            button.setAccessibilityLabel(title)
+        }
+
+        func makeCoordinator() -> Coordinator { Coordinator() }
+
+        final class Coordinator: NSObject {
+            var action: (() -> Void)?
+
+            @objc func press() { action?() }
+        }
+    }
+}
+
 /// Clickable path and status above the file list.
 struct FolderPaneHeader: View {
     let pane: PaneModel
     let app: AppModel
     let status: String?
     let scale: CGFloat
+    @Binding var gridIconSize: Double
     @State private var contentWidth: CGFloat = 0
     @State private var viewWidth: CGFloat = 0
 
@@ -128,7 +204,7 @@ struct FolderPaneHeader: View {
 
     var body: some View {
         let location = pane.pathRoot
-        PaneHeaderBar(scale: scale) {
+        PaneHeaderBar(scale: scale, gridIconSize: pane.viewMode == 1 ? $gridIconSize : nil) {
             Button { pane.navigate(to: location.url) } label: {
                 Image(systemName: location.icon)
                     .frame(maxWidth: .infinity)

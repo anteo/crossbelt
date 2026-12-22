@@ -7,7 +7,7 @@ struct NetworkListView: View {
     let location: NetworkPane
     let app: AppModel
     let scale: CGFloat
-    let iconSize: CGFloat
+    @Binding var iconSize: Double
     let striped: Bool
     let isActive: Bool
     let nameLeadingInset: CGFloat
@@ -47,7 +47,7 @@ struct NetworkListView: View {
     }
 
     private var header: some View {
-        PaneHeaderBar(scale: scale) {
+        PaneHeaderBar(scale: scale, gridIconSize: pane.viewMode == 1 ? $iconSize : nil) {
             Image(systemName: "globe")
                 .accessibilityHidden(true)
         } title: {
@@ -160,7 +160,7 @@ struct NetworkListView: View {
     }
 
     private func iconGrid(_ ordered: [NetworkServer]) -> some View {
-        PaneIconGrid(app: app, pane: pane, iconSize: iconSize, scale: scale,
+        PaneIconGrid(app: app, pane: pane, iconSize: CGFloat(iconSize), scale: scale,
                      scrollTarget: selectedID) {
             select(nil)
         } handleKey: { event, columns, pageRows in
@@ -173,13 +173,14 @@ struct NetworkListView: View {
     }
 
     private func serverIcon(_ server: NetworkServer) -> some View {
-        serverActions(for: server) {
+        let side = CGFloat(iconSize) * scale
+        return serverActions(for: server) {
             PaneIconTile(name: server.name, subtitle: server.protocolName, scale: scale,
                          selected: selectedID == server.id, selectionIsActive: app.active === pane) { _ in
                 Image(systemName: "desktopcomputer")
-                    .font(.system(size: iconSize * scale * 0.72))
+                    .font(.system(size: side * 0.72))
                     .foregroundStyle(Color.filetor)
-                    .frame(width: iconSize * scale, height: iconSize * scale)
+                    .frame(width: side, height: side)
                     .accessibilityHidden(true)
             }
         }

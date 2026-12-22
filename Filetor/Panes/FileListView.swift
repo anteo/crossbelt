@@ -9,14 +9,12 @@ struct FileListView: View {
     @AppStorage("striped") private var striped = true
     @AppStorage("statusBar") private var statusBar = true
     @AppStorage("listIconSize") private var listIconSize = 17.0
+    @AppStorage("gridIconSize") private var gridIconSize = 48.0
     @AppStorage("themedFolders") private var themedFolders = false
     @AppStorage("folderColor") private var folderColor = "multi"
     @State private var freeSpace: (url: URL, text: String)?
     var isActive = false
     var isBesideSidebar = false
-
-    /// Icon size in the icon view follows the Row size slider (14...40 maps to 32...128).
-    private var gridIconSide: CGFloat { 32 + CGFloat(min(listIconSize, 40) - 14) / 26 * 96 }
 
     private var scale: CGFloat { UIScale.value(textSize) }
     private var nameLeadingInset: CGFloat { isBesideSidebar ? 4 : 0 }
@@ -24,7 +22,7 @@ struct FileListView: View {
 
     var body: some View {
         if let location = pane.location as? NetworkPane {
-            NetworkListView(pane: pane, location: location, app: app, scale: scale, iconSize: gridIconSide, striped: striped,
+            NetworkListView(pane: pane, location: location, app: app, scale: scale, iconSize: $gridIconSize, striped: striped,
                             isActive: isActive, nameLeadingInset: nameLeadingInset)
         } else {
             filePane
@@ -37,7 +35,7 @@ struct FileListView: View {
         return PaneLayout(scale: scale, isActive: isActive, dual: app.dual) {
             FolderPaneHeader(
                 pane: pane, app: app, status: statusBar || pane.searchActive ? statusText : nil,
-                scale: scale
+                scale: scale, gridIconSize: $gridIconSize
             )
         } content: {
             SearchSummaryBar(pane: pane, scale: scale)
@@ -99,7 +97,7 @@ struct FileListView: View {
     private var tableContent: some View {
         if pane.viewMode == 1 {
             IconGridView(
-                pane: pane, app: app, scale: scale, gridIconSize: gridIconSide,
+                pane: pane, app: app, scale: scale, gridIconSize: CGFloat(gridIconSize),
                 showExtensions: viewPreferences.showExtensions, iconPreviews: viewPreferences.iconPreviews
             )
         } else if pane.viewMode == 2 {

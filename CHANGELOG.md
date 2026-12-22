@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Features
+
+- In icon view, adjust icon size with the slider or its − and + buttons in the status row beneath the folder path. Filetor+ remembers this size independently of list row height.
+
 ### Improvements
 
 - Photo thumbnails preserve their proportions and orientation in icon view, with rounded corners and a subtle shadow.

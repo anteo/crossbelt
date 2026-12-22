@@ -4361,6 +4361,17 @@
         }
       }
     },
+    "Decrease Icon Size" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Уменьшить значки"
+          }
+        }
+      }
+    },
     "Decrease Interface Size" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -6050,6 +6061,17 @@
         }
       }
     },
+    "Icon Size" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Размер значков"
+          }
+        }
+      }
+    },
     "Images" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -6068,6 +6090,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Включить вложенные папки"
+          }
+        }
+      }
+    },
+    "Increase Icon Size" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Увеличить значки"
           }
         }
       }
