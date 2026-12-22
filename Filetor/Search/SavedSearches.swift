@@ -590,8 +590,8 @@ final class SavedSearchStore {
 
 // MARK: - Dialog
 
-/// Buttons side by side at their own width; a button that does not fit moves to the next row.
-private struct ChipFlow: Layout {
+/// Places search controls at their natural width and wraps them to the next row.
+private struct SearchControlFlow: Layout {
     var spacing: CGFloat
 
     private func rows(_ subviews: Subviews, width: CGFloat) -> [[Int]] {
@@ -624,12 +624,12 @@ private struct ChipFlow: Layout {
         var y = bounds.minY
         for r in rows(subviews, width: bounds.width) {
             var x = bounds.minX
-            var rowHeight: CGFloat = 0
-            for i in r {
-                let size = subviews[i].sizeThatFits(.unspecified)
-                subviews[i].place(at: CGPoint(x: x, y: y), anchor: .topLeading, proposal: ProposedViewSize(size))
+            let sizes = r.map { subviews[$0].sizeThatFits(.unspecified) }
+            let rowHeight = sizes.map(\.height).max() ?? 0
+            for (i, size) in zip(r, sizes) {
+                let origin = CGPoint(x: x, y: y + (rowHeight - size.height) / 2)
+                subviews[i].place(at: origin, anchor: .topLeading, proposal: ProposedViewSize(size))
                 x += size.width + spacing
-                rowHeight = max(rowHeight, size.height)
             }
             y += rowHeight + spacing
         }
@@ -769,7 +769,7 @@ private struct SearchScopeFields: View {
 
     var body: some View {
         SearchFilterRow(L10n.text("Search in"), scale: scale) {
-            HStack(spacing: 12 * scale) {
+            SearchControlFlow(spacing: 8 * scale) {
                 Picker(L10n.text("Search in"), selection: Binding(
                     get: { draft.searchesWholeMac },
                     set: { wholeMac in
@@ -816,7 +816,7 @@ private struct SearchFilterFields: View {
         let fields: [(id: String, title: String)] = [("name", L10n.text("Name")), ("folder", L10n.text("Folder"))]
             + FileTableView.Coordinator.optionalColumns
         return SearchFilterRow(L10n.text("Sort by"), scale: s) {
-            HStack(spacing: 8 * s) {
+            SearchControlFlow(spacing: 8 * s) {
                 Picker(L10n.text("Sort by"), selection: Binding(
                     get: { draft.sort?.column ?? "" },
                     set: { column in
@@ -878,7 +878,7 @@ private struct SearchFilterFields: View {
         VStack(alignment: .leading, spacing: 10) {
             if features.contains(.kind) {
                 SearchFilterRow(L10n.text("Kind"), scale: s) {
-                    ChipFlow(spacing: 6) {
+                    SearchControlFlow(spacing: 6) {
                         ForEach(SearchGroup.all, id: \.key) { g in
                             ChipToggle(title: g.title, isOn: groupBinding(g.key), scale: s)
                         }
@@ -917,7 +917,7 @@ private struct SearchFilterFields: View {
             }
             if features.contains(.tags) {
                 SearchFilterRow(L10n.text("Tags"), scale: s) {
-                    ChipFlow(spacing: 6) {
+                    SearchControlFlow(spacing: 6) {
                         ForEach(tagChoices, id: \.self) { name in
                             ChipToggle(title: name, isOn: tagBinding(name), scale: s)
                         }

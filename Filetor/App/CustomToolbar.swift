@@ -102,7 +102,7 @@ private struct SearchOptionsButton: NSViewRepresentable {
                 app: parent.app, pane: parent.pane, scale: parent.scale, showsAI: parent.showsAI,
                 close: { [weak self] in self?.close() }
             )
-            .frame(width: 470 * parent.scale)
+            .frame(width: 520 * parent.scale)
             .fixedSize(horizontal: false, vertical: true)
             .tint(Color.filetor))
             popover.behavior = .applicationDefined
