@@ -257,7 +257,7 @@ private struct MetadataSourceEditor: View {
 
     private var scriptEditor: some View {
         VStack(alignment: .leading, spacing: 8 * scale) {
-            Text(L10n.text("Use filetor_meta_each_file to visit files, filetor_meta_set for one value, and filetor_meta_add for list items."))
+            Text(L10n.text("Use filetor_meta_each to visit files, filetor_meta_set for one value, and filetor_meta_add for list items."))
                 .font(.system(size: 11 * scale)).foregroundStyle(.secondary)
             ExternalScriptField(text: $source.script, scale: scale, title: L10n.text("Script"), scrolls: true, cancel: cancel)
             HStack {
@@ -277,7 +277,7 @@ private struct MetadataSourceEditor: View {
         filetor_meta_set extension "${file_path:e}"
     }
 
-    filetor_meta_each_file extract
+    filetor_meta_each extract
     """#
 
     private func testScript() {

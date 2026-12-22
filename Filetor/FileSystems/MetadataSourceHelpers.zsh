@@ -1,6 +1,6 @@
-# filetor_meta_each_file function [argument ...]
+# filetor_meta_each function [argument ...]
 # The function receives the file path first and any extra arguments after it.
-filetor_meta_each_file() {
+filetor_meta_each() {
     (( $# )) || return 2
     [[ -r "$FILETOR_META_FILES" ]] || return 2
     local handler="$1" id file_path exit_status REPLY manifest_fd

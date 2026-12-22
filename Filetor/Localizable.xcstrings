@@ -12701,13 +12701,13 @@
         }
       }
     },
-    "Use filetor_meta_each_file to visit files, filetor_meta_set for one value, and filetor_meta_add for list items." : {
+    "Use filetor_meta_each to visit files, filetor_meta_set for one value, and filetor_meta_add for list items." : {
       "extractionState" : "manual",
       "localizations" : {
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Используйте filetor_meta_each_file для обхода файлов, filetor_meta_set для одного значения и filetor_meta_add для элементов списка."
+            "value" : "Используйте filetor_meta_each для обхода файлов, filetor_meta_set для одного значения и filetor_meta_add для элементов списка."
           }
         }
       }
