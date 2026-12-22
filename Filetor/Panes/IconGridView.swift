@@ -1,4 +1,5 @@
 import AppKit
+import ImageIO
 import QuickLookThumbnailing
 import SwiftUI
 
@@ -178,7 +179,7 @@ struct PaneIconGrid<ID: Hashable, Content: View>: View {
                                                        hasSelectionInsets: marqueeSelection != nil)
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: minimumWidth), spacing: PaneIconGridLayout.spacing)],
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: minimumWidth), spacing: PaneIconGridLayout.spacing, alignment: .top)],
                               spacing: PaneIconGridLayout.rowSpacing, content: content)
                         .padding(PaneIconGridLayout.padding)
                         .frame(minHeight: viewport.size.height, alignment: .top)
@@ -239,6 +240,7 @@ struct PaneFileIcon: View {
     @AppStorage("themedFolders") private var themedFolders = false
     @AppStorage("folderColor") private var folderColor = "multi"
     @State private var image: NSImage?
+    @State private var photoPreview: NSImage?
 
     init(item: FileItem, side: CGFloat, preview: Bool = false, large: Bool = false,
          selected: Bool = false, interaction: PaneItemInteraction? = nil) {
@@ -264,11 +266,23 @@ struct PaneFileIcon: View {
     var body: some View {
         let tint = FolderTint(folderColor)
         let previewItem = self.previewItem
-        let displayImage = previewItem.flatMap { PaneFilePreview.cachedImage(for: $0, side: side) }
-            ?? image ?? previewItem.map { FileTableView.Coordinator.rowIcon(for: $0) }
+        let thumbnail = previewItem.flatMap {
+            PaneFilePreview.cachedImage(for: $0, side: side, preserveAspect: preservesPhotoAspect)
+                ?? (preservesPhotoAspect ? photoPreview : nil)
+        }
+        let displayImage = thumbnail ?? image ?? previewItem.map { FileTableView.Coordinator.rowIcon(for: $0) }
         let inset = interaction == nil ? 0 : PaneIconGridLayout.iconSelectionInset
         Group {
-            if let displayImage {
+            if preservesPhotoAspect, let thumbnail, thumbnail.size.width > 0, thumbnail.size.height > 0 {
+                let fit = side / max(thumbnail.size.width, thumbnail.size.height)
+                let corners = RoundedRectangle(cornerRadius: min(8, side * 0.1))
+                Image(nsImage: thumbnail)
+                    .resizable()
+                    .interpolation(.high)
+                    .frame(width: thumbnail.size.width * fit, height: thumbnail.size.height * fit)
+                    .clipShape(corners)
+                    .shadow(color: .black.opacity(0.24), radius: 3, y: 1)
+            } else if let displayImage {
                 Image(nsImage: displayImage).resizable().interpolation(.high)
                     .frame(width: side, height: side)
             } else {
@@ -295,6 +309,8 @@ struct PaneFileIcon: View {
             await load(tint: tint)
         }
     }
+
+    private var preservesPhotoAspect: Bool { large && FileTools.isImage(url) }
 
     private var previewItem: FileItem? {
         guard preview, url.isFileURL, let item, !item.isDirectory else { return nil }
@@ -326,15 +342,21 @@ struct PaneFileIcon: View {
         if let item = previewItem {
             let linksToFolder = item.isLink && !item.isPackage ? await ThemedFolderIcon.resolveLinkDestination(for: item) : false
             guard !Task.isCancelled else { return }
-            if !linksToFolder, let thumbnail = await PaneFilePreview.image(for: item, side: side) {
-                if !Task.isCancelled { image = thumbnail }
+            if !linksToFolder, let thumbnail = await PaneFilePreview.image(for: item, side: side, preserveAspect: preservesPhotoAspect) {
+                if !Task.isCancelled {
+                    if preservesPhotoAspect { photoPreview = thumbnail }
+                    else { image = thumbnail }
+                }
                 return
             }
         }
 
         guard !Task.isCancelled else { return }
         let fileImage = await PanePathIcon.image(for: url, side: side, item: item)
-        if !Task.isCancelled { image = fileImage }
+        if !Task.isCancelled {
+            photoPreview = nil
+            image = fileImage
+        }
     }
 
     private struct IconRequest: Equatable {
@@ -357,16 +379,16 @@ struct PaneFileIcon: View {
     }()
     private static var loading: [String: Task<Void, Never>] = [:]
 
-    static func cachedImage(for item: FileItem, side: CGFloat) -> NSImage? {
-        let key = cacheKey(for: item, side: roundedSide(side), scale: backingScale)
+    static func cachedImage(for item: FileItem, side: CGFloat, preserveAspect: Bool = false) -> NSImage? {
+        let key = cacheKey(for: item, side: roundedSide(side), scale: backingScale, preserveAspect: preserveAspect)
         return cache.object(forKey: key as NSString)
     }
 
-    static func image(for item: FileItem, side: CGFloat) async -> NSImage? {
+    static func image(for item: FileItem, side: CGFloat, preserveAspect: Bool = false) async -> NSImage? {
         guard item.url.isFileURL, !Task.isCancelled else { return nil }
         let side = roundedSide(side)
         let scale = backingScale
-        let key = cacheKey(for: item, side: side, scale: scale)
+        let key = cacheKey(for: item, side: side, scale: scale, preserveAspect: preserveAspect)
         if let image = cache.object(forKey: key as NSString) { return image }
 
         let task: Task<Void, Never>
@@ -375,10 +397,17 @@ struct PaneFileIcon: View {
         } else {
             task = Task { @MainActor in
                 defer { loading[key] = nil }
+                let pixels = Int((side * scale).rounded(.up))
+                if preserveAspect, let bitmap = await Task.detached(priority: .utility, operation: {
+                    Self.photoThumbnail(at: item.url, maxPixels: pixels)
+                }).value {
+                    let image = NSImage(cgImage: bitmap, size: NSSize(width: bitmap.width, height: bitmap.height))
+                    cache.setObject(image, forKey: key as NSString, cost: bitmap.bytesPerRow * bitmap.height)
+                    return
+                }
                 let request = QLThumbnailGenerator.Request(fileAt: item.url, size: CGSize(width: side, height: side),
                                                            scale: scale, representationTypes: .thumbnail)
                 if let thumbnail = try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: request) {
-                    let pixels = Int((side * scale).rounded(.up))
                     cache.setObject(thumbnail.nsImage, forKey: key as NSString, cost: pixels * pixels * 4)
                 }
             }
@@ -388,13 +417,25 @@ struct PaneFileIcon: View {
         return cache.object(forKey: key as NSString)
     }
 
+    private nonisolated static func photoThumbnail(at url: URL, maxPixels: Int) -> CGImage? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else {
+            return nil
+        }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixels,
+        ]
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+    }
+
     private static var backingScale: CGFloat { NSScreen.main?.backingScaleFactor ?? 2 }
 
     /// Groups nearby icon sizes so a zoom step can reuse the same thumbnail.
     private static func roundedSide(_ side: CGFloat) -> CGFloat { (side / 16).rounded(.up) * 16 }
 
-    private static func cacheKey(for item: FileItem, side: CGFloat, scale: CGFloat) -> String {
-        "\(item.url.absoluteString)|\(side)|\(scale)|\(item.created.timeIntervalSinceReferenceDate)|\(item.modified.timeIntervalSinceReferenceDate)|\(item.size)"
+    private static func cacheKey(for item: FileItem, side: CGFloat, scale: CGFloat, preserveAspect: Bool) -> String {
+        "\(item.url.absoluteString)|\(side)|\(scale)|\(preserveAspect)|\(item.created.timeIntervalSinceReferenceDate)|\(item.modified.timeIntervalSinceReferenceDate)|\(item.size)"
     }
 }
 
