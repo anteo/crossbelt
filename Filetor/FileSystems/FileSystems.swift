@@ -603,24 +603,31 @@ nonisolated final class FileSystems: @unchecked Sendable {
         return item
     }
 
-    private static func validName(_ name: String) -> Bool {
+    static func validName(_ name: String) -> Bool {
         !name.isEmpty && name != "." && name != ".." && !name.contains("/") && !name.contains("\0")
     }
 
-    func create(in directory: URL, folder: Bool) async throws -> FileMutationItem {
+    private static var defaultFolderName: String { L10n.text("Untitled Folder") }
+
+    func canRenameNewFolder(in directory: URL) -> Bool {
+        allows(.rename, at: directory.appending(path: Self.defaultFolderName, directoryHint: .isDirectory))
+    }
+
+    func create(in directory: URL, folder: Bool, named name: String? = nil) async throws -> FileMutationItem {
+        if let name, !Self.validName(name) { throw CocoaError(.fileWriteInvalidFileName) }
         let provider = try require(folder ? .createDirectory : .createFile, at: directory)
-        let base = folder ? L10n.text("Untitled Folder") : "untitled"
+        let base = folder ? Self.defaultFolderName : "untitled"
         var suffix = 1
         while true {
             try Task.checkCancellation()
             let stem = suffix == 1 ? base : "\(base) \(suffix)"
-            let name = folder ? stem : stem + ".txt"
-            let target = directory.appending(path: name, directoryHint: folder ? .isDirectory : .notDirectory)
+            let fileName = name ?? (folder ? stem : stem + ".txt")
+            let target = directory.appending(path: fileName, directoryHint: folder ? .isDirectory : .notDirectory)
             do {
                 let created = try await provider.create(FileReference(target), directory: folder, contentsOf: nil)
                 guard created.url == target else { throw CocoaError(.fileWriteUnknown) }
                 return created
-            } catch let error as CocoaError where error.code == .fileWriteFileExists {
+            } catch let error as CocoaError where error.code == .fileWriteFileExists && name == nil {
                 suffix += 1
             }
         }

@@ -73,6 +73,12 @@ struct PaneRenameRequest: Equatable {
     }
 }
 
+struct NewFolderRequest: Equatable {
+    let paneID: UUID
+    let generation: Int
+    let directory: URL
+}
+
 @Observable
 final class PaneGroup {
     var tabs: [PaneModel]
@@ -290,6 +296,11 @@ final class AppModel {
     var sync: SyncSession?
     private(set) var renameRequest: PaneRenameRequest?
     var renameText = ""
+    private(set) var newFolderRequest: NewFolderRequest?
+    var newFolderName = ""
+    var canSubmitNewFolderName: Bool {
+        FileSystems.validName(newFolderName.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
     /// Steps that ⌘Z can undo, and steps that ⇧⌘Z can do again (newest last).
     private(set) var undoSteps: [UndoStep] = []
     private(set) var redoSteps: [UndoStep] = []
@@ -559,6 +570,17 @@ final class AppModel {
 
     func canFocusContent(of pane: PaneModel) -> Bool {
         active === pane && !showGoTo && !showPalette && !showTransfers && !showSettings && !showQuickSelect
+            && !hasFileDialog
+    }
+
+    var hasFileDialog: Bool { newFolderRequest != nil }
+
+    func dismissFileDialog() { cancelNewFolder() }
+
+    func restoreFileDialogFocus() {
+        DispatchQueue.main.async {
+            _ = self.focusActivePane()
+        }
     }
 
     func handlePaneFocusShortcut(_ event: NSEvent, from pane: PaneModel, isEditing: Bool = false) -> Bool {
@@ -703,16 +725,41 @@ final class AppModel {
     }
 
     func newFile() { createItem(folder: false) }
-    func newFolder() { createItem(folder: true) }
 
-    private func createItem(folder: Bool) {
+    func newFolder() {
+        let pane = active
+        guard let directory = pane.fileWriteDirectory, fileSystems.allows(.createDirectory, at: directory) else { return }
+        if fileSystems.canRenameNewFolder(in: directory) {
+            createItem(folder: true)
+        } else {
+            newFolderName = ""
+            newFolderRequest = NewFolderRequest(paneID: pane.id, generation: pane.navigationGeneration, directory: directory)
+        }
+    }
+
+    func cancelNewFolder() {
+        guard newFolderRequest != nil else { return }
+        newFolderRequest = nil
+        restoreFileDialogFocus()
+    }
+
+    func confirmNewFolder(_ request: NewFolderRequest) {
+        guard newFolderRequest == request, canSubmitNewFolderName else { return }
+        cancelNewFolder()
+        let pane = active
+        guard pane.id == request.paneID, pane.navigationGeneration == request.generation,
+              pane.fileWriteDirectory == request.directory else { return }
+        createItem(folder: true, named: newFolderName.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    private func createItem(folder: Bool, named name: String? = nil) {
         let pane = active
         guard let directory = pane.fileWriteDirectory,
               fileSystems.allows(folder ? .createDirectory : .createFile, at: directory) else { return }
         let generation = pane.navigationGeneration
         Task { [weak self, weak pane, fileSystems] in
             do {
-                let item = try await fileSystems.create(in: directory, folder: folder)
+                let item = try await fileSystems.create(in: directory, folder: folder, named: name)
                 guard let self else { return }
                 if fileSystems.nativeURL(at: item.url) != nil {
                     self.pushUndo(folder ? L10n.text("New Folder") : L10n.text("New File"), retryOnFailure: true, work: Self.createdSteps(item))
@@ -724,9 +771,11 @@ final class AppModel {
                     pane.filter = ""
                 }
                 pane.addCreated(item.url)
-                if isActive {
+                if isActive, name == nil {
                     self.beginRename([item.url], in: pane, defaultExtension: folder ? nil : item.url.pathExtension)
                 }
+            } catch let error as CocoaError where error.code == .fileWriteFileExists && name != nil {
+                self?.alert = L10n.text("An item with this name already exists.")
             } catch {
                 self?.alert = error.localizedDescription
             }

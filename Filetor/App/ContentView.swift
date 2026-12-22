@@ -189,6 +189,7 @@ struct ContentView: View {
         .floatingPanel(isPresented: $model.showCustomize, inset: 12) {
             CustomizeSheet(app: app)
         }
+        .modifier(AppDialogs(app: app))
         .onChange(of: showSidebar) { _, v in app.sidebarVisibility = v ? .all : .detailOnly }
         .onChange(of: app.sidebarVisibility) { _, v in showSidebar = (v != .detailOnly) }
         .onChange(of: app.dual) { _, dual in
@@ -597,6 +598,25 @@ private struct UndoFailureSheet: View {
             .frame(width: 440)
             .interactiveDismissDisabled()
         }
+    }
+}
+
+private struct AppDialogs: ViewModifier {
+    let app: AppModel
+
+    func body(content: Content) -> some View {
+        @Bindable var model = app
+        content
+            .floatingPanel(isPresented: Binding(get: { app.hasFileDialog }, set: {
+                if !$0 { app.dismissFileDialog() }
+            })) {
+                if let request = app.newFolderRequest {
+                    FiletorDialog(title: L10n.text("New Folder"), confirmTitle: L10n.text("Create"),
+                                  canConfirm: app.canSubmitNewFolderName, confirm: { app.confirmNewFolder(request) }) {
+                        FiletorDialogTextField(title: L10n.text("Folder name"), text: $model.newFolderName)
+                    }
+                }
+            }
     }
 }
 

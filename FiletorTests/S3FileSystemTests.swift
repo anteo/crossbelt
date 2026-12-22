@@ -17,6 +17,42 @@ struct S3FileSystemTests {
         #expect(first.root != next.root)
     }
 
+    @Test @MainActor func newS3FolderAsksForItsNameAndReportsACollision() async throws {
+        let host = "named-folder.s3.example.invalid"
+        let provider = try makeS3Provider(host: host)
+        let app = AppModel(fileSystems: FileSystems(additional: [provider]))
+        app.active.navigate(to: provider.root)
+
+        app.newFolder()
+        try #require(app.newFolderRequest != nil)
+        #expect(!app.canSubmitNewFolderName)
+        app.newFolderName = "nested/name"
+        #expect(!app.canSubmitNewFolderName)
+        app.cancelNewFolder()
+        #expect(app.newFolderRequest == nil)
+        #expect(S3StubProtocol.log.requests(for: host).allSatisfy { $0.httpMethod != "PUT" })
+
+        app.newFolder()
+        let request = try #require(app.newFolderRequest)
+        app.newFolderName = "Drafts + Review"
+        #expect(app.canSubmitNewFolderName)
+        app.confirmNewFolder(request)
+        try #require(try await waitForPane { S3StubProtocol.log.requests(for: host).contains { $0.httpMethod == "PUT" } })
+        let upload = try #require(S3StubProtocol.log.requests(for: host).first { $0.httpMethod == "PUT" })
+        #expect(upload.url?.absoluteString.hasSuffix("/Drafts%20%2B%20Review/") == true)
+        #expect(upload.value(forHTTPHeaderField: "If-None-Match") == "*")
+        #expect(app.newFolderRequest == nil)
+        #expect(app.renameRequest(in: app.active) == nil)
+
+        app.newFolder()
+        let collision = try #require(app.newFolderRequest)
+        app.newFolderName = "Existing"
+        app.confirmNewFolder(collision)
+        try #require(try await waitForPane { app.alert != nil })
+        #expect(app.alert == L10n.text("An item with this name already exists."))
+        #expect(S3StubProtocol.log.requests(for: host).filter { $0.httpMethod == "PUT" }.count == 1)
+    }
+
     @Test func reviewedS3ReplacementChecksETagAndPublishesWithIfMatch() async throws {
         let host = "reviewed-copy.s3.example.invalid"
         let provider = try makeS3Provider(host: host)
@@ -293,6 +329,8 @@ private final class S3StubProtocol: URLProtocol, @unchecked Sendable {
                 ? "<Error><Code>InternalError</Code><Message>Copy failed on the server.</Message></Error>"
                 : "<CopyObjectResult><ETag>\(Self.editedETag)</ETag></CopyObjectResult>"
             body = Data(xml.utf8)
+        case "PUT" where host == "named-folder.s3.example.invalid" && url.absoluteString.hasSuffix("/"):
+            status = request.value(forHTTPHeaderField: "If-None-Match") == "*" ? 200 : 412
         case "PUT":
             let digest = SHA256.hash(data: Data("edited".utf8)).map { String(format: "%02x", $0) }.joined()
             if etag != serverETag || request.value(forHTTPHeaderField: "X-Amz-Content-Sha256") != digest { status = 412 }
@@ -329,6 +367,10 @@ private final class S3StubProtocol: URLProtocol, @unchecked Sendable {
             payload = object("raw/raw+plus.txt")
         case "my folder/" where delimiter == "/":
             payload = object("my+folder%2Freview+plan.txt")
+        case "Drafts + Review/":
+            payload = ""
+        case "Existing/":
+            payload = object("Existing%2F")
         case "folder/" where delimiter == nil && token == nil:
             payload = object("folder%2F") + object("folder%2Fa+file.txt")
                 + "<IsTruncated>true</IsTruncated><NextContinuationToken>next+page</NextContinuationToken>"

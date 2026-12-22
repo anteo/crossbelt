@@ -180,7 +180,8 @@ struct AppCommand: Identifiable {
     func title(in context: CommandContext) -> String { displayTitle?(context) ?? title }
 
     func canRun(in context: CommandContext) -> Bool {
-        requirement.allows(context.app, in: context.pane, items: context.selection) && isEnabled(context)
+        guard !context.app.hasFileDialog || id == "closeOverlay" else { return false }
+        return requirement.allows(context.app, in: context.pane, items: context.selection) && isEnabled(context)
     }
 
     @discardableResult
@@ -443,10 +444,11 @@ struct AppCommand: Identifiable {
         .init(id: "closeOverlay", title: L10n.text("Close Overlay"), section: .window, shortcuts: [.init(.escape, [], scope: .window)],
               inPalette: false, inShortcuts: false, isEnabled: {
                   let app = $0.app
-                  return app.showTransfers || app.showPalette || app.showGoTo || app.showQuickSelect
-                      || app.showShortcuts || app.showSearchOptions
+                  return app.hasFileDialog || app.showTransfers || app.showPalette || app.showGoTo
+                      || app.showQuickSelect || app.showShortcuts || app.showSearchOptions
               }, run: { c in
-            if c.app.showQuickSelect { c.app.dismissFileOverlay(\.showQuickSelect) }
+            if c.app.hasFileDialog { c.app.dismissFileDialog() }
+            else if c.app.showQuickSelect { c.app.dismissFileOverlay(\.showQuickSelect) }
             else if c.app.showTransfers { c.app.showTransfers = false }
             else if c.app.showPalette { c.app.dismissFileOverlay(\.showPalette) }
             else if c.app.showGoTo { c.app.dismissFileOverlay(\.showGoTo) }
