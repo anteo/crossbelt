@@ -690,7 +690,7 @@ private struct ToolPanels: ViewModifier {
         .floatingPanel(isPresented: Binding(get: { app.optimizeURLs != nil }, set: { if !$0 { app.optimizeURLs = nil } })) {
             if let urls = app.optimizeURLs { OptimizeSheet(app: app, urls: urls) }
         }
-        .floatingPanel(isPresented: Binding(get: { app.batchRename != nil }, set: { if !$0 { app.batchRename = nil } })) {
+        .floatingPanel(isPresented: Binding(get: { app.batchRename != nil }, set: { if !$0 { app.batchRename = nil } }), inset: 20) {
             if let urls = app.batchRename { BatchRenameSheet(app: app, urls: urls) }
         }
         .floatingPanel(isPresented: Binding(get: { !app.externalToolOutputs.isEmpty }, set: {

@@ -354,11 +354,16 @@ nonisolated struct BatchRenamePlan: Sendable {
         return FileUndoWork(operations: [.init(describe: details, undo: { perform(undo: true) }, redo: { perform() })])
     }
 
+    static func invalidName(_ name: String) -> String? {
+        if name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return L10n.text("A name cannot be empty.") }
+        if !FileSystems.validName(name) { return L10n.format("\"%@\" is not a valid name.", "\(name)") }
+        return nil
+    }
+
     static func nameProblem(in pairs: [(URL, String)]) -> String? {
         var destinations = Set<String>()
         for (url, name) in pairs {
-            if name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return L10n.text("A name cannot be empty.") }
-            if name == "." || name == ".." || name.contains("/") || name.contains("\0") { return L10n.format("\"%@\" is not a valid name.", "\(name)") }
+            if let message = invalidName(name) { return message }
             let directory = url.deletingLastPathComponent()
             let key = directory.isFileURL ? directory.standardizedFileURL.path : directory.absoluteString
             if !destinations.insert(key + "/" + name).inserted {

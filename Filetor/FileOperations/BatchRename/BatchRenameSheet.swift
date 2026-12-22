@@ -1,125 +1,489 @@
 import SwiftUI
 
-/// Rename several files at once: replace text, add text, or number them. Shows a live preview.
 struct BatchRenameSheet: View {
     let app: AppModel
     let urls: [URL]
     @Environment(\.closePanel) private var dismiss
     @AppStorage("textSize") private var textSize = 1
 
-    @State private var mode = 0
-    @State private var find = ""
-    @State private var replaceWith = ""
-    @State private var addText = ""
-    @State private var addAfter = false
-    @State private var baseName = ""
-    @State private var start = 1
+    @State private var request = BatchRenamePreview.Request(rules: [BatchRenameRule()])
+    @State private var selectedID: UUID?
+    @GestureState private var dropTarget: Int?
+    @State private var onlyChanged = false
+    @State private var manualColumnWidths: [BatchRenamePreviewColumn: CGFloat] = [:]
+    @State private var preview: BatchRenamePreview?
+    @State private var result: BatchRenamePreview.Result?
+    @State private var displayedRequest: BatchRenamePreview.Request?
+    @State private var invalidPattern: BatchRenameRule.InvalidPattern?
+    @State private var loadFailed = false
 
-    private var s: CGFloat { UIScale.value(textSize) }
-
-    private func split(_ name: String) -> (stem: String, ext: String) {
-        let ns = name as NSString
-        let ext = ns.pathExtension
-        return ext.isEmpty ? (name, "") : (ns.deletingPathExtension, "." + ext)
+    private var rules: [BatchRenameRule] { request.rules }
+    private var scale: CGFloat { UIScale.value(textSize) }
+    private var ruleRowHeight: CGFloat { 28 * scale }
+    private var ruleRowSpacing: CGFloat { 2 * scale }
+    private var ruleListHeight: CGFloat {
+        let visibleRows = min(rules.count, 3)
+        return CGFloat(visibleRows) * ruleRowHeight + CGFloat(max(visibleRows - 1, 0)) * ruleRowSpacing
     }
 
-    private var newNames: [String] {
-        urls.enumerated().map { i, url in
-            let (stem, ext) = split(url.lastPathComponent)
-            switch mode {
-            case 0:
-                guard !find.isEmpty else { return url.lastPathComponent }
-                return stem.replacingOccurrences(of: find, with: replaceWith) + ext
-            case 1:
-                return (addAfter ? stem + addText : addText + stem) + ext
-            default:
-                let base = baseName.isEmpty ? stem : baseName
-                return "\(base) \(start + i)" + ext
-            }
-        }
-    }
-
-    private var problem: String? {
-        BatchRenamePlan.nameProblem(in: Array(zip(urls, newNames)))
-    }
-
-    private var changed: Bool { zip(urls, newNames).contains { $0.lastPathComponent != $1 } }
+    private var previewHorizontalInset: CGFloat { BatchRenamePreviewColumn.cellInset * scale }
+    private var selectedIndex: Int? { rules.firstIndex { $0.id == selectedID } ?? rules.indices.first }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text(L10n.format("Rename %@ Items", "\(urls.count)")).font(.system(size: 22 * s))
+        let currentRequest = request
+        let changedCount = result?.changedCount ?? 0
+        let conflictCount = result?.conflictCount ?? 0
+        let isCurrent = displayedRequest == currentRequest
+        let canRename = isCurrent && invalidPattern == nil && conflictCount == 0 && changedCount > 0
+        VStack(alignment: .leading, spacing: 14 * scale) {
+            Text(L10n.format("Rename %@ Items", "\(urls.count)"))
+                .font(.system(size: 22 * scale))
 
-            SegmentedChoice(options: [L10n.text("Replace Text"), L10n.text("Add Text"), L10n.text("Numbering")], selection: $mode, scale: s)
+            HStack(spacing: 16 * scale) {
+                ruleEditor
+                    .frame(minWidth: 182 * scale, idealWidth: 258 * scale, maxWidth: 282 * scale)
+                Divider()
+                previewTable
+            }
+            .frame(idealHeight: 420 * scale, maxHeight: 420 * scale)
 
-            Group {
-                switch mode {
-                case 0:
-                    field(L10n.text("Find"), $find)
-                    field(L10n.text("Replace with"), $replaceWith)
-                case 1:
-                    field(L10n.text("Text"), $addText)
-                    SegmentedChoice(options: [L10n.text("Before name"), L10n.text("After name")],
-                                    selection: Binding(get: { addAfter ? 1 : 0 }, set: { addAfter = ($0 == 1) }), scale: s)
-                default:
-                    field(L10n.text("Name (empty keeps original)"), $baseName)
-                    HStack(spacing: 10) {
-                        Text(L10n.text("Start at"))
-                        TextField("1", value: $start, format: .number)
-                            .textFieldStyle(PathsTextFieldStyle(scale: s))
-                            .frame(width: 80 * s)
+            Divider()
+            HStack(spacing: 8 * scale) {
+                if loadFailed {
+                    Label(L10n.text("Couldn’t load the rename preview."), systemImage: "exclamationmark.circle")
+                        .foregroundStyle(.red)
+                } else if !isCurrent {
+                    ProgressView().controlSize(.small)
+                    Text(L10n.text("Checking names…")).foregroundStyle(.secondary)
+                } else if let invalidPattern {
+                    Label(invalidPattern.localizedDescription, systemImage: "exclamationmark.circle")
+                        .foregroundStyle(.red)
+                } else {
+                    Text(L10n.format("Proposed renames (%@ of %@)", "\(changedCount)", "\(urls.count)"))
+                        .foregroundStyle(.secondary)
+                    if conflictCount > 0 {
+                        Label(L10n.format("Conflicts (%@)", "\(conflictCount)"), systemImage: "exclamationmark.circle")
+                            .foregroundStyle(.red)
                     }
                 }
-            }
-
-            Text(L10n.text("Preview")).foregroundStyle(.secondary)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 4) {
-                    ForEach(Array(zip(urls, newNames).enumerated()), id: \.offset) { _, pair in
-                        VStack(alignment: .leading, spacing: 2) {
-                            HStack(spacing: 8) {
-                                Text(pair.0.lastPathComponent).foregroundStyle(.secondary).lineLimit(1)
-                                Image(systemName: "arrow.right").font(.system(size: 10 * s)).foregroundStyle(.secondary)
-                                Text(pair.1).lineLimit(1)
-                            }
-                            FilePathText(url: pair.0, lines: 1)
-                                .font(.system(size: 11 * s))
-                        }
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(10)
-            }
-            .frame(height: 170 * s)
-            .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.03)))
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.primary.opacity(0.15)))
-
-            if let problem {
-                Text(problem).foregroundStyle(Color.orange)
-            }
-
-            HStack(spacing: 12) {
                 Spacer()
                 Button(L10n.text("Cancel")) { dismiss() }
-                    .buttonStyle(PathsButtonStyle(scale: s))
+                    .buttonStyle(PathsButtonStyle(scale: scale))
                     .keyboardShortcut(.cancelAction)
                 Button(L10n.text("Rename")) {
-                    app.applyBatchRename(Array(zip(urls, newNames)))
+                    guard let result, displayedRequest == request, result.conflictCount == 0 else { return }
+                    app.applyBatchRename(result.rows.map { ($0.url, $0.name) })
                     dismiss()
                 }
-                .buttonStyle(PathsButtonStyle(scale: s, prominent: true))
+                .buttonStyle(PathsButtonStyle(scale: scale, prominent: true))
                 .keyboardShortcut(.defaultAction)
-                .disabled(problem != nil || !changed)
+                .opacity(canRename ? 1 : 0.45)
+                .disabled(!canRename)
             }
         }
-        .font(.system(size: 13 * s))
-        .padding(28)
-        .frame(width: 520 * s)
+        .font(.system(size: 13 * scale))
+        .padding(24 * scale)
+        .frame(idealWidth: 926 * scale, maxWidth: 926 * scale)
+        .task {
+            guard let native = app.fileSystems.nativeURLs(for: urls) else {
+                loadFailed = true
+                return
+            }
+            preview = try? await BatchRenamePreview.load(urls: urls, nativeURLs: native)
+        }
+        .task(id: preview == nil ? nil : currentRequest) {
+            guard let preview else { return }
+            do {
+                let updated = try await currentRequest.evaluate(in: preview)
+                guard !Task.isCancelled, request == currentRequest else { return }
+                result = updated
+                invalidPattern = nil
+            } catch let error as BatchRenameRule.InvalidPattern {
+                guard !Task.isCancelled, request == currentRequest else { return }
+                result = nil
+                invalidPattern = error
+            } catch {
+                return
+            }
+            displayedRequest = currentRequest
+        }
     }
 
-    private func field(_ title: String, _ text: Binding<String>) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title).foregroundStyle(.secondary)
-            TextField("", text: text).textFieldStyle(PathsTextFieldStyle(scale: s))
+    private var ruleEditor: some View {
+        VStack(alignment: .leading, spacing: 8 * scale) {
+            HStack {
+                Text(L10n.text("Rules")).fontWeight(.semibold)
+                Spacer()
+                Menu {
+                    ForEach(BatchRenameRule.Operation.allCases, id: \.self) { operation in
+                        Button(L10n.text(operation.rawValue)) {
+                            let rule = BatchRenameRule(operation: operation)
+                            request = .init(rules: rules + [rule])
+                            selectedID = rule.id
+                        }
+                    }
+                } label: {
+                    Label(L10n.text("Add Rule"), systemImage: "plus")
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+            }
+
+            ScrollView {
+                VStack(spacing: ruleRowSpacing) {
+                    ForEach(Array(rules.enumerated()), id: \.element.id) { index, rule in
+                        ruleRow(rule, index: index)
+                    }
+                }
+            }
+            .frame(idealHeight: ruleListHeight, maxHeight: ruleListHeight)
+
+            HStack(spacing: 5 * scale) {
+                ruleButton("Move Rule Up", icon: "chevron.up", enabled: selectedIndex.map { $0 > 0 } == true) {
+                    if let index = selectedIndex { moveRule(from: index, to: index - 1) }
+                }
+                ruleButton("Move Rule Down", icon: "chevron.down", enabled: selectedIndex.map { $0 + 1 < rules.count } == true) {
+                    if let index = selectedIndex { moveRule(from: index, to: index + 1) }
+                }
+                Spacer()
+                ruleButton("Remove Rule", icon: "minus", enabled: selectedIndex != nil) {
+                    if let index = selectedIndex {
+                        var updated = rules
+                        updated.remove(at: index)
+                        request = .init(rules: updated)
+                        selectedID = updated.indices.contains(index) ? updated[index].id : updated.last?.id
+                    }
+                }
+            }
+
+            Divider()
+            ScrollView {
+                if let index = selectedIndex {
+                    let rule = rules[index]
+                    ruleFields(Binding(
+                        get: { rules.first { $0.id == rule.id } ?? rule },
+                        set: { updated in
+                            guard let index = rules.firstIndex(where: { $0.id == rule.id }),
+                                  rules[index] != updated else { return }
+                            let waitsForTyping = updated.isTextEdit(of: rules[index])
+                            var edited = rules
+                            edited[index] = updated
+                            request = .init(rules: edited, waitsForTyping: waitsForTyping)
+                        }
+                    ))
+                    .id(rule.id)
+                }
+            }
         }
+    }
+
+    private func ruleRow(_ rule: BatchRenameRule, index: Int) -> some View {
+        let isSelected = selectedIndex == index
+        let shape = RoundedRectangle(cornerRadius: 5)
+        return HStack(spacing: 0) {
+            Button {
+                selectedID = rule.id
+            } label: {
+                HStack {
+                    Text("\(index + 1)").monospacedDigit().foregroundStyle(.secondary)
+                    Text(L10n.text(rule.operation.rawValue))
+                    Spacer(minLength: 0)
+                    if let problem = patternProblem(for: rule.id) {
+                        Image(systemName: "exclamationmark.circle.fill")
+                            .foregroundStyle(.red)
+                            .accessibilityLabel(problem)
+                            .help(problem)
+                    }
+                }
+                .padding(.horizontal, 6 * scale)
+                .frame(height: ruleRowHeight)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(isSelected ? .isSelected : [])
+
+            Image(systemName: "line.3.horizontal")
+                .foregroundStyle(.secondary)
+                .frame(width: 28 * scale, height: ruleRowHeight)
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 4, coordinateSpace: .global)
+                        .updating($dropTarget) { value, target, _ in
+                            let destination = dropIndex(from: index, translation: value.translation.height)
+                            target = destination == index ? nil : destination
+                        }
+                        .onEnded { value in
+                            let destination = dropIndex(from: index, translation: value.translation.height)
+                            guard destination != index else { return }
+                            withAnimation(.easeInOut(duration: 0.15)) { moveRule(from: index, to: destination) }
+                        }
+                )
+                .accessibilityHidden(true)
+        }
+        .background(Color.filetor.opacity(isSelected ? 0.15 : 0), in: shape)
+        .overlay {
+            if dropTarget == index {
+                shape.strokeBorder(Color.filetor, lineWidth: 2).allowsHitTesting(false)
+            }
+        }
+    }
+
+    private func dropIndex(from index: Int, translation: CGFloat) -> Int {
+        let rowsMoved = Int((translation / (ruleRowHeight + ruleRowSpacing)).rounded())
+        return min(max(index + rowsMoved, 0), rules.count - 1)
+    }
+
+    private func moveRule(from: Int, to: Int) {
+        guard rules.indices.contains(from), rules.indices.contains(to) else { return }
+        var updated = rules
+        let rule = updated.remove(at: from)
+        updated.insert(rule, at: to)
+        request = .init(rules: updated)
+        selectedID = rule.id
+    }
+
+    private func ruleButton(_ title: String, icon: String, enabled: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .frame(width: 12 * scale, height: 12 * scale)
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .tint(nil)
+        .accessibilityLabel(L10n.text(title))
+        .help(L10n.text(title))
+        .disabled(!enabled)
+    }
+
+    private func ruleFields(_ rule: Binding<BatchRenameRule>) -> some View {
+        VStack(alignment: .leading, spacing: 7 * scale) {
+            picker("Operation", rule.operation)
+            picker("Apply to", rule.target)
+
+            switch rule.wrappedValue.operation {
+            case .replace, .replaceRegex:
+                let isRegex = rule.wrappedValue.operation == .replaceRegex
+                field(isRegex ? "Regex Pattern" : "Find", rule.find, problem: patternProblem(for: rule.wrappedValue.id))
+                field("Replace with", rule.text)
+                Toggle(L10n.text("Case sensitive"), isOn: rule.caseSensitive)
+            case .add:
+                field("Text", rule.text)
+                picker("Position", rule.position)
+            case .changeCase:
+                picker("Change Case", rule.letterCase)
+            case .number:
+                field("Name (empty keeps original)", rule.text)
+                HStack(alignment: .top, spacing: 6 * scale) {
+                    field("Start at", rule.start)
+                    field("Step", rule.step)
+                    field("Digits", rule.digits)
+                }
+                picker("Position", rule.position)
+            case .date:
+                HStack(alignment: .top, spacing: 8 * scale) {
+                    picker("Date", rule.dateSource)
+                    picker("Position", rule.position)
+                }
+                picker("Date Format", rule.dateFormat)
+                if rule.wrappedValue.dateFormat == .custom {
+                    field("Custom Format", rule.customDateFormat, problem: patternProblem(for: rule.wrappedValue.id))
+                }
+                HStack(alignment: .top, spacing: 6 * scale) {
+                    field("Prefix", rule.datePrefix)
+                    field("Suffix", rule.dateSuffix)
+                }
+            }
+        }
+    }
+
+    private func picker<Value>(_ title: String, _ value: Binding<Value>) -> some View
+    where Value: CaseIterable & RawRepresentable & Hashable, Value.RawValue == String {
+        labeledControl(title) {
+            Picker(L10n.text(title), selection: value) {
+                ForEach(Array(Value.allCases), id: \.self) { option in
+                    Text(L10n.text(option.rawValue)).tag(option)
+                }
+            }
+            .labelsHidden()
+            .tint(nil)
+        }
+    }
+
+    private func patternProblem(for ruleID: UUID) -> String? {
+        guard invalidPattern?.ruleID == ruleID, displayedRequest == request else { return nil }
+        return invalidPattern?.localizedDescription
+    }
+
+    private func field(_ title: String, _ text: Binding<String>, problem: String? = nil) -> some View {
+        labeledControl(title) {
+            TextField("", text: text)
+                .textFieldStyle(PathsTextFieldStyle(scale: scale))
+                .accessibilityLabel(L10n.text(title))
+            if let problem {
+                Text(problem)
+                    .font(.system(size: 11 * scale))
+                    .foregroundStyle(.red)
+            }
+        }
+    }
+
+    private func labeledControl<Control: View>(_ title: String, @ViewBuilder control: () -> Control) -> some View {
+        VStack(alignment: .leading, spacing: 3 * scale) {
+            Text(L10n.text(title))
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            control()
+        }
+    }
+
+    private var previewTable: some View {
+        VStack(alignment: .leading, spacing: 8 * scale) {
+            HStack {
+                Text(L10n.text("Preview")).fontWeight(.semibold)
+                Spacer()
+                Toggle(L10n.text("Only Changed"), isOn: $onlyChanged)
+            }
+            .padding(.leading, previewHorizontalInset + BatchRenamePreviewColumn.conflict.minimumWidth * scale)
+            .padding(.trailing, previewHorizontalInset)
+            .padding(.bottom, 8 * scale)
+            GeometryReader { geometry in
+                let viewport = geometry.size.width / scale
+                let widths = BatchRenamePreviewColumn.widths(
+                    measured: result?.columnWidths ?? [:], manual: manualColumnWidths, available: viewport
+                )
+                let tableWidth = max(viewport, widths.values.reduce(0, +)) * scale
+                ScrollView(.horizontal) {
+                    VStack(spacing: 0) {
+                        HStack(spacing: 0) {
+                            Color.clear.frame(width: BatchRenamePreviewColumn.conflict.minimumWidth * scale, height: 0)
+                            ForEach(BatchRenamePreviewColumn.nameColumns, id: \.self) { column in
+                                BatchRenamePreviewHeader(
+                                    column: column, width: widths[column, default: column.minimumWidth], scale: scale,
+                                    manualWidth: Binding(
+                                        get: { manualColumnWidths[column] },
+                                        set: { manualColumnWidths[column] = $0 }
+                                    )
+                                )
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        Divider()
+                        ScrollView {
+                            LazyVStack(spacing: 0) {
+                                ForEach((onlyChanged ? result?.changedOrConflictingRows : result?.rows) ?? []) { row in
+                                    previewRow(row, widths: widths)
+                                    Divider()
+                                }
+                            }
+                        }
+                    }
+                    .frame(width: tableWidth, height: geometry.size.height, alignment: .topLeading)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private func previewRow(_ row: BatchRenamePreview.Row, widths: [BatchRenamePreviewColumn: CGFloat]) -> some View {
+        HStack(spacing: 0) {
+            Group {
+                if let problem = row.problem {
+                    Image(systemName: "exclamationmark.circle.fill")
+                        .font(.system(size: 11 * scale))
+                        .foregroundStyle(.red)
+                        .accessibilityLabel(problem)
+                } else {
+                    Color.clear.frame(height: 0)
+                }
+            }
+            .frame(width: BatchRenamePreviewColumn.conflict.minimumWidth * scale)
+            previewCell(.original, widths: widths) {
+                highlightedName(row, proposed: false).truncationMode(.middle).help(FileReference(row.url).displayPath)
+            }
+            previewCell(.proposed, widths: widths) {
+                highlightedName(row, proposed: true).truncationMode(.middle).help(row.name)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 6 * scale)
+        .overlay(alignment: .leading) {
+            if let problem = row.problem {
+                BatchRenameConflictHelp(message: problem)
+                    .frame(width: BatchRenamePreviewColumn.conflict.minimumWidth * scale)
+                    .accessibilityHidden(true)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func previewCell<Content: View>(_ column: BatchRenamePreviewColumn, widths: [BatchRenamePreviewColumn: CGFloat],
+                                            @ViewBuilder content: () -> Content) -> some View {
+        content()
+            .lineLimit(1)
+            .padding(.horizontal, previewHorizontalInset)
+            .frame(width: widths[column, default: column.minimumWidth] * scale, alignment: .leading)
+    }
+
+    private func highlightedName(_ row: BatchRenamePreview.Row, proposed: Bool) -> Text {
+        let name = proposed ? row.name : row.original
+        guard row.changed else { return Text(name).foregroundStyle(.secondary) }
+        let prefix = zip(row.original, row.name).prefix(while: { $0 == $1 }).count
+        let suffix = zip(row.original.dropFirst(prefix).reversed(), row.name.dropFirst(prefix).reversed())
+            .prefix(while: { $0 == $1 }).count
+        var changed = AttributedString(String(name.dropFirst(prefix).dropLast(suffix)))
+        if proposed {
+            changed.font = .system(size: 13 * scale, weight: .semibold)
+            changed.foregroundColor = Color.filetor
+        } else {
+            changed.strikethroughStyle = .single
+            changed.foregroundColor = .secondary
+        }
+        return Text(AttributedString(String(name.prefix(prefix))) + changed + AttributedString(String(name.suffix(suffix))))
+    }
+}
+
+private struct BatchRenameConflictHelp: NSViewRepresentable {
+    let message: String
+
+    func makeNSView(context: Context) -> NSView { NSView() }
+
+    func updateNSView(_ view: NSView, context: Context) {
+        if view.toolTip != message { view.toolTip = message }
+    }
+}
+
+private struct BatchRenamePreviewHeader: View {
+    let column: BatchRenamePreviewColumn
+    let width: CGFloat
+    let scale: CGFloat
+    @Binding var manualWidth: CGFloat?
+    @State private var initialWidth: CGFloat?
+
+    var body: some View {
+        Text(column.title)
+            .lineLimit(1)
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, BatchRenamePreviewColumn.cellInset * scale)
+            .frame(width: width * scale, height: 24 * scale, alignment: .leading)
+            .overlay(alignment: .trailing) {
+                Rectangle()
+                    .fill(.quaternary)
+                    .frame(width: 1, height: 14 * scale)
+                    .frame(width: 10 * scale, height: 24 * scale)
+                    .contentShape(Rectangle())
+                    .onHover { inside in
+                        (inside ? NSCursor.resizeLeftRight : NSCursor.arrow).set()
+                    }
+                    .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                        .onChanged { value in
+                            if initialWidth == nil { initialWidth = width }
+                            let resized = (initialWidth ?? width) + value.translation.width / scale
+                            manualWidth = max(column.minimumWidth, resized)
+                        }
+                        .onEnded { _ in initialWidth = nil })
+                    .onTapGesture(count: 2) { manualWidth = nil }
+                    .help(L10n.text("Drag to resize. Double-click to fit."))
+            }
     }
 }
