@@ -19,13 +19,12 @@ enum FileContextMenu {
                  + [applicationMenu].compactMap { $0 }
                  + actions(["quickLook", "editWithTool"], in: context), to: menu)
         let tools = CommandCatalog.externalTools.compactMap { action($0, in: context) }
-        addGroup(tools, to: menu)
+        addGroup(tools + actions(["archiveProject"], in: context), to: menu)
         let linkActions = actions(["makeAliasHere", "makeAliasInOtherPane", "makeSymlinkHere", "makeSymlinkInOtherPane"], in: context)
         let links = submenu(L10n.text("Create Link"), items: linkActions)
         addGroup(actions(["rename", "copyToPane", "moveToPane", "addToDropStack"], in: context)
                  + [links].compactMap { $0 }, to: menu)
 
-        addGroup(actions(["archiveProject"], in: context), to: menu)
         addGroup(actions(["optimize"], in: context), to: menu)
 
         let canTag = PaneCommandRequirement.localSelection.allows(app, in: pane, items: items)
