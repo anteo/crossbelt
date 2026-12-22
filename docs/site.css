@@ -55,19 +55,19 @@ h3 { font-size: clamp(1.16rem, 1.85vw, 1.49rem); font-weight: 710; letter-spacin
 .section { padding-block: 74px; }
 .section-intro { display: grid; grid-template-columns: 1fr 1fr; align-items: end; gap: 28px; margin-bottom: 30px; }
 .section-intro p, .feature p, .workspace-notes p { color: var(--muted); }
-.workspace-grid { display: grid; grid-template-columns: .58fr 1.42fr; align-items: start; gap: 32px; }
-.archive-layout { display: grid; grid-template-columns: 1.42fr .58fr; align-items: start; gap: 32px; }
+.archive-notes { grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: 26px; }
 .workspace-notes { display: grid; gap: 18px; }
 .workspace-notes > div { border-top: 1px solid var(--rule); padding-top: 14px; }
 .workspace-notes p { margin-top: 7px; }
 .media { min-width: 0; }
 .media img, .media video { border-radius: 11px; border: 1px solid var(--rule); overflow: hidden; }
 .media img { width: 100%; background: #edf2f8; }
+.screenshot-grid :is(img, video) { aspect-ratio: 3 / 2; object-fit: contain; }
 figcaption { margin-top: 9px; color: var(--muted); font-size: .87rem; }
 
 .tools { background: var(--night); color: #fff; }
-.tools-inner { display: grid; grid-template-columns: .8fr 1.2fr; gap: 40px; align-items: center; padding-block: 60px; }
-.tools-copy > p { margin-top: 16px; }
+.tools .section-intro p { color: #e0eafa; }
+.tools-copy { margin-top: 26px; }
 .tools-copy ul { padding-left: 1.05em; margin: 17px 0 20px; color: #e0eafa; }
 .tools-copy li + li { margin-top: 6px; }
 .tools a { color: #bbe0ff; }
@@ -110,11 +110,9 @@ details p { color: var(--muted); margin-top: 9px; max-width: 66ch; }
   .hero-copy > p:not(.requirements) { margin-top: 13px; }
   .hero-links { margin-top: 19px; }
   .section { padding-block: 42px; }
-  .section-intro, .workspace-grid, .archive-layout, .feature-grid, .tools-inner, .faq-layout { grid-template-columns: 1fr; }
+  .section-intro, .feature-grid, .archive-notes, .faq-layout { grid-template-columns: 1fr; }
   .section-intro { align-items: start; gap: 10px; margin-bottom: 22px; }
-  .workspace-grid, .archive-layout { gap: 20px; }
   .feature-grid { gap: 30px; }
-  .tools-inner { gap: 24px; padding-block: 41px; }
   .faq-layout { gap: 19px; }
   .footer { flex-wrap: wrap; justify-content: start; gap: 9px 18px; }
 }
