@@ -392,7 +392,10 @@ final class PaneModel: Identifiable {
         }
         let sized = applyingFolderSizes(to: visible)
         let top = shouldSort ? ordered(sized) : sized
-        return treeActive && !expanded.isEmpty ? flatten(top, ordered: shouldSort) : top
+        guard treeActive, !expanded.isEmpty else { return top }
+        var rows: [FileItem] = []
+        visitTree(top, ordered: shouldSort, includeSizes: true) { item, _ in rows.append(item) }
+        return rows
     }
 
     private func ordered(_ list: [FileItem]) -> [FileItem] {
@@ -407,26 +410,34 @@ final class PaneModel: Identifiable {
     private(set) var expanded = Set<URL>()
     private var children: [URL: FolderListing] = [:]
     private var expandedDirectories = Set<URL>()
+    private var treeParents: [URL: URL] = [:]
 
     /// The tree is only used in the plain list of a folder, not in search results, tag views or filtered lists.
     var treeActive: Bool { viewMode == 0 && tagFilter == nil && !searchActive && filter.isEmpty }
 
     /// How deep a row is below the folder that is shown (0 = directly inside it).
     func level(of url: URL) -> Int {
-        guard treeActive else { return 0 }
-        return max(0, url.pathComponents.count - currentURL.pathComponents.count - 1)
+        var depth = 0
+        var parent = treeParent(of: url)
+        while let url = parent {
+            depth += 1
+            parent = treeParents[url]
+        }
+        return depth
     }
 
-    private func flatten(_ list: [FileItem], ordered shouldSort: Bool, includeSizes: Bool = true) -> [FileItem] {
-        var out: [FileItem] = []
+    func treeParent(of url: URL) -> URL? { treeActive ? treeParents[url] : nil }
+
+    private func visitTree(_ list: [FileItem], parent: URL? = nil, ordered shouldSort: Bool, includeSizes: Bool,
+                           visit: (FileItem, URL?) -> Void) {
         for item in list {
-            out.append(item)
+            visit(item, parent)
             if item.expandable, expanded.contains(item.url), let kids = children[item.url]?.items {
                 let rows = includeSizes ? applyingFolderSizes(to: kids) : kids
-                out += flatten(shouldSort ? ordered(rows) : rows, ordered: shouldSort, includeSizes: includeSizes)
+                visitTree(shouldSort ? ordered(rows) : rows, parent: item.url, ordered: shouldSort,
+                          includeSizes: includeSizes, visit: visit)
             }
         }
-        return out
     }
 
     /// Folders whose content is still being read (a network disk can take a while). The list shows a spinner for them.
@@ -435,9 +446,15 @@ final class PaneModel: Identifiable {
     private var visibleExpandedFolders: Set<URL> { treeActive ? expandedDirectories : [] }
 
     private func updateExpandedDirectories() {
-        let visible = expanded.isEmpty ? Set<URL>() : Set(flatten(items, ordered: false, includeSizes: false).compactMap {
-            $0.expandable && expanded.contains($0.url) ? $0.url : nil
-        })
+        var visible = Set<URL>()
+        var parents: [URL: URL] = [:]
+        if !expanded.isEmpty {
+            visitTree(items, ordered: false, includeSizes: false) { item, parent in
+                if let parent { parents[item.url] = parent }
+                if item.expandable, expanded.contains(item.url) { visible.insert(item.url) }
+            }
+        }
+        treeParents = parents
         if visible != expandedDirectories { expandedDirectories = visible }
     }
 
@@ -574,7 +591,7 @@ final class PaneModel: Identifiable {
         updatePathRoot()
         selection.removeAll()
         children.removeAll()
-        expandedDirectories.removeAll()
+        updateExpandedDirectories()
         directoryRevisions.removeAll()
         completedDirectoryRevisions.removeAll()
         clearFolderSizes()
@@ -779,7 +796,7 @@ final class PaneModel: Identifiable {
                 if let error = listing.error {
                     self.folder = FolderContents(url: dir, error: error)
                     self.children = [:]
-                    self.expandedDirectories.removeAll()
+                        self.updateExpandedDirectories()
                     self.clearFolderSizes()
                 } else {
                     self.applyListing(listing)

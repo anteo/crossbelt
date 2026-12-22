@@ -906,8 +906,8 @@ struct FileTableView: NSViewRepresentable {
                 parent.pane.collapse(item.url)
                 return true
             }
-            guard parent.pane.level(of: item.url) > 0 else { return false }
-            parent.pane.selection = [item.url.deletingLastPathComponent()]
+            guard let folder = parent.pane.treeParent(of: item.url) else { return false }
+            parent.pane.selection = [folder]
             return true
         }
 
