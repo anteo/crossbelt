@@ -12,10 +12,10 @@ struct PaneMarqueeDrag {
                width: max(1, abs(end.x - start.x)), height: max(1, abs(end.y - start.y)))
     }
 
-    func selection(in frames: [URL: CGRect], startingWith initial: Set<URL>) -> Set<URL> {
+    func selection(in frames: [URL: [CGRect]], startingWith initial: Set<URL>) -> Set<URL> {
         let selectionRect = rect
-        let hits: Set<URL> = Set(frames.compactMap { url, frame in
-            frame.intersection(selectionRect).isEmpty ? nil : url
+        let hits: Set<URL> = Set(frames.compactMap { url, regions in
+            regions.contains { !$0.intersection(selectionRect).isEmpty } ? url : nil
         })
         if modifiers.contains(.command) { return initial.symmetricDifference(hits) }
         if modifiers.contains(.shift) { return initial.union(hits) }
@@ -35,21 +35,23 @@ extension EnvironmentValues {
 }
 
 private nonisolated struct PaneMarqueeFrames: PreferenceKey {
-    static let defaultValue: [URL: CGRect] = [:]
+    static let defaultValue: [URL: [CGRect]] = [:]
 
-    static func reduce(value: inout [URL: CGRect], nextValue: () -> [URL: CGRect]) {
-        value.merge(nextValue()) { _, frame in frame }
+    static func reduce(value: inout [URL: [CGRect]], nextValue: () -> [URL: [CGRect]]) {
+        value.merge(nextValue(), uniquingKeysWith: +)
     }
 }
 
 extension View {
-    func paneMarqueeItem(_ url: URL) -> some View {
+    func paneMarqueeItem(_ url: URL?) -> some View {
         background {
-            GeometryReader { geometry in
-                Color.clear.preference(key: PaneMarqueeFrames.self,
-                                       value: [url: geometry.frame(in: .named(PaneMarqueeBackground.coordinateSpace))])
+            if let url {
+                GeometryReader { geometry in
+                    Color.clear.preference(key: PaneMarqueeFrames.self,
+                                           value: [url: [geometry.frame(in: .named(PaneMarqueeBackground.coordinateSpace))]])
+                }
+                .allowsHitTesting(false)
             }
-            .allowsHitTesting(false)
         }
     }
 }
@@ -68,7 +70,7 @@ struct PaneMarqueeBackground: ViewModifier {
     let onClick: () -> Void
     let selection: PaneMarqueeSelection?
 
-    @State private var frames: [URL: CGRect] = [:]
+    @State private var frames: [URL: [CGRect]] = [:]
     @State private var initialSelection: Set<URL>?
     @State private var preview: Preview?
 

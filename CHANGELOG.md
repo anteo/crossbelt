@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Bug fixes
+
+- Start a selection rectangle in the space around or between icons and filenames, including the empty parts of a selected icon’s background. Icons and names are highlighted separately.
+
 ## 1.5.0
 
 ### Features

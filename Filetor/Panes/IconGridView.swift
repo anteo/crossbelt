@@ -35,7 +35,7 @@ struct IconGridView: View, FilePaneCommandTarget {
             pane.isCurrentFileView(generation, mode: 1) && handleKey(event, entries: entries, columns: columns, pageRows: pageRows)
         } content: {
             ForEach(entries) { item in
-                tile(item, entries: entries, generation: generation).paneMarqueeItem(item.url).id(item.id)
+                tile(item, entries: entries, generation: generation).id(item.id)
             }
         }
     }
@@ -43,27 +43,23 @@ struct IconGridView: View, FilePaneCommandTarget {
     private func tile(_ item: FileItem, entries: [FileItem], generation: Int) -> some View {
         let selected = pane.selection.contains(item.url)
         let isCurrent = { pane.isCurrentFileView(generation, mode: 1) }
+        let interaction = PaneItemInteraction(
+            select: { modifiers in select(item, modifiers: modifiers, in: entries) },
+            open: { CommandCatalog["open"].perform(in: CommandContext(app: app, sourcePane: pane, selection: [item])) },
+            dragURLs: { pane.dragURLs(startingAt: item) },
+            fileDrop: FilePaneDrop(app: app, pane: pane, item: item, isCurrent: isCurrent),
+            isCurrent: isCurrent,
+            makeMenu: {
+                if pane.selection.contains(item.url) { focus() }
+                else { select(item, in: entries) }
+                return FileContextMenu.make(app: app, pane: pane, items: pane.selectedFiles())
+            }
+        )
         return PaneIconTile(name: item.displayName(showExtension: showExtensions), scale: scale,
                             selected: selected, selectionIsActive: app.active === pane, fileURL: item.url,
-                            folderReadError: item.folderReadError) {
-            PaneFileIcon(item: item, side: gridIconSize * scale, preview: iconPreviews, large: true)
-        }
-        .contentShape(Rectangle())
-        .overlay {
-            PaneItemInteraction(
-                select: { modifiers in
-                    select(item, modifiers: modifiers, in: entries)
-                },
-                open: { CommandCatalog["open"].perform(in: CommandContext(app: app, sourcePane: pane, selection: [item])) },
-                dragURLs: { pane.dragURLs(startingAt: item) },
-                fileDrop: FilePaneDrop(app: app, pane: pane, item: item, isCurrent: isCurrent),
-                isCurrent: isCurrent,
-                makeMenu: {
-                    if pane.selection.contains(item.url) { focus() }
-                    else { select(item, in: entries) }
-                    return FileContextMenu.make(app: app, pane: pane, items: pane.selectedFiles())
-                }
-            )
+                            folderReadError: item.folderReadError, fileInteraction: interaction) { selected in
+            PaneFileIcon(item: item, side: gridIconSize * scale, preview: iconPreviews, large: true,
+                         selected: selected, interaction: interaction)
         }
         .help(item.folderReadError ?? "")
         .accessibilityElement(children: .combine)
@@ -110,14 +106,16 @@ struct PaneIconTile<Icon: View>: View {
     let selectionIsActive: Bool
     var fileURL: URL? = nil
     var folderReadError: String? = nil
-    @ViewBuilder let icon: () -> Icon
+    var fileInteraction: PaneItemInteraction? = nil
+    @ViewBuilder let icon: (Bool) -> Icon
     @Environment(\.paneMarqueePreview) private var marqueePreview
 
     var body: some View {
         let selected = fileURL.flatMap { marqueePreview?.contains($0) } ?? self.selected
         let selectionColor = selectionIsActive ? Color.filetor : Color(nsColor: .unemphasizedSelectedContentBackgroundColor)
+        let iconBackdrop = Color.primary.opacity(0.08)
         VStack(spacing: PaneIconGridLayout.tileSpacing) {
-            icon()
+            icon(selected)
                 .overlay(alignment: .bottomTrailing) {
                     if folderReadError != nil {
                         Image(systemName: "exclamationmark.triangle")
@@ -127,6 +125,7 @@ struct PaneIconTile<Icon: View>: View {
                             .background(Color(nsColor: .windowBackgroundColor), in: Circle())
                             .offset(x: 4 * scale)
                             .accessibilityHidden(true)
+                            .allowsHitTesting(false)
                     }
                 }
             Text(name)
@@ -134,8 +133,11 @@ struct PaneIconTile<Icon: View>: View {
                 .multilineTextAlignment(.center)
                 .lineLimit(PaneIconGridLayout.nameLines)
                 .foregroundStyle(selected && selectionIsActive ? Color.white : Color.primary)
-                .padding(.horizontal, 4)
+                .padding(.horizontal, fileInteraction == nil ? 4 : 8)
+                .padding(.vertical, fileInteraction == nil ? 0 : PaneIconGridLayout.labelSelectionInset)
                 .background(selected ? selectionColor : .clear, in: RoundedRectangle(cornerRadius: 4))
+                .overlay { fileInteraction }
+                .paneMarqueeItem(fileURL)
             if let subtitle {
                 Text(subtitle)
                     .font(.system(size: 11 * scale))
@@ -144,7 +146,11 @@ struct PaneIconTile<Icon: View>: View {
         }
         .padding(PaneIconGridLayout.tilePadding)
         .frame(maxWidth: .infinity)
-        .background(selected ? Color.primary.opacity(0.08) : .clear, in: RoundedRectangle(cornerRadius: 8))
+        .background {
+            if selected && fileInteraction == nil {
+                RoundedRectangle(cornerRadius: 8).fill(iconBackdrop)
+            }
+        }
     }
 }
 
@@ -168,7 +174,8 @@ struct PaneIconGrid<ID: Hashable, Content: View>: View {
         }
         GeometryReader { viewport in
             let columns = PaneIconGridLayout.columnCount(width: viewport.size.width, iconSize: iconSize, scale: scale)
-            let pageRows = PaneIconGridLayout.pageRows(height: viewport.size.height, iconSize: iconSize, scale: scale)
+            let pageRows = PaneIconGridLayout.pageRows(height: viewport.size.height, iconSize: iconSize, scale: scale,
+                                                       hasSelectionInsets: marqueeSelection != nil)
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: minimumWidth), spacing: PaneIconGridLayout.spacing)],
@@ -197,6 +204,8 @@ enum PaneIconGridLayout {
     static let rowSpacing: CGFloat = 10
     static let tileSpacing: CGFloat = 4
     static let tilePadding: CGFloat = 6
+    static let iconSelectionInset: CGFloat = 5
+    static let labelSelectionInset: CGFloat = 3
     static let nameFontSize: CGFloat = 12
     static let nameLines = 2
 
@@ -208,10 +217,11 @@ enum PaneIconGridLayout {
         max(1, Int((width - 2 * padding + spacing) / (minimumWidth(iconSize: iconSize, scale: scale) + spacing)))
     }
 
-    static func pageRows(height: CGFloat, iconSize: CGFloat, scale: CGFloat) -> Int {
+    static func pageRows(height: CGFloat, iconSize: CGFloat, scale: CGFloat, hasSelectionInsets: Bool = false) -> Int {
         // Use the taller, two-line labels to estimate a page even before the next rows are drawn.
         let labelHeight = CGFloat(nameLines) * nameFontSize * 1.25
-        let rowHeight = (iconSize + labelHeight) * scale + tileSpacing + 2 * tilePadding + rowSpacing
+        let selectionInsets = hasSelectionInsets ? 2 * (iconSelectionInset + labelSelectionInset) : 0
+        let rowHeight = (iconSize + labelHeight) * scale + tileSpacing + 2 * tilePadding + rowSpacing + selectionInsets
         return max(1, Int((height - 2 * padding + rowSpacing) / rowHeight))
     }
 }
@@ -223,17 +233,22 @@ struct PaneFileIcon: View {
     let side: CGFloat
     private let preview: Bool
     private let large: Bool
+    private let selected: Bool
+    private let interaction: PaneItemInteraction?
 
     @AppStorage("themedFolders") private var themedFolders = false
     @AppStorage("folderColor") private var folderColor = "multi"
     @State private var image: NSImage?
 
-    init(item: FileItem, side: CGFloat, preview: Bool = false, large: Bool = false) {
+    init(item: FileItem, side: CGFloat, preview: Bool = false, large: Bool = false,
+         selected: Bool = false, interaction: PaneItemInteraction? = nil) {
         self.item = item
         url = item.url
         self.side = side
         self.preview = preview
         self.large = large
+        self.selected = selected
+        self.interaction = interaction
     }
 
     init(folder: URL, side: CGFloat) {
@@ -242,6 +257,8 @@ struct PaneFileIcon: View {
         self.side = side
         preview = false
         large = false
+        selected = false
+        interaction = nil
     }
 
     var body: some View {
@@ -249,16 +266,29 @@ struct PaneFileIcon: View {
         let previewItem = self.previewItem
         let displayImage = previewItem.flatMap { PaneFilePreview.cachedImage(for: $0, side: side) }
             ?? image ?? previewItem.map { FileTableView.Coordinator.rowIcon(for: $0) }
+        let inset = interaction == nil ? 0 : PaneIconGridLayout.iconSelectionInset
         Group {
             if let displayImage {
                 Image(nsImage: displayImage).resizable().interpolation(.high)
+                    .frame(width: side, height: side)
             } else {
                 Image(systemName: item?.isDirectory == false ? "doc" : "folder")
                     .font(.system(size: side * 0.65))
                     .foregroundStyle(.secondary)
+                    .frame(width: side, height: side)
             }
         }
-        .frame(width: side, height: side)
+        .padding(inset)
+        .overlay { interaction }
+        .paneMarqueeItem(interaction == nil ? nil : url)
+        .frame(width: side + 2 * inset, height: side + 2 * inset)
+        .background {
+            if selected {
+                RoundedRectangle(cornerRadius: 10)
+                    .fill(Color.primary.opacity(0.12))
+                    .allowsHitTesting(false)
+            }
+        }
         .accessibilityHidden(true)
         .task(id: IconRequest(url: url, created: item?.created, modified: item?.modified, fileSize: previewItem?.size,
                               side: side, preview: preview, themed: themedFolders, tint: tint)) {

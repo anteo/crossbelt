@@ -303,9 +303,9 @@ func waitForPane(_ condition: () -> Bool) async throws -> Bool {
     let second = URL(fileURLWithPath: "/second")
     let third = URL(fileURLWithPath: "/third")
     let frames = [
-        first: CGRect(x: 0, y: 0, width: 100, height: 24),
-        second: CGRect(x: 0, y: 24, width: 100, height: 24),
-        third: CGRect(x: 0, y: 48, width: 100, height: 24)
+        first: [CGRect(x: 0, y: 0, width: 100, height: 24)],
+        second: [CGRect(x: 0, y: 24, width: 100, height: 24)],
+        third: [CGRect(x: 0, y: 48, width: 100, height: 24)]
     ]
     let start = CGPoint(x: 50, y: 100)
     let expanded = PaneMarqueeDrag(start: start, end: CGPoint(x: 50, y: 30), modifiers: [], finished: false)
@@ -322,9 +322,9 @@ func waitForPane(_ condition: () -> Bool) async throws -> Bool {
     let second = URL(fileURLWithPath: "/second")
     let third = URL(fileURLWithPath: "/third")
     let frames = [
-        first: CGRect(x: 0, y: 0, width: 48, height: 48),
-        second: CGRect(x: 56, y: 0, width: 48, height: 48),
-        third: CGRect(x: 112, y: 0, width: 48, height: 48)
+        first: [CGRect(x: 0, y: 0, width: 48, height: 48)],
+        second: [CGRect(x: 56, y: 0, width: 48, height: 48)],
+        third: [CGRect(x: 112, y: 0, width: 48, height: 48)]
     ]
     let start = CGPoint(x: 50, y: 60)
     let end = CGPoint(x: 130, y: 20)
@@ -333,6 +333,19 @@ func waitForPane(_ condition: () -> Bool) async throws -> Bool {
 
     #expect(toggle.selection(in: frames, startingWith: [first, second]) == [first, third])
     #expect(extend.selection(in: frames, startingWith: [first, second]) == [first, second, third])
+}
+
+@Test @MainActor func marqueeSelectsAnIconOrNameWithoutFillingTheGap() {
+    let file = URL(fileURLWithPath: "/photo.jpg")
+    let frames = [file: [CGRect(x: 24, y: 0, width: 40, height: 40), CGRect(x: 8, y: 44, width: 72, height: 16)]]
+
+    let icon = PaneMarqueeDrag(start: CGPoint(x: 0, y: 10), end: CGPoint(x: 30, y: 20), modifiers: [], finished: true)
+    let gap = PaneMarqueeDrag(start: CGPoint(x: 0, y: 41), end: CGPoint(x: 88, y: 43), modifiers: [], finished: true)
+    let name = PaneMarqueeDrag(start: CGPoint(x: 0, y: 48), end: CGPoint(x: 16, y: 58), modifiers: [], finished: true)
+
+    #expect(icon.selection(in: frames, startingWith: []) == [file])
+    #expect(gap.selection(in: frames, startingWith: []).isEmpty)
+    #expect(name.selection(in: frames, startingWith: []) == [file])
 }
 
 @Test @MainActor func aBackgroundDragEndsTheMarqueeInsteadOfClickingOrDraggingAFile() throws {

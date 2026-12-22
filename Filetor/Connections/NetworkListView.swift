@@ -175,7 +175,7 @@ struct NetworkListView: View {
     private func serverIcon(_ server: NetworkServer) -> some View {
         serverActions(for: server) {
             PaneIconTile(name: server.name, subtitle: server.protocolName, scale: scale,
-                         selected: selectedID == server.id, selectionIsActive: app.active === pane) {
+                         selected: selectedID == server.id, selectionIsActive: app.active === pane) { _ in
                 Image(systemName: "desktopcomputer")
                     .font(.system(size: iconSize * scale * 0.72))
                     .foregroundStyle(Color.filetor)
