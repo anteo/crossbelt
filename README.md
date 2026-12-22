@@ -30,6 +30,16 @@ I maintain Filetor+ as a fork of [the original Filetor by David Praznik](https:/
 - **Get Info** (**⌘I**) opens Finder’s info window for the selected local items. **Open With** is available in **File** and the context menu. Share via AirDrop, Mail or Messages from the context menu, or use macOS **Services** from the app menu for supported selections.
 - Copy paths, reveal items in Finder or open a folder in Terminal.
 
+### Transfers
+
+Filetor+ tracks longer file operations in a shared **Transfers** queue. Copies, moves, project archiving, deletion and folder synchronization can run in the background while you keep browsing. Several jobs can run at the same time.
+
+Open **View → Transfers** to see active jobs. Copies and moves show which items are running, waiting or failed, with transfer speed and estimated time remaining when available. You can cancel supported jobs and retry eligible failed items.
+
+![Transfers pop-up showing file copy progress in Filetor+](docs/site-media/transfers-popup.webp)
+
+Choose **Move Transfers to Sidebar** in the pop-up to keep overall progress and the current file in view. Click **Expand Transfers** in the sidebar to return to the detailed list.
+
 ### Batch Rename and file metadata
 
 Select several items and press **F2** to start Batch Rename. Add rules in the order you want them applied. Combine text replacement, regex and capture groups, case changes, numbering, dates and metadata. The preview shows original and proposed names side by side, with a warning for each conflict. Drag a column edge to give long filenames more room.
