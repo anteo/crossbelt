@@ -57,9 +57,11 @@
           <figcaption>Choose Finder or Glass <strong>folder icons</strong>. Glass uses colors and symbols to distinguish common folders. Open local and remote favorites from the sidebar in either pane.</figcaption>
         </figure>
         <figure class="media">
-          <video controls playsinline preload="none" poster="site-media/drop-stack.webp" aria-label="Drop Stack demonstration in Filetor+">
-            <source src="site-media/drop-stack.mp4?v=drag-drop" type="video/mp4">
-          </video>
+          <div class="video-frame">
+            <video controls playsinline preload="none" poster="site-media/drop-stack.webp" aria-label="Drop Stack demonstration in Filetor+">
+              <source src="site-media/drop-stack.mp4?v=drag-drop" type="video/mp4">
+            </video>
+          </div>
           <figcaption>Collect files from several folders in the <strong>Drop Stack</strong>, then copy or move them together.</figcaption>
         </figure>
       </div>
@@ -94,7 +96,7 @@
             <figcaption>See each tool’s action and file filters in Settings.</figcaption>
           </figure>
           <figure class="media">
-            <img src="site-media/external-tools.webp" alt="Filetor+ External Tools editor with a script for converting images to PNG" width="1440" height="916" loading="lazy">
+            <img src="site-media/external-tools.webp" alt="Filetor+ External Tools editor with a script for converting images to PNG" width="1440" height="964" loading="lazy">
             <figcaption>Edit a script and choose the arguments it receives.</figcaption>
           </figure>
         </div>
@@ -122,7 +124,7 @@
       </div>
       <div class="feature-grid screenshot-grid">
         <figure class="media">
-          <img src="site-media/archive-pane.webp" alt="Filetor+ showing the folders and files of Studio assets.zip on the left and a local delivery folder on the right" width="1440" height="917" loading="lazy">
+          <img src="site-media/archive-pane.webp" alt="Filetor+ showing the folders and files of Studio assets.zip on the left and a local delivery folder on the right" width="1440" height="965" loading="lazy">
           <figcaption>Browse files and folders directly inside a ZIP archive.</figcaption>
         </figure>
         <figure class="media">
@@ -154,11 +156,11 @@
       <div class="feature-grid screenshot-grid">
         <figure class="media">
           <img src="site-media/batch-rename.webp" alt="Filetor+ Batch Rename adding a camera model and replacing text, with original and proposed filenames side by side" width="1440" height="965" loading="lazy">
-          <figcaption>Put rules in the order you want them applied. The preview updates as you edit and flags conflicting filenames.</figcaption>
+          <figcaption>Combine rules to add the camera model and lowercase the extension. The preview updates as you edit and flags conflicting filenames.</figcaption>
         </figure>
         <figure class="media">
           <img src="site-media/batch-rename-regex.webp" alt="Batch Rename showing a regex rule that replaces the IMG_ prefix with Studio_" width="1440" height="965" loading="lazy">
-          <figcaption>Use a regular expression to match and replace filename patterns.</figcaption>
+          <figcaption>Use a regular expression to replace <code>IMG_</code> with <code>Studio_</code> and keep the original extension.</figcaption>
         </figure>
       </div>
       <div class="feature-grid">
@@ -178,19 +180,21 @@
         <h2 id="search-title">Search, find, and select</h2>
         <p>Search a folder and its subfolders by name, type, extension, size or modification date. Filetor+ uses metadata for these filters on SFTP and S3.</p>
       </div>
-      <div class="feature-grid">
+      <div class="feature-grid screenshot-grid">
         <article class="feature">
           <figure class="media">
-            <video controls playsinline preload="none" poster="site-media/quick-select.webp" aria-label="Quick Select demonstration in Filetor+">
-              <source src="site-media/quick-select.mp4" type="video/mp4">
-            </video>
+            <div class="video-frame">
+              <video controls playsinline preload="none" poster="site-media/quick-select.webp" aria-label="Quick Select demonstration in Filetor+">
+                <source src="site-media/quick-select.mp4" type="video/mp4">
+              </video>
+            </div>
           </figure>
           <h3>Quick Select <kbd>⌘S</kbd></h3>
           <p>Match several files by name or by a pattern like <code>*.zip</code>. Replace, add to, or remove from the selection.</p>
         </article>
         <article class="feature">
           <figure class="media">
-            <img src="site-media/search.webp" alt="Filetor+ Search Options with file type, date and size filters" width="1440" height="916" loading="lazy">
+            <img src="site-media/search.webp" alt="Filetor+ Search Options with file type, date and size filters" width="1440" height="956" loading="lazy">
           </figure>
           <h3>Search <kbd>⌘F</kbd></h3>
           <p>Filter the pane with the search field or open Search Options for more criteria. To jump to a match in the current list, start typing a filename with the pane focused.</p>
@@ -207,14 +211,14 @@
         <div class="feature-grid">
           <article class="feature">
             <figure class="media">
-              <img src="site-media/connections.webp" alt="Filetor+ connection editor configured for S3-compatible storage" width="1440" height="916" loading="lazy">
+              <img src="site-media/connections.webp" alt="Filetor+ connection editor configured for S3-compatible storage" width="1440" height="964" loading="lazy">
             </figure>
             <h3>SFTP and S3</h3>
             <p>Browse, search, preview, and transfer files. Open a file in a local editor and save changes back when the connection permits writing.</p>
           </article>
           <article class="feature">
             <figure class="media">
-              <img src="site-media/compare.webp" alt="Compare Folders in Filetor+ with proposed synchronization actions" width="1440" height="916" loading="lazy">
+              <img src="site-media/compare.webp" alt="Compare Folders in Filetor+ with proposed synchronization actions" width="1440" height="964" loading="lazy">
             </figure>
             <h3>Compare and synchronize</h3>
             <p>Compare local and remote trees using metadata. Review actions by file or folder, then synchronize with progress in <a href="#transfers">Transfers</a>.</p>
@@ -231,14 +235,14 @@
       <div class="feature-grid">
         <article class="feature">
           <figure class="media">
-            <img src="site-media/actions.webp" alt="The Filetor+ Actions palette showing file commands and their assigned shortcuts" width="1440" height="916" loading="lazy">
+            <img src="site-media/actions.webp" alt="The Filetor+ Actions palette showing file commands and their assigned shortcuts" width="1440" height="964" loading="lazy">
           </figure>
           <h3>Actions <kbd>⌘K</kbd></h3>
           <p>Find file operations, tools, settings, and navigation commands by typing their names.</p>
         </article>
         <article class="feature">
           <figure class="media">
-            <img src="site-media/shortcuts.webp" alt="Filetor+ shortcut editor with several bindings for navigation commands" width="1440" height="916" loading="lazy">
+            <img src="site-media/shortcuts.webp" alt="Filetor+ shortcut editor with several bindings for navigation commands" width="1440" height="964" loading="lazy">
           </figure>
           <h3>Keyboard Shortcuts</h3>
           <p>Edit bindings and spot conflicts in Settings. Assign shortcuts to Favorites, recent folders, saved searches, and tags.</p>

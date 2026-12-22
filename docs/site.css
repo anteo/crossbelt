@@ -24,7 +24,7 @@ a:focus-visible, summary:focus-visible, video:focus-visible {
 
 img, video { display: block; max-width: 100%; }
 img { height: auto; }
-video { width: 100%; aspect-ratio: 1600 / 1018; background: #e8f0fa; }
+video { width: 100%; aspect-ratio: 1600 / 1018; }
 .wrap { width: min(1190px, calc(100% - 2 * var(--page-gutter))); margin-inline: auto; }
 .skip { position: absolute; z-index: 1; left: 16px; top: 12px; padding: 8px 14px; background: #fff; transform: translateY(-160%); }
 .skip:focus { transform: none; }
@@ -65,9 +65,12 @@ h3 { font-size: clamp(1.16rem, 1.85vw, 1.49rem); font-weight: 710; letter-spacin
 .feature-notes > div { border-top: 1px solid var(--rule); padding-top: 14px; }
 .feature-notes p { margin-top: 7px; }
 .media { min-width: 0; }
-.media img, .media video { border-radius: 11px; border: 1px solid var(--rule); overflow: hidden; }
-.media img { width: 100%; background: #edf2f8; }
-.screenshot-grid :is(img, video) { aspect-ratio: 3 / 2; object-fit: contain; }
+.media img, .media video { border-radius: 11px; }
+.media img { width: 100%; }
+.screenshot-grid img { aspect-ratio: 3 / 2; object-fit: contain; }
+/* Match the smaller top margin and larger shadow margin of the window captures. */
+.video-frame { display: grid; place-items: center; aspect-ratio: 3 / 2; padding: 0 4.9% 2.9%; }
+.video-frame video { box-shadow: 0 7px 12px rgb(0 0 0 / 0.32), 0 1px 3px rgb(0 0 0 / 0.18); }
 figcaption { margin-top: 9px; color: var(--muted); font-size: .87rem; }
 
 
