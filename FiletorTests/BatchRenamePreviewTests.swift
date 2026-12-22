@@ -2,6 +2,64 @@ import Foundation
 import Testing
 @testable import Filetor
 
+@Test @MainActor func batchRenameDraftRestoresRuleOrderAndParameters() throws {
+    let suite = "BatchRenameTests.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let store = BatchRenameTemplateStore(defaults: defaults)
+    #expect(store.draft.rules.map(\.operation) == [.replace])
+
+    let rules = [
+        BatchRenameRule(operation: .date, target: .entireName, position: .beginning, dateSource: .created,
+                        dateFormat: .custom, customDateFormat: "yyyy_MM", datePrefix: "[", dateSuffix: "]"),
+        BatchRenameRule(operation: .replaceRegex, target: .extensionWithDot, find: #"\.(.*)"#,
+                        text: "$1", caseSensitive: false),
+        BatchRenameRule(operation: .number, start: "8", step: "-2", digits: "3")
+    ]
+    store.remember(.init(rules: rules))
+    let reopened = BatchRenameTemplateStore(defaults: defaults)
+    #expect(reopened.draft.rules == rules)
+
+    reopened.remember(.init(rules: []))
+    #expect(BatchRenameTemplateStore(defaults: defaults).draft.rules.isEmpty)
+}
+
+@Test @MainActor func batchRenameTemplateStaysIndependentOfEditsUntilUpdated() async throws {
+    let suite = "BatchRenameTests.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let root = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+
+    let store = BatchRenameTemplateStore(defaults: defaults)
+    let rule = BatchRenameRule(operation: .add, position: .beginning, text: "photo-")
+    let template = try #require(store.addTemplate(named: "  Photos  ", rules: [rule]))
+    #expect(template.name == "Photos")
+    #expect(store.addTemplate(named: "photos", rules: [rule]) == nil)
+    #expect(store.addTemplate(named: "  ", rules: [rule]) == nil)
+
+    var changedRule = rule
+    changedRule.text = "draft-"
+    store.remember(.init(rules: [changedRule], templateID: template.id))
+    let reopened = BatchRenameTemplateStore(defaults: defaults)
+    #expect(reopened.draft == .init(rules: [changedRule], templateID: template.id))
+    let saved = try #require(reopened.templates.first)
+    #expect(saved.rules == [rule])
+
+    let url = root.appending(path: "new-selection.jpg")
+    try Data().write(to: url)
+    let preview = try await BatchRenamePreview.load(urls: [url], nativeURLs: [url])
+    #expect(try await preview.rows(for: saved.rules).map(\.name) == ["photo-new-selection.jpg"])
+
+    reopened.updateTemplate(saved.id, rules: reopened.draft.rules)
+    let updated = BatchRenameTemplateStore(defaults: defaults)
+    #expect(updated.templates.first?.rules == [changedRule])
+    updated.deleteTemplate(saved.id)
+    let afterDeletion = BatchRenameTemplateStore(defaults: defaults)
+    #expect(afterDeletion.templates.isEmpty)
+    #expect(afterDeletion.draft == .init(rules: [changedRule]))
+}
+
 @Test func batchRenamePreviewAppliesRulesInOrderAndNumbersInPreviewOrder() async throws {
     let root = try temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: root) }

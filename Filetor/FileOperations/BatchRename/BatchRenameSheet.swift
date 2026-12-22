@@ -1,12 +1,26 @@
 import SwiftUI
 
 struct BatchRenameSheet: View {
+    private enum TemplateDialog: Identifiable {
+        case save, delete(BatchRenameTemplateStore.Template)
+
+        var id: String {
+            switch self {
+            case .save: "save"
+            case let .delete(template): template.id.uuidString
+            }
+        }
+    }
+
     let app: AppModel
     let urls: [URL]
     @Environment(\.closePanel) private var dismiss
     @AppStorage("textSize") private var textSize = 1
 
-    @State private var request = BatchRenamePreview.Request(rules: [BatchRenameRule()])
+    @State private var request = BatchRenamePreview.Request(rules: BatchRenameTemplateStore.shared.draft.rules)
+    @State private var selectedTemplateID = BatchRenameTemplateStore.shared.draft.templateID
+    @State private var templateDialog: TemplateDialog?
+    @State private var templateName = ""
     @State private var selectedID: UUID?
     @GestureState private var dropTarget: Int?
     @State private var onlyChanged = false
@@ -28,6 +42,10 @@ struct BatchRenameSheet: View {
 
     private var previewHorizontalInset: CGFloat { BatchRenamePreviewColumn.cellInset * scale }
     private var selectedIndex: Int? { rules.firstIndex { $0.id == selectedID } ?? rules.indices.first }
+    private var templateStore: BatchRenameTemplateStore { .shared }
+    private var currentTemplate: BatchRenameTemplateStore.Template? {
+        templateStore.templates.first { $0.id == selectedTemplateID }
+    }
 
     var body: some View {
         let currentRequest = request
@@ -84,6 +102,10 @@ struct BatchRenameSheet: View {
         .font(.system(size: 13 * scale))
         .padding(24 * scale)
         .frame(idealWidth: 926 * scale, maxWidth: 926 * scale)
+        .sheet(item: $templateDialog) { dialog in
+            templatePrompt(dialog)
+                .environment(\.closePanel, PanelCloser(action: { templateDialog = nil }))
+        }
         .task {
             guard let native = app.fileSystems.nativeURLs(for: urls) else {
                 loadFailed = true
@@ -111,23 +133,9 @@ struct BatchRenameSheet: View {
 
     private var ruleEditor: some View {
         VStack(alignment: .leading, spacing: 8 * scale) {
-            HStack {
-                Text(L10n.text("Rules")).fontWeight(.semibold)
-                Spacer()
-                Menu {
-                    ForEach(BatchRenameRule.Operation.allCases, id: \.self) { operation in
-                        Button(L10n.text(operation.rawValue)) {
-                            let rule = BatchRenameRule(operation: operation)
-                            request = .init(rules: rules + [rule])
-                            selectedID = rule.id
-                        }
-                    }
-                } label: {
-                    Label(L10n.text("Add Rule"), systemImage: "plus")
-                }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
+            ViewThatFits(in: .horizontal) {
+                ruleHeader(compact: false)
+                ruleHeader(compact: true)
             }
 
             ScrollView {
@@ -151,7 +159,7 @@ struct BatchRenameSheet: View {
                     if let index = selectedIndex {
                         var updated = rules
                         updated.remove(at: index)
-                        request = .init(rules: updated)
+                        setRules(updated)
                         selectedID = updated.indices.contains(index) ? updated[index].id : updated.last?.id
                     }
                 }
@@ -169,13 +177,112 @@ struct BatchRenameSheet: View {
                             let waitsForTyping = updated.isTextEdit(of: rules[index])
                             var edited = rules
                             edited[index] = updated
-                            request = .init(rules: edited, waitsForTyping: waitsForTyping)
+                            setRules(edited, waitsForTyping: waitsForTyping)
                         }
                     ))
                     .id(rule.id)
                 }
             }
         }
+    }
+
+    private func ruleHeader(compact: Bool) -> some View {
+        HStack(spacing: 5 * scale) {
+            Text(L10n.text("Rules")).fontWeight(.semibold).fixedSize()
+            Spacer(minLength: 0)
+            templateMenu
+            Menu {
+                ForEach(BatchRenameRule.Operation.allCases, id: \.self) { operation in
+                    Button(L10n.text(operation.rawValue)) {
+                        let rule = BatchRenameRule(operation: operation)
+                        setRules(rules + [rule])
+                        selectedID = rule.id
+                    }
+                }
+            } label: {
+                let label = Label(L10n.text("Rule"), systemImage: "plus")
+                if compact { label.labelStyle(.iconOnly) }
+                else { label }
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .accessibilityLabel(L10n.text("Add Rule"))
+            .help(L10n.text("Add Rule"))
+        }
+    }
+
+    private var templateMenu: some View {
+        Menu(L10n.text("Templates")) {
+            ForEach(templateStore.templates) { template in
+                Button {
+                    selectedTemplateID = template.id
+                    selectedID = template.rules.first?.id
+                    setRules(template.rules)
+                } label: {
+                    if template.id == selectedTemplateID {
+                        Label(template.name, systemImage: "checkmark")
+                    } else {
+                        Text(template.name)
+                    }
+                }
+            }
+            if !templateStore.templates.isEmpty { Divider() }
+            Button(L10n.text("Save as Template…")) {
+                templateName = ""
+                templateDialog = .save
+            }
+            .disabled(rules.isEmpty)
+            if let template = currentTemplate {
+                Button(L10n.text("Update Template")) {
+                    templateStore.updateTemplate(template.id, rules: rules)
+                }
+                .disabled(rules.isEmpty || rules == template.rules)
+                Button(L10n.text("Delete template"), role: .destructive) {
+                    templateDialog = .delete(template)
+                }
+            }
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+    }
+
+    @ViewBuilder
+    private func templatePrompt(_ dialog: TemplateDialog) -> some View {
+        switch dialog {
+        case .save:
+            let name = templateName.trimmingCharacters(in: .whitespacesAndNewlines)
+            let nameTaken = templateStore.containsName(name)
+            FiletorDialog(title: L10n.text("Save as Template"), confirmTitle: L10n.text("Save"),
+                          canConfirm: !name.isEmpty && !nameTaken && !rules.isEmpty, confirm: {
+                guard let template = templateStore.addTemplate(named: name, rules: rules) else { return }
+                selectedTemplateID = template.id
+                rememberDraft()
+                templateDialog = nil
+            }) {
+                FiletorDialogTextField(title: L10n.text("Name"), text: $templateName)
+                if nameTaken {
+                    Text(L10n.text("A template with this name already exists.")).foregroundStyle(.secondary)
+                }
+            }
+        case let .delete(template):
+            FiletorDialog(title: L10n.text("Delete template"), confirmTitle: L10n.text("Delete"), kind: .destructive, confirm: {
+                templateStore.deleteTemplate(template.id)
+                if selectedTemplateID == template.id { selectedTemplateID = nil }
+                templateDialog = nil
+            }) {
+                Text(L10n.format("Delete the template “%@”?", template.name))
+            }
+        }
+    }
+
+    private func setRules(_ rules: [BatchRenameRule], waitsForTyping: Bool = false) {
+        request = .init(rules: rules, waitsForTyping: waitsForTyping)
+        rememberDraft()
+    }
+
+    private func rememberDraft() {
+        templateStore.remember(.init(rules: rules, templateID: currentTemplate?.id))
     }
 
     private func ruleRow(_ rule: BatchRenameRule, index: Int) -> some View {
@@ -239,7 +346,7 @@ struct BatchRenameSheet: View {
         var updated = rules
         let rule = updated.remove(at: from)
         updated.insert(rule, at: to)
-        request = .init(rules: updated)
+        setRules(updated)
         selectedID = rule.id
     }
 

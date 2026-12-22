@@ -1,32 +1,32 @@
 import Foundation
 
-nonisolated struct BatchRenameRule: Identifiable, Equatable, Sendable {
-    enum Operation: String, CaseIterable, Sendable {
+nonisolated struct BatchRenameRule: Codable, Identifiable, Equatable, Sendable {
+    enum Operation: String, CaseIterable, Codable, Sendable {
         case replace = "Replace Text", replaceRegex = "Replace with Regex"
         case add = "Add Text", changeCase = "Change Case"
         case number = "Numbering", date = "Add Date"
     }
 
-    enum Target: String, CaseIterable, Sendable {
+    enum Target: String, CaseIterable, Codable, Sendable {
         case name = "Name"
         case fileExtension = "Extension"
         case extensionWithDot = "Extension with Dot"
         case entireName = "Name and Extension"
     }
 
-    enum Position: String, CaseIterable, Sendable {
+    enum Position: String, CaseIterable, Codable, Sendable {
         case beginning = "Beginning", end = "End"
     }
 
-    enum LetterCase: String, CaseIterable, Sendable {
+    enum LetterCase: String, CaseIterable, Codable, Sendable {
         case lower = "Lowercase", upper = "Uppercase", capitalized = "Title Case"
     }
 
-    enum DateSource: String, CaseIterable, Sendable {
+    enum DateSource: String, CaseIterable, Codable, Sendable {
         case created = "Created", modified = "Modified"
     }
 
-    enum DateFormat: String, CaseIterable, Sendable {
+    enum DateFormat: String, CaseIterable, Codable, Sendable {
         case yearMonthDay = "yyyy-MM-dd"
         case compact = "yyyyMMdd"
         case dayMonthYear = "dd.MM.yyyy"
@@ -55,7 +55,7 @@ nonisolated struct BatchRenameRule: Identifiable, Equatable, Sendable {
         }
     }
 
-    let id = UUID()
+    var id = UUID()
     var operation: Operation = .replace
     var target: Target = .name
     var position: Position = .end
