@@ -4,6 +4,26 @@ import Testing
 @testable import Filetor
 
 struct S3FileSystemTests {
+    @Test func recursiveSearchListsPrefixesWithoutDownloadingObjects() async throws {
+        let host = "recursive.s3.example.invalid"
+        let provider = try makeS3Provider(host: host)
+        let systems = FileSystems(additional: [provider])
+        #expect(systems.searchFeatures(at: provider.root) == .listing)
+        var matches: [FileItem] = []
+        let query = SavedSearch(extensions: "txt", minBytes: 1)
+        for await batch in await systems.search(query, in: provider.root, showHidden: false) {
+            #expect(batch.error == nil)
+            matches.append(contentsOf: batch.items)
+        }
+        #expect(matches.count == 5)
+        let match = try #require(matches.first { $0.name == "review plan.txt" })
+        #expect(match.folder == "my folder")
+        #expect(match.reference.root == provider.root)
+        let requests = S3StubProtocol.log.requests(for: host)
+        #expect(requests.count == 3)
+        #expect(requests.allSatisfy { $0.httpMethod == "GET" && $0.url?.query != nil })
+    }
+
     @Test func listingDecodesSpacesWithoutLosingLiteralPlusSigns() async throws {
         let host = "names.s3.example.invalid"
         let provider = try makeS3Provider(host: host)
@@ -259,6 +279,8 @@ private final class S3StubProtocol: URLProtocol, @unchecked Sendable {
                 + "<CommonPrefixes><Prefix>my+folder%2F</Prefix></CommonPrefixes><CommonPrefixes><Prefix>raw%2F</Prefix></CommonPrefixes>"
         case "raw/":
             payload = object("raw/raw+plus.txt")
+        case "my folder/" where delimiter == "/":
+            payload = object("my+folder%2Freview+plan.txt")
         case "folder/" where delimiter == nil && token == nil:
             payload = object("folder%2F") + object("folder%2Fa+file.txt")
                 + "<IsTruncated>true</IsTruncated><NextContinuationToken>next+page</NextContinuationToken>"

@@ -3847,6 +3847,17 @@
         }
       }
     },
+    "Could not read folder “%@”. %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не удалось прочитать папку «%@». %@"
+          }
+        }
+      }
+    },
     "Could not read the image." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -7875,6 +7886,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Период"
+          }
+        }
+      }
+    },
+    "Permission denied." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Доступ запрещён."
           }
         }
       }

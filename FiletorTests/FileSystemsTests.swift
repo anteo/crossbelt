@@ -5,22 +5,26 @@ import Testing
 /// URL hosts distinguish independent providers even when their paths coincide.
 actor MemoryProvider: FileSystemProvider {
     nonisolated let root: URL
+    nonisolated let searchFeatures: FileSearchFeatures = .listing
     nonisolated let permissions: Set<FileOperation>
     nonisolated let blocked: Set<String>
+    let unreadable: Set<String>
     let failWrites: Bool
     let failDeletes: Bool
     private var files: [URL: Data] = [:]
     private var directories: Set<URL> = []
     private var links: Set<URL> = []
     private var packages: Set<URL> = []
+    private var modifiedDates: [URL: Date] = [:]
     private var revision = 0
     private(set) var exportCount = 0
 
     init(_ host: String, permissions: Set<FileOperation> = Set(FileOperation.allCases),
-         blocked: Set<String> = [], failWrites: Bool = false, failDeletes: Bool = false) {
+         blocked: Set<String> = [], unreadable: Set<String> = [], failWrites: Bool = false, failDeletes: Bool = false) {
         root = URL(string: "memory://\(host)/")!
         self.permissions = permissions
         self.blocked = blocked
+        self.unreadable = unreadable
         self.failWrites = failWrites
         self.failDeletes = failDeletes
         directories.insert(root)
@@ -31,12 +35,14 @@ actor MemoryProvider: FileSystemProvider {
     }
 
     @discardableResult
-    func seed(_ path: String, data: Data? = nil, isLink: Bool = false, isPackage: Bool = false) -> URL {
+    func seed(_ path: String, data: Data? = nil, isLink: Bool = false, isPackage: Bool = false,
+              modified: Date = .distantPast) -> URL {
         let url = root.appending(path: path, directoryHint: data == nil ? .isDirectory : .notDirectory)
         if let data { files[url] = data }
         else { directories.insert(url) }
         if isLink { links.insert(url) }
         if isPackage { packages.insert(url) }
+        modifiedDates[url] = modified
         revision += 1
         return url
     }
@@ -47,10 +53,12 @@ actor MemoryProvider: FileSystemProvider {
         let url = reference.url
         guard directories.contains(url) || files[url] != nil else { throw CocoaError(.fileReadNoSuchFile) }
         return FileItem(reference: reference, isDirectory: directories.contains(url), isPackage: packages.contains(url),
-                        isLink: links.contains(url), size: Int64(files[url]?.count ?? 0))
+                        isLink: links.contains(url), size: Int64(files[url]?.count ?? 0),
+                        modified: modifiedDates[url] ?? .distantPast)
     }
 
     func list(_ directory: FileReference, hidden: Bool, unlessUnchanged: Int?) throws -> FolderListing? {
+        if unreadable.contains(directory.path) { throw CocoaError(.fileReadNoPermission) }
         guard directories.contains(directory.url) else { throw CocoaError(.fileReadNoSuchFile) }
         if revision == unlessUnchanged { return nil }
         let children = directories.union(files.keys).filter {

@@ -109,7 +109,7 @@ struct CommandContext {
     var searchSuggestion: SearchHistory.Suggestion? = nil
 
     var pane: PaneModel { sourcePane ?? app.active }
-    var items: [FileItem] { selection ?? pane.selectedFiles(ordered: false) }
+    var items: [FileItem] { selection?.filter { $0.folderReadError == nil } ?? pane.selectedFiles(ordered: false) }
     var urls: Set<URL> { Set(items.map(\.url)) }
 
     static func focused(_ app: AppModel) -> Self {

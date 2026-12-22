@@ -3,6 +3,25 @@ import SwiftUI
 import Observation
 import UniformTypeIdentifiers
 
+nonisolated struct FileSearchFeatures: OptionSet, Sendable {
+    let rawValue: Int
+
+    static let name = Self(rawValue: 1 << 0)
+    static let subfolders = Self(rawValue: 1 << 1)
+    static let kind = Self(rawValue: 1 << 2)
+    static let extensions = Self(rawValue: 1 << 3)
+    static let size = Self(rawValue: 1 << 4)
+    static let modified = Self(rawValue: 1 << 5)
+    static let contents = Self(rawValue: 1 << 6)
+    static let tags = Self(rawValue: 1 << 7)
+    static let wholeMac = Self(rawValue: 1 << 8)
+    static let sort = Self(rawValue: 1 << 9)
+    static let savedSearches = Self(rawValue: 1 << 10)
+
+    static let listing: Self = [.name, .subfolders, .kind, .extensions, .size, .modified]
+    static let indexed: Self = [.listing, .contents, .tags, .wholeMac, .sort, .savedSearches]
+}
+
 /// File groups offered in a saved search. Design and Documents are lists of extensions, the others use Spotlight types.
 nonisolated enum SearchGroup {
     static let all: [(key: String, title: String)] = [
@@ -127,6 +146,24 @@ nonisolated struct SavedSearch: Codable, Identifiable, Hashable {
         textTerm.isEmpty && !hasFiltersBeyondName
     }
 
+    func using(_ features: FileSearchFeatures) -> Self {
+        var query = self
+        if !features.contains(.name) { query.nameContains = "" }
+        if !features.contains(.subfolders) { query.recursive = false }
+        if !features.contains(.kind) { query.groups = [] }
+        if !features.contains(.extensions) { query.extensions = "" }
+        if !features.contains(.size) { query.minBytes = nil; query.maxBytes = nil }
+        if !features.contains(.modified) {
+            query.days = 0
+            query.modifiedAfter = nil
+            query.modifiedBefore = nil
+        }
+        if !features.contains(.contents) { query.searchContents = nil }
+        if !features.contains(.tags) { query.selectedTags = [] }
+        if !features.contains(.sort) { query.sort = nil }
+        return query
+    }
+
     static func escape(_ text: String) -> String {
         text.replacingOccurrences(of: "\\", with: "\\\\")
             .replacingOccurrences(of: "\"", with: "\\\"")
@@ -192,6 +229,56 @@ nonisolated struct SavedSearch: Codable, Identifiable, Hashable {
 }
 
 extension SavedSearch {
+    nonisolated func listedResults(in root: URL, using fileSystems: FileSystems, showHidden: Bool) -> AsyncStream<FileSearchBatch> {
+        AsyncStream { continuation in
+            let worker = Task.detached(priority: .userInitiated) {
+                defer { continuation.finish() }
+                guard !isEmpty else { return }
+                let matcher = FileSearchMatcher(self)
+                var batch: [FileItem] = []
+                var unreadableFolders: [FileItem] = []
+                var folders = 0
+                var found = 0
+                var nextBatch = ContinuousClock.now
+                func publish(force: Bool = false, error: String? = nil) {
+                    guard !Task.isCancelled, force || ContinuousClock.now >= nextBatch else { return }
+                    continuation.yield(FileSearchBatch(items: batch, folders: folders, error: error,
+                                                       unreadableFolders: unreadableFolders))
+                    batch.removeAll(keepingCapacity: true)
+                    unreadableFolders.removeAll(keepingCapacity: true)
+                    nextBatch = ContinuousClock.now + .milliseconds(150)
+                }
+                do {
+                    try await fileSystems.walkDirectory(root, recursive: includesSubfolders, hidden: showHidden, onUnreadableDirectory: { error in
+                        var item = FileItem(reference: FileReference(error.directory), isDirectory: true)
+                        if let separator = error.relativePath.lastIndex(of: "/") {
+                            item.folder = String(error.relativePath[..<separator])
+                        }
+                        item.folderReadError = error.reason
+                        unreadableFolders.append(item)
+                        publish()
+                    }) { relativeFolder, items in
+                        folders += 1
+                        for var item in items {
+                            try Task.checkCancellation()
+                            guard matcher.matches(item) else { continue }
+                            item.folder = relativeFolder
+                            batch.append(item)
+                            found += 1
+                            if found >= Self.folderResultLimit { break }
+                        }
+                        publish()
+                        return found < Self.folderResultLimit
+                    }
+                    publish(force: true)
+                } catch {
+                    publish(force: true, error: error.localizedDescription)
+                }
+            }
+            continuation.onTermination = { _ in worker.cancel() }
+        }
+    }
+
     @MainActor func results(showHidden: Bool) -> AsyncStream<FileSearchBatch> {
         let tagNames = selectedTags.flatMap { TagStore.shared.aliases(of: $0) }
         return AsyncStream { continuation in
@@ -282,6 +369,19 @@ extension SavedSearch {
 nonisolated struct FileSearchBatch: Sendable {
     let items: [FileItem]
     let folders: Int
+    var error: String? = nil
+    var unreadableFolders: [FileItem] = []
+
+    func append(to results: inout [FileItem]) {
+        guard !unreadableFolders.isEmpty else {
+            results.append(contentsOf: items)
+            return
+        }
+        let unreadable = Set(unreadableFolders.map(\.url))
+        results.removeAll { unreadable.contains($0.url) }
+        results.append(contentsOf: items.filter { !unreadable.contains($0.url) })
+        results.append(contentsOf: unreadableFolders)
+    }
 }
 
 nonisolated struct FileSearchMatcher {
@@ -303,10 +403,11 @@ nonisolated struct FileSearchMatcher {
 
     func matches(_ item: FileItem) -> Bool {
         guard SavedSearch.contains(nameTerm, in: item.name) else { return false }
+        if (earliest != nil || search.modifiedBefore != nil), item.modified == .distantPast { return false }
         if let earliest, item.modified < earliest { return false }
         if let latest = search.modifiedBefore, item.modified >= latest { return false }
-        if let min = search.minBytes, item.isDirectory || item.size < min { return false }
-        if let max = search.maxBytes, item.isDirectory || item.size > max { return false }
+        if let min = search.minBytes, item.isDirectory || !item.hasKnownSize || item.size < min { return false }
+        if let max = search.maxBytes, item.isDirectory || !item.hasKnownSize || item.size > max { return false }
         if !tagNames.isEmpty, !item.tags.contains(where: { tag in tagNames.contains { $0.caseInsensitiveCompare(tag) == .orderedSame } }) {
             return false
         }
@@ -663,6 +764,7 @@ private struct SearchContentsToggle: View {
 private struct SearchScopeFields: View {
     @Binding var draft: SavedSearch
     let scale: CGFloat
+    var features: FileSearchFeatures = .indexed
 
     var body: some View {
         SearchFilterRow(L10n.text("Search in"), scale: scale) {
@@ -689,7 +791,9 @@ private struct SearchScopeFields: View {
                 .fixedSize(horizontal: true, vertical: false)
                 .disabled(draft.searchesWholeMac)
                 .accessibilityLabel(L10n.text("Include subfolders"))
-                SearchContentsToggle(searchContents: $draft.searchContents)
+                if features.contains(.contents) {
+                    SearchContentsToggle(searchContents: $draft.searchContents)
+                }
             }
         }
     }
@@ -704,6 +808,7 @@ private struct SearchFilterFields: View {
 
     @Binding var draft: SavedSearch
     let s: CGFloat
+    var features: FileSearchFeatures = .indexed
     @State private var editingBound: PeriodBound?
     private static let dayValues = [0, 7, 30, 365]
 
@@ -771,45 +876,55 @@ private struct SearchFilterFields: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            SearchFilterRow(L10n.text("Kind"), scale: s) {
-                ChipFlow(spacing: 6) {
-                    ForEach(SearchGroup.all, id: \.key) { g in
-                        ChipToggle(title: g.title, isOn: groupBinding(g.key), scale: s)
+            if features.contains(.kind) {
+                SearchFilterRow(L10n.text("Kind"), scale: s) {
+                    ChipFlow(spacing: 6) {
+                        ForEach(SearchGroup.all, id: \.key) { g in
+                            ChipToggle(title: g.title, isOn: groupBinding(g.key), scale: s)
+                        }
                     }
                 }
             }
-            SearchFilterRow(L10n.text("Extensions"), scale: s) {
-                TextField(L10n.text("psd, ai, svg"), text: $draft.extensions).textFieldStyle(PathsTextFieldStyle(scale: s))
-            }
-            SearchFilterRow(L10n.text("Modified"), scale: s) {
-                SegmentedChoice(options: [L10n.text("Any"), L10n.text("7 days"), L10n.text("30 days"), L10n.text("1 year")],
-                                selection: Binding(
-                                    get: { Self.dayValues.firstIndex(of: draft.days) ?? 0 },
-                                    set: { draft.days = Self.dayValues[$0] }),
-                                scale: s)
-            }
-            SearchFilterRow(L10n.text("Period"), scale: s) {
-                HStack(spacing: 8 * s) {
-                    periodField(.from)
-                    rangeSeparator
-                    periodField(.through)
+            if features.contains(.extensions) {
+                SearchFilterRow(L10n.text("Extensions"), scale: s) {
+                    TextField(L10n.text("psd, ai, svg"), text: $draft.extensions).textFieldStyle(PathsTextFieldStyle(scale: s))
                 }
             }
-            SearchFilterRow(L10n.text("Size (MB)"), scale: s) {
-                HStack(spacing: 8 * s) {
-                    SearchSizeField(title: L10n.text("Min"), scale: s, bytes: $draft.minBytes)
-                    rangeSeparator
-                    SearchSizeField(title: L10n.text("Max"), scale: s, bytes: $draft.maxBytes)
+            if features.contains(.modified) {
+                SearchFilterRow(L10n.text("Modified"), scale: s) {
+                    SegmentedChoice(options: [L10n.text("Any"), L10n.text("7 days"), L10n.text("30 days"), L10n.text("1 year")],
+                                    selection: Binding(
+                                        get: { Self.dayValues.firstIndex(of: draft.days) ?? 0 },
+                                        set: { draft.days = Self.dayValues[$0] }),
+                                    scale: s)
                 }
-            }
-            SearchFilterRow(L10n.text("Tags"), scale: s) {
-                ChipFlow(spacing: 6) {
-                    ForEach(tagChoices, id: \.self) { name in
-                        ChipToggle(title: name, isOn: tagBinding(name), scale: s)
+                SearchFilterRow(L10n.text("Period"), scale: s) {
+                    HStack(spacing: 8 * s) {
+                        periodField(.from)
+                        rangeSeparator
+                        periodField(.through)
                     }
                 }
             }
-            sortControls
+            if features.contains(.size) {
+                SearchFilterRow(L10n.text("Size (MB)"), scale: s) {
+                    HStack(spacing: 8 * s) {
+                        SearchSizeField(title: L10n.text("Min"), scale: s, bytes: $draft.minBytes)
+                        rangeSeparator
+                        SearchSizeField(title: L10n.text("Max"), scale: s, bytes: $draft.maxBytes)
+                    }
+                }
+            }
+            if features.contains(.tags) {
+                SearchFilterRow(L10n.text("Tags"), scale: s) {
+                    ChipFlow(spacing: 6) {
+                        ForEach(tagChoices, id: \.self) { name in
+                            ChipToggle(title: name, isOn: tagBinding(name), scale: s)
+                        }
+                    }
+                }
+            }
+            if features.contains(.sort) { sortControls }
         }
     }
 
@@ -991,11 +1106,20 @@ struct SearchOptionsPopover: View {
 
     var body: some View {
         let _ = historyVersion
-        let suggestions = SearchHistory.suggestions(includeAI: showsAI)
+        let features = pane.searchFeatures
+        let canSave = features.contains(.savedSearches)
+        let suggestions = canSave ? SearchHistory.suggestions(includeAI: showsAI) : []
         VStack(alignment: .leading, spacing: 12) {
             Text(L10n.text("Search Options")).font(.headline)
-            SearchScopeFields(draft: $draft, scale: scale)
-            SearchFilterFields(draft: $draft, s: scale)
+            if features.contains(.wholeMac) {
+                SearchScopeFields(draft: $draft, scale: scale, features: features)
+            } else if features.contains(.subfolders) {
+                Toggle(L10n.text("Subfolders"), isOn: Binding(
+                    get: { draft.includesSubfolders },
+                    set: { draft.recursive = $0 }
+                ))
+            }
+            SearchFilterFields(draft: $draft, s: scale, features: features)
                 .id(draft.id)
             if let firstSuggestion = suggestions.first {
                 Divider()
@@ -1020,20 +1144,22 @@ struct SearchOptionsPopover: View {
                 }
                 .tint(Color.primary)
                 Spacer()
-                Button(L10n.text("Save")) {
-                    var query = draft
-                    query.id = UUID()
-                    query.name = ""
-                    if !query.searchesWholeMac {
-                        query.folder = ""
-                        query.usesCurrentFolder = true
+                if canSave {
+                    Button(L10n.text("Save")) {
+                        var query = draft
+                        query.id = UUID()
+                        query.name = ""
+                        if !query.searchesWholeMac {
+                            query.folder = ""
+                            query.usesCurrentFolder = true
+                        }
+                        close()
+                        app.savedSearchDialog = query
                     }
-                    close()
-                    app.savedSearchDialog = query
+                    .help(L10n.text("Create a saved search in the sidebar"))
+                    .accessibilityLabel(L10n.text("Save Search to Sidebar"))
+                    .disabled(draft.isEmpty)
                 }
-                .help(L10n.text("Create a saved search in the sidebar"))
-                .accessibilityLabel(L10n.text("Save Search to Sidebar"))
-                .disabled(draft.isEmpty)
                 Button(L10n.text("Apply")) { apply(draft) }
                     .keyboardShortcut(.defaultAction)
             }
@@ -1085,7 +1211,9 @@ struct SearchOptionsPopover: View {
     private func apply(_ query: SavedSearch, replaying suggestion: SearchHistory.Suggestion? = nil) {
         let aiPrompt = suggestion?.kind == .ai ? suggestion?.text : nil
         pane.applySearch(query, aiPrompt: aiPrompt)
-        SearchHistory.record(pane.currentSearch, kind: aiPrompt == nil ? .files : .ai, prompt: aiPrompt)
+        if pane.searchFeatures.contains(.savedSearches) {
+            SearchHistory.record(pane.currentSearch, kind: aiPrompt == nil ? .files : .ai, prompt: aiPrompt)
+        }
         close()
         app.focusContent(of: pane)
     }

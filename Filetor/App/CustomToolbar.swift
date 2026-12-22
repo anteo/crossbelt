@@ -387,12 +387,13 @@ struct CustomToolbar: View {
 
     private func searchControl(expanded: Bool, width: CGFloat) -> some View {
         let pane = app.active
-        let hasOptions = pane.supportsRecursiveSearch
+        let hasOptions = !pane.searchFeatures.isEmpty
+        let showsAI = aiProvider != 0 && pane.supportsLocalSearchOptions
         return itemLabel(L10n.text("Search"), width: width) {
             capsule {
                 HStack(spacing: expanded ? 4 * s : 0) {
                     if hasOptions {
-                        SearchOptionsButton(app: app, pane: pane, scale: s, showsAI: aiProvider != 0)
+                        SearchOptionsButton(app: app, pane: pane, scale: s, showsAI: showsAI)
                             .frame(width: expanded ? 30 * s : width, height: controlHeight)
                             .overlay(alignment: .trailing) {
                                 Image(systemName: "chevron.down")
@@ -414,7 +415,7 @@ struct CustomToolbar: View {
                         .accessibilityLabel(L10n.text("Search"))
                         .help(L10n.text("Show the search field"))
                     }
-                    searchField(in: pane, aiEnabled: aiProvider != 0 && hasOptions)
+                    searchField(in: pane, aiEnabled: showsAI)
                         .frame(width: expanded ? nil : 0)
                         .clipped()
                         .opacity(expanded ? 1 : 0)

@@ -30,6 +30,7 @@ nonisolated final class SFTPFileSystem: RemoteFileEditor, @unchecked Sendable {
     }
 
     let root = URL(string: "filetor-sftp://\(UUID().uuidString.lowercased())/")!
+    var searchFeatures: FileSearchFeatures { .listing }
     private let ssh: SSHClient
     private let sftp: SFTPClient
     private let base: String
@@ -233,8 +234,8 @@ nonisolated final class SFTPFileSystem: RemoteFileEditor, @unchecked Sendable {
     func disconnect() async { try? await ssh.close() }
 
     func capabilities(at reference: FileReference) -> Set<FileOperation> {
-        if reference.sameLocation(as: root) { return [.list, .read, .write, .createFile, .createDirectory, .copy] }
-        if reference.url.hasDirectoryPath { return [.list, .read, .write, .createFile, .createDirectory, .copy, .rename, .delete] }
+        if reference.sameLocation(as: root) { return [.list, .listTree, .read, .write, .createFile, .createDirectory, .copy] }
+        if reference.url.hasDirectoryPath { return [.list, .listTree, .read, .write, .createFile, .createDirectory, .copy, .rename, .delete] }
         return [.read, .copy, .rename, .delete]
     }
 
@@ -542,7 +543,8 @@ nonisolated final class SFTPFileSystem: RemoteFileEditor, @unchecked Sendable {
                                         owner: attributes.uidgid.map { String($0.userId) },
                                         group: attributes.uidgid.map { String($0.groupId) })
         return FileItem(reference: reference, isDirectory: directory, isLink: link, size: Int64(clamping: attributes.size ?? 0),
-                        modified: attributes.accessModificationTime?.modificationTime ?? .distantPast, access: access)
+                        modified: attributes.accessModificationTime?.modificationTime ?? .distantPast, access: access,
+                        hasKnownSize: attributes.size != nil)
     }
 
     private static func sftpStatus(_ error: Error) -> SFTPMessage.Status? {

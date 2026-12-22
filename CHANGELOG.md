@@ -5,6 +5,7 @@
 ### Features
 
 - Press **⌘S** to open **Quick Select** in the active pane. Select or deselect everything, or preview files and folders by name or wildcard pattern and replace, extend or narrow the current selection.
+- Search SFTP and S3 folders by name, file type, extension, size or modification date. Combine filters and optionally include subfolders. These searches use metadata and can run with an empty name field. Unreadable folders stay visible with a warning.
 
 ## 1.3.0
 

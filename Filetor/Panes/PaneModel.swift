@@ -124,7 +124,7 @@ final class PaneModel: Identifiable {
 
     func confirmSearchText() {
         submitSearchText()
-        guard supportsRecursiveSearch, tagFilter == nil,
+        guard supportsLocalSearchOptions, tagFilter == nil,
               !usesInterpretedSearch, !aiAsking, aiMessage == nil else { return }
         SearchHistory.record(currentSearch, kind: .files)
     }
@@ -182,6 +182,7 @@ final class PaneModel: Identifiable {
         }
     }
     var searching = false
+    private(set) var searchError: String?
     var foldersScanned = 0
     private var searchDirectory: URL?
     /// Name of the tag whose files are shown (a Spotlight search over the whole Mac), nil in a normal folder.
@@ -203,11 +204,19 @@ final class PaneModel: Identifiable {
     @ObservationIgnored private var searchTask: Task<Void, Never>?
     enum FileContent: Equatable { case folder, search, tags }
 
-    var supportsRecursiveSearch: Bool { isFolderLocation && currentURL.isFileURL }
+    var searchFeatures: FileSearchFeatures {
+        isFolderLocation ? fileSystems.searchFeatures(at: browsingDirectory) : []
+    }
+
+    var supportsLocalSearchOptions: Bool { searchFeatures.contains(.wholeMac) }
+
+    var supportsRemoteSearch: Bool {
+        !searchFeatures.isEmpty && !supportsLocalSearchOptions
+    }
 
     var fileContent: FileContent {
         if tagFilter != nil { return .tags }
-        guard supportsRecursiveSearch else { return .folder }
+        guard !searchFeatures.isEmpty else { return .folder }
         let query = currentSearch
         let differentFolder = searchDirectory.map { !FileReference($0).sameLocation(as: browsingDirectory) } ?? false
         return !query.isEmpty && (searchWholeMac || searchSubfolders || differentFolder || query.hasFiltersBeyondName)
@@ -235,7 +244,7 @@ final class PaneModel: Identifiable {
 
     func askAI(_ text: String) {
         let prompt = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !prompt.isEmpty, supportsRecursiveSearch, let directory = fileDirectory else { return }
+        guard !prompt.isEmpty, supportsLocalSearchOptions, let directory = fileDirectory else { return }
         if filter != prompt { filter = prompt }
         aiTask?.cancel()
         aiAsking = true
@@ -265,7 +274,15 @@ final class PaneModel: Identifiable {
     }
 
     func applySearch(_ search: SavedSearch, aiPrompt: String? = nil) {
-        guard supportsRecursiveSearch, let query = search.resolved(in: searchScopeDirectory) else { return }
+        let features = searchFeatures
+        guard !features.isEmpty else { return }
+        let query: SavedSearch
+        if features.contains(.wholeMac) {
+            guard let resolved = search.resolved(in: searchScopeDirectory) else { return }
+            query = resolved.using(features)
+        } else {
+            query = search.using(features)
+        }
         let root = searchDirectory ?? browsingDirectory
         if tagFilter != nil { clearTag() }
         clearSearchInput()
@@ -273,9 +290,10 @@ final class PaneModel: Identifiable {
         filter = aiPrompt ?? query.nameContains
         searchCriteria = query
         usesInterpretedSearch = aiPrompt != nil
-        searchWholeMac = query.folder.isEmpty
+        searchWholeMac = features.contains(.wholeMac) && query.folder.isEmpty
         searchSubfolders = query.includesSubfolders
-        searchDirectory = query.folder.isEmpty ? root : URL(fileURLWithPath: query.folder, isDirectory: true)
+        searchDirectory = features.contains(.wholeMac) && !query.folder.isEmpty
+            ? URL(fileURLWithPath: query.folder, isDirectory: true) : root
         updatingSearch = false
         restartSearch()
     }
@@ -323,7 +341,8 @@ final class PaneModel: Identifiable {
     }
 
     var searchScopeDirectory: URL? {
-        guard let directory = savedSearchRoot ?? fileDirectory, directory.isFileURL else { return nil }
+        guard let directory = savedSearchRoot ?? fileDirectory,
+              fileSystems.searchFeatures(at: directory).contains(.savedSearches) else { return nil }
         return directory
     }
 
@@ -344,7 +363,7 @@ final class PaneModel: Identifiable {
 
     func selectedFiles(in visibleFiles: [FileItem]) -> [FileItem] {
         guard !selection.isEmpty else { return [] }
-        return visibleFiles.filter { selection.contains($0.url) }
+        return visibleFiles.filter { $0.folderReadError == nil && selection.contains($0.url) }
     }
     var contentFocusRequest = 0
     @ObservationIgnored weak var previewCommands: FilePaneCommands?
@@ -562,6 +581,7 @@ final class PaneModel: Identifiable {
         stopSearch()
         searchDirectory = nil
         searchResults.removeAll()
+        searchError = nil
         foldersScanned = 0
         resetFileViewState()
     }
@@ -680,6 +700,7 @@ final class PaneModel: Identifiable {
     }
 
     func dragURLs(startingAt item: FileItem) -> [URL] {
+        guard item.folderReadError == nil else { return [] }
         let selected = selection.contains(item.url) ? selectedFiles(ordered: false) : []
         let files = selected.contains(where: { $0.url == item.url }) ? selected : [item]
         let urls = files.map(\.url).sorted { $0.path < $1.path }
@@ -886,7 +907,8 @@ final class PaneModel: Identifiable {
                 tagSearching = false
                 return
             }
-            let stream = query.results(showHidden: showHidden)
+            let root = URL(fileURLWithPath: query.folder.isEmpty ? "/" : query.folder, isDirectory: true)
+            let stream = fileSystems.search(query, in: root, showHidden: showHidden)
             tagTask = Task { [weak self] in
                 var refreshed: [FileItem] = []
                 for await batch in stream {
@@ -975,6 +997,7 @@ final class PaneModel: Identifiable {
 
     func restartSearch(keepingResults: Bool = false) {
         searchTask?.cancel()
+        searchError = nil
         if !keepingResults {
             searchResults = []
             foldersScanned = 0
@@ -993,23 +1016,27 @@ final class PaneModel: Identifiable {
             columns.selectionCursor.reset()
         }
         searching = true
-        let root = (searchDirectory ?? browsingDirectory).standardizedFileURL
+        let directory = searchDirectory ?? browsingDirectory
+        let root = directory.isFileURL ? directory.standardizedFileURL : FileReference(directory).directoryURL
         searchDirectory = root
         let generation = navigationGeneration
-        let stream = currentSearch.results(showHidden: showHidden)
+        let stream = fileSystems.search(currentSearch, in: root, showHidden: showHidden)
         searchTask = Task { [weak self] in
             var refreshed: [FileItem] = []
+            var failure: String?
             for await batch in stream {
                 guard let self, !Task.isCancelled, self.navigationGeneration == generation else { return }
-                if keepingResults { refreshed.append(contentsOf: batch.items) }
-                else { self.searchResults.append(contentsOf: batch.items) }
+                if keepingResults { batch.append(to: &refreshed) }
+                else { batch.append(to: &self.searchResults) }
                 self.foldersScanned = batch.folders
+                failure = batch.error
             }
             guard let self, !Task.isCancelled, self.navigationGeneration == generation else { return }
-            if keepingResults {
+            if keepingResults, failure == nil {
                 self.searchResults = refreshed
                 self.selectedURLs.formIntersection(refreshed.map(\.url))
             }
+            self.searchError = failure
             self.searching = false
             self.selectFirstResultWhenAvailable = false
         }
@@ -1071,8 +1098,9 @@ final class PaneModel: Identifiable {
                 }
             }
         case .search:
-            let root = fileDirectory?.standardizedFileURL.path ?? currentURL.path
-            if paths?.contains(where: { $0.url.isFileURL && ($0.path == root || $0.path.hasPrefix(root == "/" ? root : root + "/")) }) ?? true {
+            let directory = fileDirectory ?? currentURL
+            let root = directory.isFileURL ? directory.standardizedFileURL : directory
+            if paths?.contains(where: { FileReference.relativePath(of: $0.url, under: root) != nil }) ?? true {
                 restartSearch(keepingResults: true)
             }
         case .tags:

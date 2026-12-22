@@ -3,6 +3,7 @@ import Foundation
 
 nonisolated final class S3FileSystem: RemoteFileEditor, Sendable {
     let root = URL(string: "filetor-s3://\(UUID().uuidString.lowercased())/")!
+    var searchFeatures: FileSearchFeatures { .listing }
     private let endpoint: URL
     private let bucket: String
     private let region: String
@@ -40,8 +41,8 @@ nonisolated final class S3FileSystem: RemoteFileEditor, Sendable {
     func disconnect() async { session.invalidateAndCancel() }
 
     func capabilities(at reference: FileReference) -> Set<FileOperation> {
-        if reference.sameLocation(as: root) { return [.list, .read, .write, .createFile, .createDirectory, .copy] }
-        if reference.url.hasDirectoryPath { return [.list, .read, .write, .createFile, .createDirectory, .copy, .delete] }
+        if reference.sameLocation(as: root) { return [.list, .listTree, .read, .write, .createFile, .createDirectory, .copy] }
+        if reference.url.hasDirectoryPath { return [.list, .listTree, .read, .write, .createFile, .createDirectory, .copy, .delete] }
         return [.read, .copy, .rename, .delete]
     }
 
@@ -95,7 +96,8 @@ nonisolated final class S3FileSystem: RemoteFileEditor, Sendable {
                 guard SavedConnection.validSegment(name), hidden || !name.hasPrefix(".") else { continue }
                 let child = directory.url.appending(path: name, directoryHint: .notDirectory)
                 items.append(FileItem(reference: FileReference(child), isDirectory: false,
-                                      size: value.size, modified: Self.date(value.modified)))
+                                      size: value.size ?? 0, modified: Self.date(value.modified),
+                                      hasKnownSize: value.size != nil))
             }
         }
         let signature = items.hashValue
@@ -335,7 +337,7 @@ nonisolated final class S3FileSystem: RemoteFileEditor, Sendable {
         struct Object {
             let key: String
             let etag: String?
-            let size: Int64
+            let size: Int64?
             let modified: String
         }
         let prefixes: [String]
@@ -388,7 +390,7 @@ nonisolated final class S3FileSystem: RemoteFileEditor, Sendable {
                 if delimiter == nil { throw ConnectionError(L10n.text("The S3 endpoint returned an invalid object key.")) }
                 return nil
             }
-            return Listing.Object(key: value, etag: field(element, "ETag"), size: field(element, "Size").flatMap(Int64.init) ?? 0,
+            return Listing.Object(key: value, etag: field(element, "ETag"), size: field(element, "Size").flatMap(Int64.init),
                                   modified: field(element, "LastModified") ?? "")
         }
         let next = field(result, "NextContinuationToken")

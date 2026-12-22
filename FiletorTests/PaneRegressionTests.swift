@@ -736,7 +736,8 @@ private final class PaneBackgroundRows: NSObject, NSTableViewDataSource, NSTable
     #expect(app.filterFocusRequest == initialFocus + 1)
 
     app.active.navigate(to: remote.root)
-    #expect(!app.active.supportsRecursiveSearch)
+    #expect(!app.active.supportsLocalSearchOptions)
+    #expect(app.active.supportsRemoteSearch)
     app.activateSearch()
     #expect(app.filterFocusRequest == initialFocus + 2)
 }

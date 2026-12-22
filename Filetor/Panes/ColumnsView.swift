@@ -68,7 +68,8 @@ struct ColumnsView: View, FilePaneCommandTarget {
                 let onPath = showsFolders && (!isCurrent || pane.selection.isEmpty) && columns.picked[index] == item.url
                 PaneColumnRow(name: item.name, scale: scale, selected: activelySelected || onPath,
                               showsDisclosure: showsFolders && item.isDirectory && pane.fileSystems.canOpen(item),
-                              selectionIsActive: activelySelected && app.active === pane, fileURL: item.url) {
+                              selectionIsActive: activelySelected && app.active === pane, fileURL: item.url,
+                              folderReadError: item.folderReadError) {
                     PaneFileIcon(item: item, side: 17 * scale)
                 }
                 .id(item.id)
@@ -88,7 +89,9 @@ struct ColumnsView: View, FilePaneCommandTarget {
                         }
                     )
                 }
+                .help(item.folderReadError ?? "")
                 .accessibilityElement(children: .combine)
+                .accessibilityHint(item.folderReadError ?? "")
                 .accessibilityAddTraits(activelySelected ? .isSelected : [])
                 .accessibilityAction { if isCurrentView() { select(item, in: index, ordered: items) } }
                 .accessibilityAction(named: Text(L10n.text("Open"))) { if isCurrentView() { CommandCatalog["open"].perform(in: CommandContext(app: app, sourcePane: pane, selection: [item])) } }
@@ -406,6 +409,7 @@ struct PaneColumnRow<Icon: View>: View {
     let showsDisclosure: Bool
     var selectionIsActive = true
     var fileURL: URL? = nil
+    var folderReadError: String? = nil
     @ViewBuilder let icon: () -> Icon
     @Environment(\.paneMarqueePreview) private var marqueePreview
 
@@ -418,7 +422,11 @@ struct PaneColumnRow<Icon: View>: View {
             icon()
             Text(name).lineLimit(1)
             Spacer(minLength: 0)
-            if showsDisclosure {
+            if folderReadError != nil {
+                Image(systemName: "exclamationmark.triangle")
+                    .foregroundStyle(.red)
+                    .accessibilityHidden(true)
+            } else if showsDisclosure {
                 Image(systemName: "chevron.right")
                     .font(.system(size: 10 * scale, weight: .semibold))
                     .foregroundStyle(highlighted ? Color.white : Color.primary.opacity(0.4))

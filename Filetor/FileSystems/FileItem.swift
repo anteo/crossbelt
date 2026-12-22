@@ -43,11 +43,14 @@ nonisolated struct FileItem: Identifiable, Hashable, Sendable {
     /// An alias or a symbolic link.
     let isLink: Bool
     var size: Int64
+    let hasKnownSize: Bool
     /// True once the total size of a folder has been calculated.
     var sizeCalculated = false
     var sizePending = false
     /// Folder of a recursive search result, relative to the searched folder (empty otherwise).
     var folder = ""
+    /// Reason this directory could not be read during recursive search.
+    var folderReadError: String?
     let modified: Date
     let kind: String
     let created: Date
@@ -78,13 +81,15 @@ nonisolated struct FileItem: Identifiable, Hashable, Sendable {
 
     init(reference: FileReference, isDirectory: Bool, isPackage: Bool = false, isLink: Bool = false,
          size: Int64 = 0, modified: Date = .distantPast, kind: String = "", created: Date = .distantPast,
-         added: Date = .distantPast, lastOpened: Date = .distantPast, tags: [String] = [], access: FileAccessMetadata? = nil) {
+         added: Date = .distantPast, lastOpened: Date = .distantPast, tags: [String] = [], access: FileAccessMetadata? = nil,
+         hasKnownSize: Bool = true) {
         self.reference = reference
         self.name = reference.url.lastPathComponent
         self.isDirectory = isDirectory
         self.isPackage = isPackage
         self.isLink = isLink
         self.size = size
+        self.hasKnownSize = hasKnownSize
         self.modified = modified
         self.kind = kind
         self.created = created

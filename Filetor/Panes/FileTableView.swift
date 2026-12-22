@@ -582,6 +582,23 @@ struct FileTableView: NSViewRepresentable {
                 icon.translatesAutoresizingMaskIntoConstraints = false
                 cell.addSubview(icon)
                 cell.imageView = icon
+                var nameTrailing = cell.trailingAnchor
+                if let error = item.folderReadError {
+                    let warning = NSImageView()
+                    warning.image = NSImage(systemSymbolName: "exclamationmark.triangle", accessibilityDescription: error)
+                    warning.contentTintColor = .systemRed
+                    warning.imageScaling = .scaleProportionallyUpOrDown
+                    warning.translatesAutoresizingMaskIntoConstraints = false
+                    cell.addSubview(warning)
+                    NSLayoutConstraint.activate([
+                        warning.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -PaneTableView.textTrailingInset),
+                        warning.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
+                        warning.widthAnchor.constraint(equalToConstant: 13 * s),
+                        warning.heightAnchor.constraint(equalToConstant: 13 * s)
+                    ])
+                    nameTrailing = warning.leadingAnchor
+                    cell.toolTip = error
+                }
                 text.stringValue = item.displayName(showExtension: parent.showExtensions)
                 // In the plain list, folders open in place: a small arrow in front of the icon, one step in per level.
                 let indentation = CGFloat(parent.pane.level(of: item.url)) * 18 * s
@@ -628,7 +645,7 @@ struct FileTableView: NSViewRepresentable {
                     icon.widthAnchor.constraint(equalToConstant: iconSide),
                     icon.heightAnchor.constraint(equalToConstant: iconSide),
                     text.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 6),
-                    text.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -4),
+                    text.trailingAnchor.constraint(equalTo: nameTrailing, constant: -4),
                     text.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
                 ])
             case "tags":
@@ -796,6 +813,7 @@ struct FileTableView: NSViewRepresentable {
                 guard previous.url == url else { return nil }
                 if previous.name != item.name || previous.isDirectory != item.isDirectory
                     || previous.isPackage != item.isPackage || previous.isLink != item.isLink
+                    || previous.folderReadError != item.folderReadError
                     || oldLoading.contains(url) != loading.contains(url)
                     || (item.isLink && (previous.created != item.created || previous.modified != item.modified))
                     || (previews && !item.isDirectory

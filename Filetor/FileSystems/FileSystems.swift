@@ -41,7 +41,7 @@ nonisolated struct FileReference: Hashable, Sendable {
 }
 
 nonisolated enum FileOperation: CaseIterable, Sendable {
-    case list, read, write, createFile, createDirectory, rename, delete, trash, copy, move
+    case list, listTree, read, write, createFile, createDirectory, rename, delete, trash, copy, move
 }
 
 /// Cumulative bytes transferred by one read or write operation.
@@ -116,6 +116,15 @@ nonisolated struct PartialTransferError: LocalizedError {
     var errorDescription: String? { message }
 }
 
+nonisolated struct DirectoryWalkError: LocalizedError {
+    let directory: URL
+    let relativePath: String
+    let reason: String
+    var errorDescription: String? {
+        L10n.format("Could not read folder “%@”. %@", FileReference(directory).path, reason)
+    }
+}
+
 nonisolated protocol TransferWriter: Sendable {
     func item(_ reference: FileReference) async throws -> FileItem
 
@@ -131,6 +140,9 @@ nonisolated protocol FileSystemProvider: TransferWriter {
     var root: URL { get }
     func capabilities(at reference: FileReference) -> Set<FileOperation>
     func list(_ directory: FileReference, hidden: Bool, unlessUnchanged: Int?) async throws -> FolderListing?
+    var searchFeatures: FileSearchFeatures { get }
+    @MainActor func search(_ query: SavedSearch, at directory: FileReference, using fileSystems: FileSystems,
+                           showHidden: Bool) -> AsyncStream<FileSearchBatch>
     func rename(_ pairs: [(URL, String)]) async throws -> FileUndoWork?
     func snapshot(_ reference: FileReference) async throws -> FileMutationItem
     func trash(_ item: FileMutationItem) async throws -> FileMutationItem?
@@ -142,6 +154,12 @@ nonisolated protocol FileSystemProvider: TransferWriter {
 }
 
 extension FileSystemProvider {
+    nonisolated var searchFeatures: FileSearchFeatures { [.name, .subfolders] }
+    @MainActor func search(_ query: SavedSearch, at directory: FileReference, using fileSystems: FileSystems,
+                           showHidden: Bool) -> AsyncStream<FileSearchBatch> {
+        query.listedResults(in: directory.url, using: fileSystems, showHidden: showHidden)
+    }
+
     func replacementSnapshot(_ target: FileReference) async throws -> FileMutationItem? { nil }
     func replace(_ target: FileMutationItem, contentsOf staged: URL, reportBytes: TransferByteReport?) async throws -> FileMutationItem {
         throw CocoaError(.featureUnsupported)
@@ -218,6 +236,25 @@ nonisolated final class FileSystems: @unchecked Sendable {
     }
 
     private func provider(for url: URL) -> (any FileSystemProvider)? { registration(for: url)?.provider }
+
+    func searchFeatures(at url: URL) -> FileSearchFeatures {
+        guard let provider = provider(for: url), provider.capabilities(at: FileReference(url)).contains(.listTree) else {
+            return []
+        }
+        return provider.searchFeatures
+    }
+
+    @MainActor
+    func search(_ query: SavedSearch, in root: URL, showHidden: Bool) -> AsyncStream<FileSearchBatch> {
+        let features = searchFeatures(at: root)
+        guard !features.isEmpty, let provider = provider(for: root) else {
+            return AsyncStream { continuation in
+                continuation.yield(FileSearchBatch(items: [], folders: 0, error: CocoaError(.featureUnsupported).localizedDescription))
+                continuation.finish()
+            }
+        }
+        return provider.search(query.using(features), at: FileReference(root), using: self, showHidden: showHidden)
+    }
 
     func backingItem(for url: URL) -> URL? { registration(for: url)?.backingItem }
 
@@ -318,6 +355,46 @@ nonisolated final class FileSystems: @unchecked Sendable {
             }
         }
         return listing
+    }
+
+    /// Walks directory listings in depth-first order without following links.
+    /// The visitor receives the path of each listed directory relative to the root.
+    func walkDirectory(_ root: URL, recursive: Bool, hidden: Bool,
+                       onUnreadableDirectory: ((DirectoryWalkError) -> Void)? = nil,
+                       visit: (String, [FileItem]) throws -> Bool) async throws {
+        guard allows(.listTree, at: root) else { throw CocoaError(.featureUnsupported) }
+        var pending: [(url: URL, path: String)] = [(FileReference(root).directoryURL, "")]
+        while let directory = pending.popLast() {
+            try Task.checkCancellation()
+            let listing: FolderListing
+            do {
+                guard let result = try await list(directory.url, hidden: hidden) else {
+                    throw CocoaError(.fileReadUnknown)
+                }
+                if let error = result.error {
+                    throw DirectoryWalkError(directory: directory.url, relativePath: directory.path, reason: error)
+                }
+                listing = result
+            } catch {
+                try Task.checkCancellation()
+                let reason = (error as? CocoaError)?.code == .fileReadNoPermission
+                    ? L10n.text("Permission denied.") : error.localizedDescription
+                let failure = error as? DirectoryWalkError
+                    ?? DirectoryWalkError(directory: directory.url, relativePath: directory.path, reason: reason)
+                guard !directory.path.isEmpty, let onUnreadableDirectory else { throw failure }
+                onUnreadableDirectory(failure)
+                continue
+            }
+            try Task.checkCancellation()
+            guard try visit(directory.path, listing.items) else { return }
+            if recursive {
+                let prefix = directory.path.isEmpty ? "" : directory.path + "/"
+                for item in listing.items.reversed() where item.expandable && !item.isLink {
+                    pending.append((item.url, prefix + item.name))
+                }
+            }
+        }
+        try Task.checkCancellation()
     }
 
     func item(at url: URL) async throws -> FileItem {

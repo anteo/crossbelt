@@ -44,7 +44,8 @@ struct IconGridView: View, FilePaneCommandTarget {
         let selected = pane.selection.contains(item.url)
         let isCurrent = { pane.isCurrentFileView(generation, mode: 1) }
         return PaneIconTile(name: item.displayName(showExtension: showExtensions), scale: scale,
-                            selected: selected, selectionIsActive: app.active === pane, fileURL: item.url) {
+                            selected: selected, selectionIsActive: app.active === pane, fileURL: item.url,
+                            folderReadError: item.folderReadError) {
             PaneFileIcon(item: item, side: gridIconSize * scale, preview: iconPreviews, large: true)
         }
         .contentShape(Rectangle())
@@ -64,7 +65,9 @@ struct IconGridView: View, FilePaneCommandTarget {
                 }
             )
         }
+        .help(item.folderReadError ?? "")
         .accessibilityElement(children: .combine)
+        .accessibilityHint(item.folderReadError ?? "")
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityAction { if isCurrent() { select(item, in: entries) } }
         .accessibilityAction(named: Text(L10n.text("Open"))) { if isCurrent() { CommandCatalog["open"].perform(in: CommandContext(app: app, sourcePane: pane, selection: [item])) } }
@@ -106,6 +109,7 @@ struct PaneIconTile<Icon: View>: View {
     let selected: Bool
     let selectionIsActive: Bool
     var fileURL: URL? = nil
+    var folderReadError: String? = nil
     @ViewBuilder let icon: () -> Icon
     @Environment(\.paneMarqueePreview) private var marqueePreview
 
@@ -114,6 +118,17 @@ struct PaneIconTile<Icon: View>: View {
         let selectionColor = selectionIsActive ? Color.filetor : Color(nsColor: .unemphasizedSelectedContentBackgroundColor)
         VStack(spacing: PaneIconGridLayout.tileSpacing) {
             icon()
+                .overlay(alignment: .bottomTrailing) {
+                    if folderReadError != nil {
+                        Image(systemName: "exclamationmark.triangle")
+                            .font(.system(size: 12 * scale, weight: .semibold))
+                            .foregroundStyle(.red)
+                            .padding(3 * scale)
+                            .background(Color(nsColor: .windowBackgroundColor), in: Circle())
+                            .offset(x: 4 * scale)
+                            .accessibilityHidden(true)
+                    }
+                }
             Text(name)
                 .font(.system(size: PaneIconGridLayout.nameFontSize * scale))
                 .multilineTextAlignment(.center)

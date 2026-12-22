@@ -169,7 +169,7 @@ struct FileListView: View {
             return (pane.tagSearching ? L10n.text("Searching, ") : "") + results + (selectionStatus(selected).map { ", " + $0 } ?? "")
         }
         if pane.searchActive {
-            let n = items.count
+            let n = items.lazy.filter { $0.folderReadError == nil }.count
             let results = L10n.count("%lld results", n)
             let folders = pane.foldersScanned
             let progress: String
@@ -294,6 +294,9 @@ struct SearchSummaryBar: View {
 
     var body: some View {
         let query = pane.displayedSearch
+        let scope = pane.supportsRemoteSearch
+            ? (query?.includesSubfolders == true ? L10n.text("+ subfolders") : nil)
+            : query?.scopeDescription(relativeTo: pane.browsingDirectory)
         if query != nil || pane.aiAsking || pane.aiMessage != nil {
             VStack(spacing: 0) {
                 HStack(spacing: 8) {
@@ -304,7 +307,7 @@ struct SearchSummaryBar: View {
                         SuggestionFlow(spacing: 6) {
                             Text(L10n.text("Search Results")).fontWeight(.semibold).fixedSize()
                             ForEach(query.chips, id: \.self) { SearchChip(text: $0, height: rowHeight) }
-                            if let scope = query.scopeDescription(relativeTo: pane.browsingDirectory) {
+                            if let scope {
                                 Text(scope).foregroundStyle(.secondary)
                             }
                         }
@@ -327,6 +330,14 @@ struct SearchSummaryBar: View {
                 .frame(minHeight: rowHeight)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6 * scale)
+                if pane.searchActive, let error = pane.searchError {
+                    Label(error, systemImage: "exclamationmark.triangle")
+                        .font(.system(size: 12 * scale))
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 10)
+                        .padding(.bottom, 6 * scale)
+                }
                 Divider()
             }
         }

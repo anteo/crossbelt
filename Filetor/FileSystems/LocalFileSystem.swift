@@ -63,7 +63,14 @@ nonisolated struct LocalFileSystem: FileSystemProvider {
 
     static let rootURL = URL(filePath: "/", directoryHint: .isDirectory)
     var root: URL { Self.rootURL }
+    var searchFeatures: FileSearchFeatures { .indexed }
     private static let operations = Set(FileOperation.allCases)
+
+    @MainActor
+    func search(_ query: SavedSearch, at directory: FileReference, using fileSystems: FileSystems,
+                showHidden: Bool) -> AsyncStream<FileSearchBatch> {
+        query.results(showHidden: showHidden)
+    }
 
     // Avoid synchronous volume probes during menu validation. FileManager is
     // authoritative for permissions and whether a mounted volume has Trash.
