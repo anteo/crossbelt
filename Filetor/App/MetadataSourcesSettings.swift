@@ -1,7 +1,9 @@
+import AppKit
 import SwiftUI
 
 struct MetadataSourcesSettings: View {
     let scale: CGFloat
+    let directory: URL?
     var store = MetadataSourceStore.shared
     @Environment(\.closePanel) private var closePanel
     @State private var draft: MetadataSourceDefinition?
@@ -9,7 +11,7 @@ struct MetadataSourcesSettings: View {
 
     var body: some View {
         if let draft {
-            MetadataSourceEditor(source: draft, scale: scale) { source in
+            MetadataSourceEditor(source: draft, scale: scale, directory: directory) { source in
                 if let source { store.save(source) }
                 self.draft = nil
             }
@@ -73,6 +75,7 @@ struct MetadataSourcesSettings: View {
 private struct MetadataSourceEditor: View {
     @State var source: MetadataSourceDefinition
     let scale: CGFloat
+    let directory: URL?
     let finish: (MetadataSourceDefinition?) -> Void
     @State private var page = 0
     @State private var showsOutputCheck = false
@@ -80,10 +83,13 @@ private struct MetadataSourceEditor: View {
     @State private var responseProblems: [String]?
     @State private var saveProblem: String?
     @State private var choiceFieldID: UUID?
+    @State private var testFiles: [URL]?
 
     var body: some View {
         Group {
-            if let index = source.fields.firstIndex(where: { $0.id == choiceFieldID }) {
+            if let testFiles {
+                MetadataScriptPreview(source: source.normalized, files: testFiles, scale: scale) { self.testFiles = nil }
+            } else if let index = source.fields.firstIndex(where: { $0.id == choiceFieldID }) {
                 choicePage($source.fields[index])
             } else {
                 sourceEditor
@@ -254,9 +260,23 @@ private struct MetadataSourceEditor: View {
             Text(L10n.text("Read a JSON object with a files array from stdin. Each item has an id and path. Write and flush one JSON result line per file to stdout."))
                 .font(.system(size: 11 * scale)).foregroundStyle(.secondary)
             ExternalScriptField(text: $source.script, scale: scale, title: L10n.text("Script"), scrolls: true, cancel: cancel)
-            Button(L10n.text("Check Output…")) { showsOutputCheck = true }
-                .buttonStyle(PathsButtonStyle(scale: scale))
+            HStack {
+                Button(L10n.text("Test on Files…"), action: testScript)
+                Button(L10n.text("Check Output…")) { showsOutputCheck = true }
+            }
+            .buttonStyle(PathsButtonStyle(scale: scale))
         }
+    }
+
+    private func testScript() {
+        saveProblem = source.normalized.configurationProblem
+        guard saveProblem == nil else { return }
+        let panel = NSOpenPanel()
+        panel.directoryURL = directory
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = true
+        panel.prompt = L10n.text("Test Files")
+        if panel.runModal() == .OK { testFiles = panel.urls }
     }
 
     private var jsonEditor: some View {
@@ -315,5 +335,163 @@ private struct MetadataSourceEditor: View {
         let source = source.normalized
         saveProblem = source.configurationProblem
         if saveProblem == nil { finish(source) }
+    }
+}
+
+private struct MetadataScriptPreview: View {
+    private enum RunStatus {
+        case checking
+        case finished
+        case stopped
+    }
+
+    private struct Row: Identifiable {
+        let url: URL
+        let result: MetadataSourceScript.FileResult?
+        var id: URL { url }
+
+        func value(for key: String) -> String? {
+            if case .fields(let values) = result { return values[key] }
+            return nil
+        }
+    }
+
+    let source: MetadataSourceDefinition
+    let files: [URL]
+    let scale: CGFloat
+    let goBack: () -> Void
+    @State private var results: [URL: MetadataSourceScript.FileResult] = [:]
+    @State private var diagnostics: [String] = []
+    @State private var task: Task<Void, Never>?
+    @State private var runStatus = RunStatus.checking
+    @State private var hasErrors = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10 * scale) {
+            Button(L10n.text("Back to Script"), systemImage: "chevron.left", action: goBack)
+                .buttonStyle(.borderless)
+                .keyboardShortcut(.cancelAction)
+            resultTable
+            if !diagnostics.isEmpty {
+                DisclosureGroup(L10n.text("Script Diagnostics")) {
+                    ScrollView {
+                        Text(diagnostics.joined(separator: "\n"))
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .frame(maxHeight: 100 * scale)
+                }
+            }
+            runFooter
+        }
+        .onAppear {
+            task = Task {
+                for await output in MetadataSourceScript.preview(source, urls: files) {
+                    guard !Task.isCancelled else { return }
+                    switch output {
+                    case let .file(url, result):
+                        results[url] = result
+                        if case .failed = result { hasErrors = true }
+                    case let .diagnostic(message, isError):
+                        diagnostics.append(message)
+                        if isError { hasErrors = true }
+                    }
+                }
+                if !Task.isCancelled {
+                    task = nil
+                    runStatus = .finished
+                }
+            }
+        }
+        .onDisappear { task?.cancel() }
+    }
+
+    private var runFooter: some View {
+        HStack {
+            switch runStatus {
+            case .checking:
+                ProgressView().controlSize(.small)
+                Text(L10n.text("Checking…")).foregroundStyle(.secondary)
+                Spacer()
+                Button(L10n.text("Stop")) {
+                    task?.cancel()
+                    task = nil
+                    runStatus = .stopped
+                }
+                .buttonStyle(PathsButtonStyle(scale: scale))
+            case .finished:
+                if hasErrors {
+                    Label(L10n.text("Finished with errors"), systemImage: "xmark.circle")
+                        .foregroundStyle(.red)
+                } else {
+                    Label(L10n.text("Finished"), systemImage: "checkmark.circle")
+                        .foregroundStyle(.green)
+                }
+            case .stopped:
+                Text(L10n.text("Script stopped.")).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var resultTable: some View {
+        Table(files.map { Row(url: $0, result: results[$0]) }) {
+            TableColumn("") { (row: Row) in
+                statusIcon(for: row.result)
+                    .frame(maxWidth: .infinity)
+            }
+            .width(24 * scale)
+            TableColumn(L10n.text("Name")) { row in
+                Label(row.url.lastPathComponent, systemImage: "doc")
+                    .lineLimit(1)
+                    .help(row.url.path)
+            }
+            .width(min: 95 * scale, ideal: 126 * scale)
+            TableColumnForEach(source.fields) { field in
+                TableColumn(field.name) { (row: Row) in
+                    let value = row.value(for: field.key)
+                    Text(value ?? "—")
+                        .foregroundStyle(value == nil ? Color.secondary : Color.primary)
+                        .lineLimit(1)
+                        .help(value ?? "")
+                }
+                .width(min: 75 * scale, ideal: 98 * scale)
+            }
+        }
+        .tableStyle(.inset)
+        .alternatingRowBackgrounds()
+    }
+
+    @ViewBuilder
+    private func statusIcon(for result: MetadataSourceScript.FileResult?) -> some View {
+        switch result {
+        case .fields(let fields) where fields.isEmpty:
+            statusIcon("circle.dashed", title: "No values returned.")
+        case .fields:
+            statusIcon("checkmark.circle", title: "Finished", color: .green)
+        case .skipped:
+            statusIcon("minus.circle", title: "Skipped. File does not match the source.")
+        case .failed(let reason):
+            statusIcon("xmark.circle", title: "Failed", color: .red, detail: reason)
+        case nil where runStatus == .stopped:
+            statusIcon("stop.circle", title: "Stopped")
+        case nil where runStatus == .finished:
+            statusIcon("circle.dashed", title: "No values returned.")
+        case nil:
+            statusIcon("hourglass", title: "Waiting…")
+        }
+    }
+
+    private func statusIcon(
+        _ symbol: String,
+        title: String,
+        color: Color = .secondary,
+        detail: String? = nil
+    ) -> some View {
+        let label = L10n.text(title)
+        return Image(systemName: symbol)
+            .foregroundStyle(color)
+            .help(detail ?? label)
+            .accessibilityLabel(Text(label))
+            .accessibilityValue(Text(detail ?? ""))
     }
 }

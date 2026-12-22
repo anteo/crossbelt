@@ -1,6 +1,7 @@
 import CoreFoundation
 import Foundation
 import Observation
+import UniformTypeIdentifiers
 
 nonisolated enum MetadataSourceValueType: String, CaseIterable, Codable, Identifiable, Sendable {
     case text, integer, decimal, boolean, date, localDateTime, dateTime, duration, byteSize, dimensions
@@ -202,42 +203,80 @@ nonisolated struct MetadataSourceDefinition: Codable, Equatable, Identifiable, S
         return lines.count == response.count ? lines.joined(separator: "\n") + "\n" : nil
     }
 
+    func matchingFiles(in urls: [URL]) -> [URL] {
+        let extensions = Set(Self.tokens(extensions))
+        let mimeTypes = Set(Self.tokens(mimeTypes))
+        return urls.filter { url in
+            guard url.isFileURL,
+                  let resources = try? url.resourceValues(forKeys: [.isRegularFileKey, .contentTypeKey]),
+                  resources.isRegularFile == true else { return false }
+            if extensions.contains(url.pathExtension.lowercased()) || mimeTypes.contains("*/*") { return true }
+            guard let type = resources.contentType ?? UTType(filenameExtension: url.pathExtension) else { return false }
+            return (type.tags[.mimeType] ?? []).contains { tag in
+                let mime = tag.lowercased()
+                let group = mime.prefix { $0 != "/" }
+                return mimeTypes.contains(mime) || mimeTypes.contains("\(group)/*")
+            }
+        }
+    }
+
     func responseProblems(_ json: String) -> [String] {
         if let schemaProblem { return [schemaProblem] }
         guard !json.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return [L10n.text("Enter at least one result line.")]
         }
         let lines = json.utf8.split(separator: 0x0A, omittingEmptySubsequences: false)
-        let byKey = Dictionary(uniqueKeysWithValues: fields.map { ($0.key, $0) })
-        var ids: Set<String> = []
-        var problems: [String] = []
-        for (index, line) in lines.enumerated() {
-            if line.isEmpty && index == lines.count - 1 { continue }
-            guard let result = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any] else {
-                problems.append(L10n.format("Line %lld must be a JSON object.", Int64(index + 1)))
-                continue
+        var validator = OutputValidator(fields: fields)
+        return lines.enumerated().flatMap { index, line in
+            if line.isEmpty && index == lines.count - 1 { return [String]() }
+            return validator.read(Data(line), number: index + 1).problems
+        }
+    }
+
+    struct OutputValidator {
+        struct Record {
+            var id: String? = nil
+            var values: [String: Any]? = nil
+            var error: String? = nil
+            var problems: [String] = []
+        }
+
+        private let fields: [String: Field]
+        private var ids: Set<String> = []
+
+        init(fields: [Field]) {
+            self.fields = Dictionary(uniqueKeysWithValues: fields.map { ($0.key, $0) })
+        }
+
+        mutating func read(_ line: Data, number: Int) -> Record {
+            guard let result = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else {
+                return Record(problems: [L10n.format("Line %lld must be a JSON object.", Int64(number))])
             }
             guard let id = result["id"] as? String, !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                problems.append(L10n.format("Result %lld needs a file ID.", Int64(index + 1)))
-                continue
+                return Record(problems: [L10n.format("Result %lld needs a file ID.", Int64(number))])
             }
-            if !ids.insert(id).inserted { problems.append(L10n.format("Duplicate file ID “%@”.", id)) }
-            if let error = result["error"] as? String, !error.isEmpty, result["fields"] == nil { continue }
+            var record = Record(id: id)
+            if !ids.insert(id).inserted { record.problems.append(L10n.format("Duplicate file ID “%@”.", id)) }
+            if let error = result["error"] as? String, !error.isEmpty, result["fields"] == nil {
+                record.error = error
+                return record
+            }
             guard let values = result["fields"] as? [String: Any], result["error"] == nil else {
-                problems.append(L10n.format("Result “%@” needs a fields object or an error message.", id))
-                continue
+                record.problems.append(L10n.format("Result “%@” needs a fields object or an error message.", id))
+                return record
             }
             for key in values.keys.sorted() {
-                guard let field = byKey[key] else {
-                    problems.append(L10n.format("Unknown field “%@” for file “%@”.", key, id))
+                guard let field = fields[key] else {
+                    record.problems.append(L10n.format("Unknown field “%@” for file “%@”.", key, id))
                     continue
                 }
                 if let value = values[key], let problem = field.outputProblem(value, fileID: id) {
-                    problems.append(problem)
+                    record.problems.append(problem)
                 }
             }
+            if record.problems.isEmpty { record.values = values }
+            return record
         }
-        return problems
     }
 
     private static func tokens(_ text: String) -> [String] {

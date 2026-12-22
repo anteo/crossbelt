@@ -1,0 +1,154 @@
+import Foundation
+
+nonisolated enum MetadataSourceScript {
+    enum FileResult: Sendable {
+        case fields([String: String])
+        case skipped
+        case failed(String)
+    }
+
+    enum Output: Sendable {
+        case file(URL, FileResult)
+        case diagnostic(String, isError: Bool)
+    }
+
+    private struct InputFile: Encodable {
+        let id: String
+        let path: String
+    }
+
+    private struct Input: Encodable {
+        let files: [InputFile]
+    }
+
+    static func preview(_ source: MetadataSourceDefinition, urls: [URL]) -> AsyncStream<Output> {
+        AsyncStream { continuation in
+            let cancellation = ExternalScript.Cancellation()
+            continuation.onTermination = { reason in
+                if case .cancelled = reason { cancellation.stop() }
+            }
+            Task.detached(priority: .userInitiated) {
+                defer { continuation.finish() }
+                let source = source.normalized
+                func diagnose(_ text: String, isError: Bool = true) {
+                    continuation.yield(.diagnostic(text, isError: isError))
+                }
+                if let problem = source.configurationProblem {
+                    diagnose(problem)
+                    return
+                }
+                let matching = source.matchingFiles(in: urls)
+                let matches = Set(matching)
+                for url in urls where !matches.contains(url) {
+                    continuation.yield(.file(url, .skipped))
+                }
+                guard !matching.isEmpty else { return }
+                let files = matching.enumerated().map { InputFile(id: "file-\($0.offset + 1)", path: $0.element.path) }
+                let byID = Dictionary(uniqueKeysWithValues: zip(files.map(\.id), matching))
+                do {
+                    var input = try JSONEncoder().encode(Input(files: files))
+                    input.append(0x0A)
+                    let directory = FileManager.default.temporaryDirectory
+                    let script = ExternalScript(directory: directory, body: source.script, arguments: [[]])
+                    var validator = MetadataSourceDefinition.OutputValidator(fields: source.fields)
+                    var lines = Lines()
+                    var received: Set<String> = []
+                    var diagnosticCount = 0
+                    func reportLine(_ data: Data?, _ number: Int) {
+                        guard !cancellation.isStopped else { return }
+                        guard let data else {
+                            diagnose(L10n.format("Result line %lld is too large.", Int64(number)))
+                            return
+                        }
+                        let record = validator.read(data, number: number)
+                        if let id = record.id, let file = byID[id], received.insert(id).inserted {
+                            if !record.problems.isEmpty {
+                                continuation.yield(.file(file, .failed(record.problems.joined(separator: "\n"))))
+                            } else if let error = record.error {
+                                continuation.yield(.file(file, .failed(error)))
+                            } else {
+                                continuation.yield(.file(file, .fields(describe(record.values ?? [:], source: source))))
+                            }
+                        } else if diagnosticCount < 50 {
+                            let message = record.problems.first ?? L10n.format("Unexpected file ID “%@”.", record.id ?? "")
+                            diagnose(message)
+                            diagnosticCount += 1
+                            if diagnosticCount == 50 { diagnose(L10n.text("Output truncated.")) }
+                        }
+                    }
+                    let result = script.run(input: input, stdout: { lines.write($0, receive: reportLine) }, cancellation: cancellation)
+                    guard !cancellation.isStopped else { return }
+                    lines.finish(receive: reportLine)
+                    for (file, url) in zip(files, matching) where !received.contains(file.id) {
+                        continuation.yield(.file(url, .failed(L10n.text("The script did not return a result."))))
+                    }
+                    for failure in result.failures { diagnose(failure) }
+                    if !result.standardError.isEmpty { diagnose(result.standardError, isError: false) }
+                } catch {
+                    diagnose(error.localizedDescription)
+                }
+            }
+        }
+    }
+
+    private static func describe(_ values: [String: Any], source: MetadataSourceDefinition) -> [String: String] {
+        let fields = source.fields.compactMap { field -> (String, String)? in
+            guard let value = values[field.key], !(value is NSNull) else { return nil }
+            return (field.key, displayValue(value, field: field))
+        }
+        return Dictionary(uniqueKeysWithValues: fields)
+    }
+
+    private static func displayValue(_ value: Any, field: MetadataSourceDefinition.Field) -> String {
+        if let values = value as? [Any] {
+            return values.isEmpty ? "[]" : values.map { displayValue($0, field: field) }.joined(separator: ", ")
+        }
+        if let text = value as? String {
+            return field.enumChoices.first { $0.key == text }?.name ?? text
+        }
+        if field.type == .dimensions, let dimensions = value as? [String: NSNumber],
+           let width = dimensions["width"], let height = dimensions["height"] {
+            return "\(width) × \(height)"
+        }
+        guard let data = try? JSONSerialization.data(withJSONObject: value, options: [.fragmentsAllowed, .sortedKeys])
+        else { return "—" }
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    /// Buffers one UTF-8 line across reads, including a final line without a newline.
+    private struct Lines {
+        private var pending = Data()
+        private var oversized = false
+        private var number = 0
+
+        mutating func write(_ data: Data, receive: (Data?, Int) -> Void) {
+            var start = data.startIndex
+            while let end = data[start...].firstIndex(of: 0x0A) {
+                append(data[start..<end])
+                emit(receive)
+                start = data.index(after: end)
+            }
+            append(data[start...])
+        }
+
+        mutating func finish(receive: (Data?, Int) -> Void) {
+            if !pending.isEmpty || oversized { emit(receive) }
+        }
+
+        private mutating func append(_ bytes: Data) {
+            guard !oversized else { return }
+            if pending.count + bytes.count <= 1024 * 1024 { pending.append(bytes) }
+            else {
+                pending.removeAll(keepingCapacity: true)
+                oversized = true
+            }
+        }
+
+        private mutating func emit(_ receive: (Data?, Int) -> Void) {
+            number += 1
+            receive(oversized ? nil : pending, number)
+            pending.removeAll(keepingCapacity: true)
+            oversized = false
+        }
+    }
+}

@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import os
 import SwiftUI
 import UniformTypeIdentifiers
@@ -321,6 +322,48 @@ nonisolated struct ExternalScript: Sendable {
         var text: String { ([standardOutput, standardError] + failures).filter { !$0.isEmpty }.joined(separator: "\n") }
     }
 
+    final class Cancellation: Sendable {
+        private struct State {
+            var stopped = false
+            var process: Process?
+            var group: pid_t?
+        }
+
+        private let state = OSAllocatedUnfairLock(initialState: State())
+
+        var isStopped: Bool { state.withLock { $0.stopped } }
+
+        func launch(_ process: Process) throws {
+            try state.withLock {
+                guard !$0.stopped else { throw CancellationError() }
+                try process.run()
+                let pid = process.processIdentifier
+                $0.process = process
+                $0.group = getpgid(pid) == pid ? pid : nil
+            }
+        }
+
+        func finished() {
+            state.withLock {
+                $0.process = nil
+                $0.group = nil
+            }
+        }
+
+        func stop() {
+            state.withLock {
+                guard !$0.stopped else { return }
+                $0.stopped = true
+                if let group = $0.group {
+                    // Shell pipelines can keep the output pipes open after the shell exits.
+                    _ = kill(-group, SIGKILL)
+                } else if let process = $0.process, process.isRunning {
+                    process.terminate()
+                }
+            }
+        }
+    }
+
     private struct OutputBuffer: Sendable {
         private var bytes = Data()
         private var truncated = false
@@ -352,7 +395,7 @@ nonisolated struct ExternalScript: Sendable {
     let arguments: [[Argument]]
     var helpers = ""
 
-    func run() -> Result {
+    func run(input: Data? = nil, stdout: ((Data) -> Void)? = nil, cancellation: Cancellation? = nil) -> Result {
         var standardOutput = OutputBuffer()
         var standardError = OutputBuffer()
         var failures: [String] = []
@@ -373,6 +416,11 @@ nonisolated struct ExternalScript: Sendable {
             do {
                 try files.createDirectory(at: folder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
                 createdFolder = true
+                if let input {
+                    let inputURL = folder.appending(path: "stdin.json")
+                    try input.write(to: inputURL)
+                    process.standardInput = try FileHandle(forReadingFrom: inputURL)
+                }
                 var environment = ProcessInfo.processInfo.environment
                 environment["FILETOR_TEMP_DIR"] = folder.path
                 process.environment = environment
@@ -394,7 +442,8 @@ nonisolated struct ExternalScript: Sendable {
                     }
                 }
                 process.arguments = ["-f", "-c", command, "Filetor"] + values
-                try process.run()
+                if let cancellation { try cancellation.launch(process) }
+                else { try process.run() }
 
                 // Drain both pipes concurrently so a full pipe cannot block the script.
                 let previousErrors = standardError
@@ -406,23 +455,44 @@ nonisolated struct ExternalScript: Sendable {
                     let captured = (buffer, failure)
                     errorCapture.withLock { $0 = captured }
                 }
-                if let failure = standardOutput.drain(outputPipe, process: process) {
+                let outputFailure: String?
+                if let stdout { outputFailure = Self.stream(outputPipe, using: stdout) }
+                else { outputFailure = standardOutput.drain(outputPipe, process: process) }
+                if let failure = outputFailure {
                     failures.append(failure)
+                    try? outputPipe.fileHandleForReading.close()
+                    if process.isRunning { process.terminate() }
                 }
                 readers.wait()
                 let captured = errorCapture.withLock { $0 }
                 standardError = captured.buffer
                 if let failure = captured.failure { failures.append(failure) }
                 process.waitUntilExit()
+                cancellation?.finished()
+                if cancellation?.isStopped == true { break }
                 if process.terminationStatus != 0 {
                     failures.append(L10n.format("Script exited with status %d.", process.terminationStatus))
                 }
             } catch {
-                failures.append(error.localizedDescription)
+                if !(error is CancellationError) { failures.append(error.localizedDescription) }
                 break
             }
         }
         return Result(standardOutput: standardOutput.text, standardError: standardError.text, failures: failures)
+    }
+
+    private static func stream(_ pipe: Pipe, using receive: (Data) -> Void) -> String? {
+        let descriptor = pipe.fileHandleForReading.fileDescriptor
+        var buffer = [UInt8](repeating: 0, count: 8192)
+        while true {
+            // FileHandle.read(upToCount:) can wait to fill the whole buffer on a pipe.
+            let count = buffer.withUnsafeMutableBytes { read(descriptor, $0.baseAddress, $0.count) }
+            if count > 0 { receive(Data(buffer.prefix(count))) }
+            else if count == 0 { return nil }
+            else if errno != EINTR {
+                return POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO).localizedDescription
+            }
+        }
     }
 }
 

@@ -590,7 +590,9 @@ struct SettingsSheet: View {
                 } else if page == .externalTools {
                     ExternalToolsSettings(toolbar: app.toolbarModel, scale: s)
                 } else if page == .metadataSources {
-                    MetadataSourcesSettings(scale: s)
+                    MetadataSourcesSettings(scale: s, directory: app.active.fileDirectory.flatMap {
+                        app.active.fileSystems.nativeURL(at: $0)
+                    })
                 } else {
                     SettingsPageScrollView {
                         VStack(alignment: .leading, spacing: 22 * s) { pageContent }
