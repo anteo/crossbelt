@@ -24,6 +24,7 @@ final class PaneModel: Identifiable {
             selectFirstResultWhenAvailable = false
         }
     }
+    private(set) var fileMetadataRevision = 0
     private var selectedURLs = Set<URL>()
     @ObservationIgnored private var selectionRevision = 0
     private struct TransferSelection {
@@ -561,7 +562,17 @@ final class PaneModel: Identifiable {
         if canClearSearch { clearSearch() }
         else { location.goUp(in: self) }
     }
-    func reloadCurrentLocation() { location.reload(in: self) }
+    func reloadCurrentLocation() {
+        location.reload(in: self)
+        guard isFolderLocation else { return }
+        let urls = Set(visibleFiles(ordered: false).map(\.url))
+        guard !urls.isEmpty else { return }
+        let generation = navigationGeneration
+        Task {
+            await fileSystems.invalidateFileMetadata(at: urls)
+            if navigationGeneration == generation { fileMetadataRevision += 1 }
+        }
+    }
 
     func fileSystemClosed(at root: URL, backedBy backingItem: URL?) {
         if FileReference(currentURL).root == root {

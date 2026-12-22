@@ -4,7 +4,7 @@ nonisolated struct BatchRenameRule: Codable, Identifiable, Equatable, Sendable {
     enum Operation: String, CaseIterable, Codable, Sendable {
         case replace = "Replace Text", replaceRegex = "Replace with Regex"
         case add = "Add Text", changeCase = "Change Case"
-        case number = "Numbering", date = "Add Date"
+        case number = "Numbering", date = "Add Date", metadata = "Add Metadata"
     }
 
     enum Target: String, CaseIterable, Codable, Sendable {
@@ -42,19 +42,6 @@ nonisolated struct BatchRenameRule: Codable, Identifiable, Equatable, Sendable {
         var errorDescription: String? { message }
     }
 
-    struct Metadata: Sendable {
-        let isFolder: Bool
-        let created: Date?
-        let modified: Date?
-
-        init(at url: URL) {
-            let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey, .creationDateKey, .contentModificationDateKey])
-            isFolder = values?.isDirectory == true && values?.isPackage != true
-            created = values?.creationDate
-            modified = values?.contentModificationDate
-        }
-    }
-
     var id = UUID()
     var operation: Operation = .replace
     var target: Target = .name
@@ -71,6 +58,12 @@ nonisolated struct BatchRenameRule: Codable, Identifiable, Equatable, Sendable {
     var start = "1"
     var step = "1"
     var digits = "1"
+    var contentField: FileMetadataField?
+
+    var metadataField: FileMetadataField {
+        get { contentField ?? .captureDate }
+        set { contentField = newValue }
+    }
 
     func isTextEdit(of previous: Self) -> Bool {
         var comparison = self
@@ -114,9 +107,10 @@ nonisolated struct BatchRenameRule: Codable, Identifiable, Equatable, Sendable {
         return formatter
     }
 
-    func apply(to name: String, at index: Int, metadata: Metadata, dateFormatter: DateFormatter?,
+    func apply(to name: String, at index: Int, item: FileItem, metadata: FileContentMetadata, dateFormatter: DateFormatter?,
                regex: NSRegularExpression?) -> String? {
-        let ext = metadata.isFolder ? "" : (name as NSString).pathExtension
+        let isFolder = item.expandable
+        let ext = isFolder ? "" : (name as NSString).pathExtension
         let dottedExtension = ext.isEmpty ? "" : "." + ext
         let stem = String(name.dropLast(dottedExtension.count))
         let separatesInsertion = target == .name || target == .entireName
@@ -124,7 +118,7 @@ nonisolated struct BatchRenameRule: Codable, Identifiable, Equatable, Sendable {
         switch target {
         case .name: value = stem
         case .fileExtension, .extensionWithDot:
-            guard !metadata.isFolder else { return name }
+            guard !isFolder else { return name }
             value = target == .fileExtension ? ext : dottedExtension
         case .entireName: value = name
         }
@@ -155,11 +149,14 @@ nonisolated struct BatchRenameRule: Codable, Identifiable, Equatable, Sendable {
             let token = String(format: "%0*lld", Int32(settings.digits), number)
             result = inserting(token, into: text.isEmpty ? value : text, separated: separatesInsertion)
         case .date:
-            let date = dateSource == .created ? metadata.created : metadata.modified
-            guard let date, let dateFormatter else { return nil }
+            let date = dateSource == .created ? item.created : item.modified
+            guard date != .distantPast, let dateFormatter else { return nil }
             let formattedDate = dateFormatter.string(from: date)
             guard !formattedDate.isEmpty else { return nil }
             result = inserting(datePrefix + formattedDate + dateSuffix, into: value)
+        case .metadata:
+            guard let token = metadata[metadataField]?.filename else { return name }
+            result = inserting(datePrefix + token + dateSuffix, into: value)
         }
 
         switch target {
@@ -229,10 +226,10 @@ nonisolated struct BatchRenamePreview: Sendable {
     }
 
     private struct Entry: Sendable {
-        let url: URL
+        let item: FileItem
         let directory: URL
-        let metadata: BatchRenameRule.Metadata
         let nameWidth: CGFloat
+        var url: URL { item.url }
     }
 
     private struct Directory: Sendable {
@@ -247,9 +244,10 @@ nonisolated struct BatchRenamePreview: Sendable {
 
     private let entries: [Entry]
     private let directories: [URL: Directory]
+    private let fileSystems: FileSystems
 
     @concurrent
-    static func load(urls: [URL], nativeURLs: [URL]) async throws -> Self {
+    static func load(urls: [URL], nativeURLs: [URL], using fileSystems: FileSystems = .shared) async throws -> Self {
         var directories: [URL: Directory] = [:]
         var entries: [Entry] = []
         let measurement = BatchRenamePreviewColumn.Measurement()
@@ -266,10 +264,17 @@ nonisolated struct BatchRenamePreview: Sendable {
                     names: names.map { Set(caseSensitive ? $0 : $0.map { $0.folding(options: [.caseInsensitive], locale: nil) }) }
                 )
             }
-            entries.append(Entry(url: url, directory: parent, metadata: .init(at: native),
-                                 nameWidth: measurement.width(of: url.lastPathComponent)))
+            let values = try? native.resourceValues(forKeys: [
+                .isDirectoryKey, .isPackageKey, .isSymbolicLinkKey, .isAliasFileKey,
+                .fileSizeKey, .creationDateKey, .contentModificationDateKey,
+            ])
+            let item = FileItem(reference: FileReference(url), isDirectory: values?.isDirectory == true,
+                                isPackage: values?.isPackage == true, isLink: values?.isSymbolicLink == true || values?.isAliasFile == true,
+                                size: Int64(values?.fileSize ?? 0), modified: values?.contentModificationDate ?? .distantPast,
+                                created: values?.creationDate ?? .distantPast)
+            entries.append(Entry(item: item, directory: parent, nameWidth: measurement.width(of: item.name)))
         }
-        return Self(entries: entries, directories: directories)
+        return Self(entries: entries, directories: directories, fileSystems: fileSystems)
     }
 
     @concurrent
@@ -279,16 +284,19 @@ nonisolated struct BatchRenamePreview: Sendable {
             try Task.checkCancellation()
             return ($0, try $0.compileRegex(), try $0.makeDateFormatter())
         }
+        let fields = Set(rules.lazy.filter { $0.operation == .metadata }.map(\.metadataField))
         var changingSources: [URL: Set<String>] = [:]
         var destinations: [URL: [String: Int]] = [:]
         var rows: [Row] = []
         for (index, entry) in entries.enumerated() {
             try Task.checkCancellation()
+            let metadata = fields.isEmpty ? [:] : await fileSystems.fileMetadata(for: entry.item, requiring: fields)
+            try Task.checkCancellation()
             let original = entry.url.lastPathComponent
             var name = original
             var problem: String?
             for (rule, regex, dateFormatter) in preparedRules {
-                guard let next = rule.apply(to: name, at: index, metadata: entry.metadata, dateFormatter: dateFormatter,
+                guard let next = rule.apply(to: name, at: index, item: entry.item, metadata: metadata, dateFormatter: dateFormatter,
                                             regex: regex) else {
                     problem = rule.operation == .date ? L10n.text("The selected date is unavailable.")
                         : L10n.text("Enter a valid start, nonzero step and 1–12 digits.")

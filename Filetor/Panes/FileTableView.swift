@@ -8,6 +8,7 @@ struct FileTableView: NSViewRepresentable {
     let pane: PaneModel
     let app: AppModel
     let navigationGeneration: Int
+    let fileMetadataRevision: Int
     let items: [FileItem]
     let selection: Set<URL>
     let renameRequest: PaneRenameRequest?
@@ -49,9 +50,10 @@ struct FileTableView: NSViewRepresentable {
         table.setDraggingSourceOperationMask([.copy, .move], forLocal: true)
         table.setDraggingSourceOperationMask(.copy, forLocal: false)
 
-        func add(_ id: String, _ title: String, _ width: CGFloat, min: CGFloat, right: Bool = false) {
-            table.addPaneColumn(id, title: title, width: Coordinator.savedWidth(id) ?? width,
-                                minWidth: min, alignment: right ? .right : .left)
+        func add(_ id: String, _ title: String, _ width: CGFloat, min: CGFloat, right: Bool = false, sortable: Bool = true) {
+            let column = table.addPaneColumn(id, title: title, width: Coordinator.savedWidth(id) ?? width,
+                                             minWidth: min, alignment: right ? .right : .left)
+            if !sortable { column.sortDescriptorPrototype = nil }
         }
         add("name", L10n.text("Name"), 320, min: 140)
         add("folder", L10n.text("Folder"), 200, min: 80)
@@ -65,6 +67,9 @@ struct FileTableView: NSViewRepresentable {
         add("permissions", L10n.text("Permissions"), 156, min: 90)
         add("owner", L10n.text("Owner"), 108, min: 55)
         add("group", L10n.text("Group"), 108, min: 55)
+        for field in FileMetadataField.allCases {
+            add(field.columnID, field.title, 150, min: 72, right: field == .trackNumber || field == .duration, sortable: false)
+        }
         let visible = Coordinator.visibleColumns()
         for col in table.tableColumns { col.isHidden = col.identifier.rawValue != "name" && !visible.contains(col.identifier.rawValue) }
         // Saved column order; Name always stays first.
@@ -102,6 +107,7 @@ struct FileTableView: NSViewRepresentable {
         let tintChanged = themed && tint != c.parent.tint
         let selectionColorChanged = selectionColor != c.parent.selectionColor
         let navigationChanged = navigationGeneration != c.parent.navigationGeneration
+        let metadataReloaded = fileMetadataRevision != c.parent.fileMetadataRevision
         if navigationChanged { c.resetClickTracking() }
         c.syncing = true
         defer { c.syncing = false }
@@ -138,13 +144,18 @@ struct FileTableView: NSViewRepresentable {
         let sort = sortOrder.first
         table.updatePaneHeader(column: sort.map { Coordinator.key(for: $0) }, ascending: sort?.order == .forward,
                                rowFont: c.rowFont, nameIconLeadingInset: c.nameIconLeadingInset)
+        let metadataColumns = table.tableColumns.indices.filter { index in
+            let column = table.tableColumns[index]
+            return !column.isHidden && FileMetadataField(columnID: column.identifier.rawValue) != nil
+        }
         if itemsChanged || settingsChanged || loading != oldLoading || navigationChanged {
             // Reloading while a name is being edited would end the edit, so it waits until the edit is over.
             if c.renaming {
                 c.needsReload = true
             } else if !settingsChanged, !navigationChanged,
                       let updates = Coordinator.columnUpdates(from: oldItems, to: items, oldLoading: oldLoading,
-                                                              loading: loading, previews: previews) {
+                                                              loading: loading, previews: previews,
+                                                              metadataColumns: metadataColumns.map { table.tableColumns[$0].identifier.rawValue }) {
                 for (id, rows) in updates {
                     let column = table.column(withIdentifier: NSUserInterfaceItemIdentifier(id))
                     if column >= 0 {
@@ -158,6 +169,17 @@ struct FileTableView: NSViewRepresentable {
                 c.animate(change)
             } else {
                 table.reloadData()
+            }
+        }
+        if metadataReloaded, !metadataColumns.isEmpty {
+            if c.renaming {
+                c.needsReload = true
+            } else {
+                let visibleRows = table.rows(in: table.visibleRect)
+                if visibleRows.length > 0 {
+                    table.reloadData(forRowIndexes: IndexSet(integersIn: visibleRows.location..<NSMaxRange(visibleRows)),
+                                     columnIndexes: IndexSet(metadataColumns))
+                }
             }
         }
         if let renameRequest, !c.renaming {
@@ -564,7 +586,9 @@ struct FileTableView: NSViewRepresentable {
             let s = parent.scale
             let id = col.identifier
 
-            let cell = NSTableCellView()
+            let metadataField = FileMetadataField(columnID: id.rawValue)
+            let metadataCell = metadataField.map { _ in FileMetadataCell() }
+            let cell = metadataCell ?? NSTableCellView()
             let text = NSTextField(labelWithString: "")
             text.font = rowFont
             text.alignment = col.headerCell.alignment
@@ -572,6 +596,14 @@ struct FileTableView: NSViewRepresentable {
             text.translatesAutoresizingMaskIntoConstraints = false
             cell.addSubview(text)
             cell.textField = text
+
+            if let metadataField, let metadataCell {
+                text.stringValue = "—"
+                text.textColor = .secondaryLabelColor
+                pin(text, in: cell)
+                metadataCell.load(metadataField, for: item, using: parent.pane.fileSystems)
+                return cell
+            }
 
             switch id.rawValue {
             case "name":
@@ -804,7 +836,7 @@ struct FileTableView: NSViewRepresentable {
 
         /// A metadata update can keep the existing row views when their files are still in the same order.
         static func columnUpdates(from old: [FileItem], to new: [FileItem], oldLoading: Set<URL>,
-                                  loading: Set<URL>, previews: Bool) -> [String: IndexSet]? {
+                                  loading: Set<URL>, previews: Bool, metadataColumns: [String] = []) -> [String: IndexSet]? {
             guard old.count == new.count else { return nil }
             var updates: [String: IndexSet] = [:]
             for (row, pair) in zip(old, new).enumerated() {
@@ -826,6 +858,11 @@ struct FileTableView: NSViewRepresentable {
                 }
                 if previous.modified != item.modified { updates["modified", default: IndexSet()].insert(row) }
                 if previous.created != item.created { updates["created", default: IndexSet()].insert(row) }
+                if previous.modified != item.modified || previous.created != item.created || previous.size != item.size
+                    || previous.providerVersion != item.providerVersion || previous.isLink != item.isLink
+                    || previous.isDirectory != item.isDirectory {
+                    for column in metadataColumns { updates[column, default: IndexSet()].insert(row) }
+                }
                 if previous.lastOpened != item.lastOpened { updates["lastOpened", default: IndexSet()].insert(row) }
                 if previous.added != item.added { updates["added", default: IndexSet()].insert(row) }
                 if previous.folder != item.folder { updates["folder", default: IndexSet()].insert(row) }
@@ -951,13 +988,20 @@ struct FileTableView: NSViewRepresentable {
             guard isCurrent, let table else { return }
             if menu === headerMenu {
                 let visible = Self.visibleColumns()
-                for col in Self.optionalColumns {
-                    let mi = NSMenuItem(title: col.title, action: #selector(toggleColumn(_:)), keyEquivalent: "")
-                    mi.target = self
-                    mi.representedObject = col.id
-                    mi.state = visible.contains(col.id) ? .on : .off
-                    menu.addItem(mi)
+                func columnItem(_ id: String, title: String) -> NSMenuItem {
+                    let item = NSMenuItem(title: title, action: #selector(toggleColumn(_:)), keyEquivalent: "")
+                    item.target = self
+                    item.representedObject = id
+                    item.state = visible.contains(id) ? .on : .off
+                    return item
                 }
+                for col in Self.optionalColumns { menu.addItem(columnItem(col.id, title: col.title)) }
+                let metadata = NSMenuItem(title: L10n.text("Metadata"), action: nil, keyEquivalent: "")
+                let submenu = NSMenu()
+                for field in FileMetadataField.allCases { submenu.addItem(columnItem(field.columnID, title: field.title)) }
+                metadata.submenu = submenu
+                menu.addItem(.separator())
+                menu.addItem(metadata)
                 return
             }
             parent.app.focusContent(of: parent.pane)
@@ -977,6 +1021,21 @@ struct FileTableView: NSViewRepresentable {
             announceLayout()
         }
     }
+}
+
+private final class FileMetadataCell: NSTableCellView {
+    private var metadataTask: Task<Void, Never>?
+
+    func load(_ field: FileMetadataField, for item: FileItem, using fileSystems: FileSystems) {
+        metadataTask = Task { [weak self] in
+            let value = await fileSystems.fileMetadata(for: item, requiring: [field])[field]
+            guard !Task.isCancelled, let self, let value else { return }
+            textField?.stringValue = value.display
+            toolTip = value.display
+        }
+    }
+
+    deinit { metadataTask?.cancel() }
 }
 
 

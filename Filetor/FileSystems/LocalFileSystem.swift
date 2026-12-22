@@ -36,7 +36,7 @@ nonisolated extension FileItem {
     }
 }
 
-nonisolated struct LocalFileSystem: FileSystemProvider {
+nonisolated struct LocalFileSystem: FileMetadataProvider {
     nonisolated private static let signatureKeys: [URLResourceKey] = [
         .contentModificationDateKey, .fileSizeKey, .creationDateKey, .tagNamesKey,
         .isDirectoryKey, .isPackageKey, .isAliasFileKey, .isSymbolicLinkKey
@@ -68,6 +68,15 @@ nonisolated struct LocalFileSystem: FileSystemProvider {
     private static let operations = Set(FileOperation.allCases)
 
     func nativeURL(at reference: FileReference) -> URL? { reference.url.isFileURL ? reference.url : nil }
+
+    func fileMetadataFields(at reference: FileReference) -> Set<FileMetadataField> {
+        LocalMediaMetadata.fields(at: reference.url)
+    }
+
+    @concurrent
+    func readFileMetadata(at reference: FileReference) async -> FileContentMetadata {
+        await LocalMediaMetadata.read(at: reference.url)
+    }
 
     func synchronizationIdentity(at reference: FileReference) -> SyncFolderIdentity? {
         nativeURL(at: reference).flatMap(SyncFolderIdentity.forVolume)

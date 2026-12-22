@@ -142,6 +142,7 @@ func waitForPane(_ condition: () -> Bool) async throws -> Bool {
         left.viewMode = 0
         let items = ["one", "two"].map { FileItem(reference: FileReference(URL(filePath: "/test/\($0)")), isDirectory: false) }
         let view = FileTableView(pane: left, app: app, navigationGeneration: left.navigationGeneration,
+                                 fileMetadataRevision: left.fileMetadataRevision,
                                  items: items, selection: [], renameRequest: nil, folderToReveal: nil,
                                  selectionColor: nil, sortOrder: left.sortOrder, nameLeadingInset: 0, scale: 1,
                                  striped: false, compact: false, iconSize: 17, showExtensions: true,
@@ -392,6 +393,7 @@ private final class PaneBackgroundRows: NSObject, NSTableViewDataSource, NSTable
         FileItem(reference: FileReference(URL(filePath: "/test/photo-\($0).jpg")), isDirectory: false)
     }
     let view = FileTableView(pane: pane, app: app, navigationGeneration: pane.navigationGeneration,
+                             fileMetadataRevision: pane.fileMetadataRevision,
                              items: items, selection: [], renameRequest: nil, folderToReveal: nil,
                              selectionColor: nil, sortOrder: pane.sortOrder, nameLeadingInset: 0, scale: 1,
                              striped: true, compact: false, iconSize: 17, showExtensions: true,
@@ -559,6 +561,7 @@ private final class PaneBackgroundRows: NSObject, NSTableViewDataSource, NSTable
     let request = try #require(app.renameRequest(in: pane))
     let item = FileItem(url: request.url)
     let view = FileTableView(pane: pane, app: app, navigationGeneration: pane.navigationGeneration,
+                             fileMetadataRevision: pane.fileMetadataRevision,
                              items: [item], selection: [request.url], renameRequest: request, folderToReveal: nil,
                              selectionColor: nil, sortOrder: pane.sortOrder, nameLeadingInset: 0, scale: 1,
                              striped: false, compact: false, iconSize: 17, showExtensions: true,

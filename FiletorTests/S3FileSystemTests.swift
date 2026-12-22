@@ -4,6 +4,15 @@ import Testing
 @testable import Filetor
 
 struct S3FileSystemTests {
+    @Test func fileMetadataDoesNotRequestS3ObjectContents() async throws {
+        let host = "media-metadata.s3.example.invalid"
+        let provider = try makeS3Provider(host: host)
+        let systems = FileSystems(additional: [provider])
+        let item = FileItem(reference: FileReference(provider.root.appending(path: "photo.jpg")), isDirectory: false)
+        #expect(await systems.fileMetadata(for: item, requiring: [.captureDate, .dimensions]).isEmpty)
+        #expect(S3StubProtocol.log.requests(for: host).isEmpty)
+    }
+
     @Test func synchronizationIdentityIsStableAcrossConnectionsAndIncludesTheFolder() throws {
         let host = "identity.s3.example.invalid"
         let first = try makeS3Provider(host: host)

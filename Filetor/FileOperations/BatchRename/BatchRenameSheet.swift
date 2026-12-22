@@ -111,7 +111,7 @@ struct BatchRenameSheet: View {
                 loadFailed = true
                 return
             }
-            preview = try? await BatchRenamePreview.load(urls: urls, nativeURLs: native)
+            preview = try? await BatchRenamePreview.load(urls: urls, nativeURLs: native, using: app.fileSystems)
         }
         .task(id: preview == nil ? nil : currentRequest) {
             guard let preview else { return }
@@ -396,11 +396,19 @@ struct BatchRenameSheet: View {
                 if rule.wrappedValue.dateFormat == .custom {
                     field("Custom Format", rule.customDateFormat, problem: patternProblem(for: rule.wrappedValue.id))
                 }
-                HStack(alignment: .top, spacing: 6 * scale) {
-                    field("Prefix", rule.datePrefix)
-                    field("Suffix", rule.dateSuffix)
-                }
+                insertionAffixes(rule)
+            case .metadata:
+                picker("Metadata", rule.metadataField)
+                picker("Position", rule.position)
+                insertionAffixes(rule)
             }
+        }
+    }
+
+    private func insertionAffixes(_ rule: Binding<BatchRenameRule>) -> some View {
+        HStack(alignment: .top, spacing: 6 * scale) {
+            field("Prefix", rule.datePrefix)
+            field("Suffix", rule.dateSuffix)
         }
     }
 

@@ -307,6 +307,7 @@ nonisolated final class FileSystems: @unchecked Sendable {
     // Queued commands carry the source URL. A later connection must get a fresh authority.
     private var retiredRoots: Set<URL> = []
     let reads = FolderReadCoordinator()
+    private let fileMetadataCache = FileMetadataCache()
 
     init(additional: [any FileSystemProvider] = []) {
         for provider in additional {
@@ -349,6 +350,17 @@ nonisolated final class FileSystems: @unchecked Sendable {
 
     func nativeURL(at url: URL) -> URL? {
         provider(for: url)?.nativeURL(at: FileReference(url))
+    }
+
+    func fileMetadata(for item: FileItem, requiring fields: Set<FileMetadataField>) async -> FileContentMetadata {
+        guard !fields.isEmpty, !item.isDirectory, !item.isLink,
+              let provider = provider(for: item.url) as? any FileMetadataProvider,
+              !provider.fileMetadataFields(at: item.reference).isDisjoint(with: fields) else { return [:] }
+        return await fileMetadataCache.metadata(for: item, using: provider)
+    }
+
+    func invalidateFileMetadata(at urls: Set<URL>) async {
+        await fileMetadataCache.invalidate(urls)
     }
 
     func nativeURLs(for urls: some Sequence<URL>) -> [URL]? {

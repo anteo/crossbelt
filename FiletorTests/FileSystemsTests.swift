@@ -2,6 +2,18 @@ import Foundation
 import Testing
 @testable import Filetor
 
+@Test func providersWithoutMediaMetadataDoNotExportFiles() async throws {
+    let sftp: any FileSystemProvider.Type = SFTPFileSystem.self
+    #expect(!(sftp is any FileMetadataProvider.Type))
+
+    let provider = MemoryProvider("no-media-metadata")
+    let systems = FileSystems(additional: [provider])
+    let url = await provider.seed("photo.jpg", data: Data([0]))
+    let item = try await systems.item(at: url)
+    #expect(await systems.fileMetadata(for: item, requiring: [.captureDate, .dimensions]).isEmpty)
+    #expect(await provider.exportCount == 0)
+}
+
 /// URL hosts distinguish independent providers even when their paths coincide.
 actor MemoryProvider: FileSystemProvider {
     nonisolated let root: URL

@@ -113,6 +113,7 @@ struct FileListView: View {
         FileTableView(
             pane: pane, app: app,
             navigationGeneration: pane.navigationGeneration,
+            fileMetadataRevision: pane.fileMetadataRevision,
             items: pane.visibleFiles(),
             selection: pane.selection,
             renameRequest: app.renameRequest(in: pane),
