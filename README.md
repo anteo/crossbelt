@@ -30,9 +30,18 @@ I maintain Filetor+ as a fork of [the original Filetor by David Praznik](https:/
 - **Get Info** (**⌘I**) opens Finder’s info window for the selected local items. **Open With** is available in **File** and the context menu. Share via AirDrop, Mail or Messages from the context menu, or use macOS **Services** from the app menu for supported selections.
 - Copy paths, reveal items in Finder or open a folder in Terminal.
 
+### Batch Rename and file metadata
+
+Select several items and press **F2** to start Batch Rename. Add rules in the order you want them applied. Combine text replacement, regex and capture groups, case changes, numbering, dates and metadata. The preview shows original and proposed names side by side, with a warning for each conflict. Drag a column edge to give long filenames more room.
+
+Filetor+ restores the last chain when you reopen the tool, even after restarting the app. Use **Templates → Save as Template…** to name a chain for reuse. After loading a template, choose **Update Template** to save changes to it.
+
+![Batch Rename preview with camera metadata and text replacement rules](docs/site-media/batch-rename.webp)
+
+Use **Add Metadata** in a rule or enable columns from **Metadata** in the file list header. Photo fields include the capture date, dimensions and camera model. Audio fields include the title, artist, album, track number and duration. A missing field leaves that rename step unapplied for the item. **Reload** (**⌥⌘R**) rereads metadata in the active pane. Filetor+ does not download SFTP or S3 files for these columns.
+
 ### File and image tools
 
-- **Batch Rename** previews text replacement, additions and numbering before you apply them.
 - **Large Files** lists the biggest files first. **Touch** sets the modification date of selected files to the current time.
 - **Optimize** limits the longest side without enlarging the image, adjusts quality, converts to sRGB and can strip metadata. It works with JPEG, PNG, HEIC and WebP, with an optional 256-colour palette for PNG. Save a `name-web` copy beside the original or replace the original with Undo available.
 

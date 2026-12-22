@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+### Features
+
+- **Batch Rename** applies rules in order and previews the original and proposed names alongside conflict warnings. Combine text or regex replacement, text insertion, case changes, numbering, dates and media metadata. Filetor+ remembers the last chain, and you can save named templates for reuse.
+- Enable **Metadata** columns from the file list header for capture dates, image dimensions, camera models and audio titles, artists, albums, track numbers and durations. **Reload** reads those values again for the active pane. An SFTP or S3 listing never downloads a file to fill these columns.
+
+### Improvements
+
+- **Open With** lists applications by name and falls back to applications configured in **External Tools** when macOS has no suggestions. A shortcut assigned directly to an application tool also works on files outside its type filter.
+- Place **Open With** next to **Open**, and group **Create Link**, **Tags** and **Archive Project** with related context menu actions.
+
+### Bug fixes
+
+- Indent rows according to their position in the expanded folder tree, including when a folder was opened through a different spelling of the same path.
+
 ## 1.4.0
 
 ### Features
