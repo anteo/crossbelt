@@ -704,7 +704,7 @@ final class AppModel {
                         chooser.directoryURL = URL(fileURLWithPath: "/Applications", isDirectory: true)
                         chooser.prompt = L10n.text("Open")
                         if chooser.runModal() == .OK, let application = chooser.url {
-                            open([copy.url], with: application)
+                            open([FileItem(url: copy.url)], with: application)
                         }
                     }
                 } catch {

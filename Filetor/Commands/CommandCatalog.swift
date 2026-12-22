@@ -239,8 +239,8 @@ struct AppCommand: Identifiable {
             else { $0.app.openFiles($0.urls, in: $0.pane) }
         }),
         .init(id: "openWith", title: L10n.text("Open With"), section: .files, menu: .file, group: 1, inPalette: false,
-              requirement: .localSelection, run: { c in
-            if let url = c.targetURL { c.app.open(c.urls, with: url) }
+              isEnabled: { $0.pane.fileSystems.canOpenInApplication($0.items) }, run: { c in
+            if let url = c.targetURL { c.app.open(c.items, with: url) }
         }),
         .init(id: "editWithTool", title: L10n.text("Edit File"), section: .files, shortcuts: [.init("e")], menu: .file, group: 1,
               isEnabled: { ExternalToolStore.shared.editor(in: $0) != nil },

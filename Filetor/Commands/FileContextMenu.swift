@@ -14,8 +14,9 @@ enum FileContextMenu {
             return
         }
 
+        let applicationMenu = openWith(in: context, systemApplications: app.openApps(for: context.urls), toolStore: .shared)
         addGroup(actions(["open", "quickLook"], in: context)
-                 + [openWith(in: context)].compactMap { $0 }
+                 + [applicationMenu].compactMap { $0 }
                  + actions(["editWithTool"], in: context), to: menu)
         let tools = CommandCatalog.externalTools.compactMap { action($0, in: context) }
         addGroup(tools, to: menu)
@@ -67,20 +68,33 @@ enum FileContextMenu {
         return parent
     }
 
-    private static func openWith(in context: CommandContext) -> NSMenuItem? {
+    static func openWith(in context: CommandContext, systemApplications: [URL],
+                         toolStore: ExternalToolStore) -> NSMenuItem? {
         let command = CommandCatalog["openWith"]
-        guard command.canRun(in: context) else { return nil }
-        let items = context.app.openApps(for: context.urls).compactMap { url -> NSMenuItem? in
-            var chosen = context
-            chosen.targetURL = url
-            let title = FileManager.default.displayName(atPath: url.path)
-            guard let item = action(command, in: chosen, title: title) else { return nil }
-            let icon = NSWorkspace.shared.icon(forFile: url.path)
-            icon.size = NSSize(width: 16, height: 16)
-            item.image = icon
-            return item
+        func applicationItems(_ applications: [URL]) -> [NSMenuItem] {
+            var seen = Set<URL>()
+            return applications.compactMap { url in
+                guard seen.insert(url.resolvingSymlinksInPath()).inserted else { return nil }
+                var chosen = context
+                chosen.targetURL = url
+                let displayName = FileManager.default.displayName(atPath: url.path)
+                let title = displayName.lowercased().hasSuffix(".app") ? String(displayName.dropLast(4)) : displayName
+                guard let item = action(command, in: chosen, title: title) else { return nil }
+                item.image = applicationIcon(at: url)
+                return item
+            }
         }
-        return submenu(command.title, items: items)
+        if let menu = submenu(command.title, items: applicationItems(systemApplications)) { return menu }
+        let configuredApplications = toolStore.items.compactMap { tool in
+            tool.kind == .application && tool.isConfigured ? tool.application : nil
+        }
+        return submenu(command.title, items: applicationItems(configuredApplications))
+    }
+
+    private static func applicationIcon(at url: URL) -> NSImage {
+        let icon = NSWorkspace.shared.icon(forFile: url.path)
+        icon.size = NSSize(width: 16, height: 16)
+        return icon
     }
 
     private static func share(in context: CommandContext) -> NSMenuItem? {

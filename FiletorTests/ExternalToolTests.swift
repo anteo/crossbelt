@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import ImageIO
 import Testing
@@ -143,6 +144,34 @@ import UniformTypeIdentifiers
     #expect(store.editor(in: markdown)?.id == zed.id)
     let empty = CommandContext(app: app, selection: [])
     #expect(!command.canRun(in: command.shortcutContext(empty)))
+}
+
+@Test @MainActor func fileContextOpenWithUsesExternalApplicationsOnlyWhenTheSystemListIsEmpty() throws {
+    let suite = "ExternalToolTests.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let store = ExternalToolStore(defaults: defaults)
+    let app = AppModel()
+    let root = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let file = root.appending(path: "syntax.cases")
+    try Data().write(to: file)
+    let context = CommandContext(app: app, selection: [FileItem(url: file)])
+
+    let zed = ExternalTool(name: "Edit with Zed", application: URL(fileURLWithPath: "/Applications/Zed.app"),
+                           extensions: "md", mimeTypes: "image/png")
+    store.save(ExternalTool(name: "Script", kind: .script, script: "true"))
+    #expect(FileContextMenu.openWith(in: context, systemApplications: [], toolStore: store) == nil)
+    store.save(zed)
+    store.save(ExternalTool(name: "Open in Zed", application: zed.application))
+    let fallback = FileContextMenu.openWith(in: context, systemApplications: [], toolStore: store)
+    #expect(fallback?.submenu?.items.map(\.title) == ["Zed"])
+    #expect(fallback?.submenu?.items.first?.action != nil)
+
+    let textEdit = URL(fileURLWithPath: "/System/Applications/TextEdit.app")
+    let standard = FileContextMenu.openWith(in: context, systemApplications: [textEdit], toolStore: store)
+    let textEditName = FileManager.default.displayName(atPath: textEdit.path)
+    #expect(standard?.submenu?.items.map(\.title) == [(textEditName as NSString).deletingPathExtension])
 }
 
 @Test @MainActor func conversionPresetsAreSeededOnceAndKeepExistingFiles() throws {

@@ -481,6 +481,12 @@ nonisolated final class FileSystems: @unchecked Sendable {
         return remoteEditor(for: item) != nil || (stagedFilePresentation(at: item.url).opensReadOnly && canPreview(item))
     }
 
+    func canOpenInApplication(_ items: [FileItem]) -> Bool {
+        !items.isEmpty && items.allSatisfy {
+            (!$0.isDirectory || nativeURL(at: $0.url) != nil) && canOpen($0)
+        }
+    }
+
     func canPreview(_ item: FileItem) -> Bool {
         allows(.read, at: item.url) && (nativeURL(at: item.url) != nil || (!item.isDirectory && Self.canStage(item)))
     }

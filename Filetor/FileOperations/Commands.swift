@@ -80,9 +80,21 @@ extension AppModel {
         return Array(NSWorkspace.shared.urlsForApplications(toOpen: first).prefix(25))
     }
 
-    func open(_ urls: Set<URL>, with appURL: URL) {
-        guard !urls.isEmpty, urls.allSatisfy(\.isFileURL) else { return }
-        NSWorkspace.shared.open(Array(urls), withApplicationAt: appURL, configuration: NSWorkspace.OpenConfiguration())
+    func open(_ items: [FileItem], with appURL: URL) {
+        Task {
+            do {
+                var urls: [URL] = []
+                for item in items {
+                    if let native = fileSystems.nativeURL(at: item.url) { urls.append(native) }
+                    else { urls.append(try await remoteCopy(for: item).url) }
+                }
+                _ = try await NSWorkspace.shared.open(urls, withApplicationAt: appURL, configuration: .init())
+            } catch is CancellationError {
+                return
+            } catch {
+                alert = error.localizedDescription
+            }
+        }
     }
 }
 

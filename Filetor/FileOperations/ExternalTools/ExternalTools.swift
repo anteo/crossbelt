@@ -208,9 +208,7 @@ extension ExternalTool {
         guard let items = runnableItems(in: context) else { return false }
         switch kind {
         case .application:
-            return !items.isEmpty && items.allSatisfy {
-                (context.pane.fileSystems.nativeURL(at: $0.url) != nil || !$0.isDirectory) && context.pane.fileSystems.canOpen($0)
-            }
+            return context.pane.fileSystems.canOpenInApplication(items)
         case .script:
             return scriptRuns(in: context, items: items) != nil
         }
@@ -255,20 +253,7 @@ extension ExternalTool {
         guard let items = runnableItems(in: context) else { return }
         let app = context.app
         if kind == .application, let application {
-            Task {
-                do {
-                    var urls: [URL] = []
-                    for item in items {
-                        if let native = app.fileSystems.nativeURL(at: item.url) { urls.append(native) }
-                        else { urls.append(try await app.remoteCopy(for: item).url) }
-                    }
-                    _ = try await NSWorkspace.shared.open(urls, withApplicationAt: application, configuration: .init())
-                } catch is CancellationError {
-                    return
-                } catch {
-                    app.alert = error.localizedDescription
-                }
-            }
+            app.open(items, with: application)
         } else if let execution = scriptRuns(in: context, items: items, helpers: ExternalToolStore.shared.scriptHelpers) {
             Task {
                 let result = await Task.detached(priority: .userInitiated) { execution.run() }.value
