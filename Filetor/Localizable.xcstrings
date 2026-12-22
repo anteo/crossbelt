@@ -12579,6 +12579,699 @@
           }
         }
       }
+    },
+    "Metadata Sources" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Источники метаданных"
+          }
+        }
+      }
+    },
+    "Metadata Source" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Источник метаданных"
+          }
+        }
+      }
+    },
+    "Add a source to define the metadata fields a script returns." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Добавьте источник и задайте поля метаданных, которые возвращает скрипт."
+          }
+        }
+      }
+    },
+    "Edit source “%@”" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Изменить источник «%@»"
+          }
+        }
+      }
+    },
+    "Delete source “%@”" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Удалить источник «%@»"
+          }
+        }
+      }
+    },
+    "Add Source…" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Добавить источник…"
+          }
+        }
+      }
+    },
+    "Delete metadata source?" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Удалить источник метаданных?"
+          }
+        }
+      }
+    },
+    "Source Definition" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Настройка"
+          }
+        }
+      }
+    },
+    "JSON Lines" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "JSON Lines"
+          }
+        }
+      }
+    },
+    "Check Output…" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Проверить ответ…"
+          }
+        }
+      }
+    },
+    "Back to Script" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "К скрипту"
+          }
+        }
+      }
+    },
+    "Invoice Details" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Реквизиты счёта"
+          }
+        }
+      }
+    },
+    "Files qualify when either the extension or the MIME type matches." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Достаточно совпадения по расширению или типу MIME."
+          }
+        }
+      }
+    },
+    "Output Fields" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Выходные поля"
+          }
+        }
+      }
+    },
+    "Add Field" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Добавить поле"
+          }
+        }
+      }
+    },
+    "JSON Key" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ключ JSON"
+          }
+        }
+      }
+    },
+    "Display Name" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Название поля"
+          }
+        }
+      }
+    },
+    "Invoice Date" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Дата счёта"
+          }
+        }
+      }
+    },
+    "Value Type" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Тип значения"
+          }
+        }
+      }
+    },
+    "List" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Список"
+          }
+        }
+      }
+    },
+    "Return an array of values of this type." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Возвращать массив значений этого типа."
+          }
+        }
+      }
+    },
+    "Remove Field" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Удалить поле"
+          }
+        }
+      }
+    },
+    "Read a JSON object with a files array from stdin. Each item has an id and path. Write and flush one JSON result line per file to stdout." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Прочитайте объект JSON с массивом files из stdin. У каждого элемента есть id и path. Записывайте один результат JSON на строку в stdout и сразу сбрасывайте буфер."
+          }
+        }
+      }
+    },
+    "Paste one JSON result per line to check it against the declared fields." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вставьте по одному результату JSON на строку для проверки объявленных полей."
+          }
+        }
+      }
+    },
+    "Insert Example" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вставить пример"
+          }
+        }
+      }
+    },
+    "Validate JSON" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Проверить JSON"
+          }
+        }
+      }
+    },
+    "The response matches the schema." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ответ соответствует схеме."
+          }
+        }
+      }
+    },
+    "Whole Number" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Целое число"
+          }
+        }
+      }
+    },
+    "Decimal Number" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Дробное число"
+          }
+        }
+      }
+    },
+    "True or False" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Да или нет"
+          }
+        }
+      }
+    },
+    "Local Date and Time" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Дата и время без пояса"
+          }
+        }
+      }
+    },
+    "Date and Time with Offset" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Дата и время со смещением"
+          }
+        }
+      }
+    },
+    "Duration (ms)" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Длительность (мс)"
+          }
+        }
+      }
+    },
+    "Size (bytes)" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Размер (байты)"
+          }
+        }
+      }
+    },
+    "List of %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Список значений типа %@"
+          }
+        }
+      }
+    },
+    "Choice" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Перечисление"
+          }
+        }
+      }
+    },
+    "Back to Source Definition" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Назад к описанию источника"
+          }
+        }
+      }
+    },
+    "Add Choices…" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Добавить варианты…"
+          }
+        }
+      }
+    },
+    "Choices (%lld)…" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Варианты (%lld)…"
+          }
+        }
+      }
+    },
+    "Choices for “%@”" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Варианты для поля «%@»"
+          }
+        }
+      }
+    },
+    "Allowed Choices" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Допустимые варианты"
+          }
+        }
+      }
+    },
+    "Add Choice" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Добавить вариант"
+          }
+        }
+      }
+    },
+    "Choice Name" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Название"
+          }
+        }
+      }
+    },
+    "Choice Key" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ключ для скрипта"
+          }
+        }
+      }
+    },
+    "Remove Choice" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Удалить вариант"
+          }
+        }
+      }
+    },
+    "Add choices with keys and names for field “%@”." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Добавьте варианты с ключами и названиями для поля «%@»."
+          }
+        }
+      }
+    },
+    "Choice keys must be unique in field “%@”." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ключи вариантов в поле «%@» должны быть уникальными."
+          }
+        }
+      }
+    },
+    "Unknown choice key “%@” in field “%@” for file “%@”." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Неизвестный ключ варианта «%1$@» в поле «%2$@» для файла «%3$@»."
+          }
+        }
+      }
+    },
+    "Add at least one metadata field." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Добавьте хотя бы одно поле метаданных."
+          }
+        }
+      }
+    },
+    "Every field needs a JSON key and a display name." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Для каждого поля укажите ключ JSON и название."
+          }
+        }
+      }
+    },
+    "JSON keys must be unique within a source." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ключи JSON внутри источника должны быть уникальными."
+          }
+        }
+      }
+    },
+    "Enter a source name." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Введите название источника."
+          }
+        }
+      }
+    },
+    "Enter an extension or a MIME type." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Введите расширение или тип MIME."
+          }
+        }
+      }
+    },
+    "Enter file extensions such as pdf or jpg." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Укажите расширения файлов, например pdf или jpg."
+          }
+        }
+      }
+    },
+    "Enter MIME types such as application/pdf or image/*." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Укажите типы MIME, например application/pdf или image/*."
+          }
+        }
+      }
+    },
+    "Enter an extraction script." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Введите скрипт извлечения."
+          }
+        }
+      }
+    },
+    "Enter at least one result line." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Введите хотя бы одну строку с результатом."
+          }
+        }
+      }
+    },
+    "Line %lld must be a JSON object." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "В строке %lld должен быть объект JSON."
+          }
+        }
+      }
+    },
+    "Result %lld needs a file ID." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Укажите ID файла для результата %lld."
+          }
+        }
+      }
+    },
+    "Duplicate file ID “%@”." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ID файла «%@» встречается несколько раз."
+          }
+        }
+      }
+    },
+    "Result “%@” needs a fields object or an error message." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Для результата «%@» укажите объект fields или сообщение об ошибке."
+          }
+        }
+      }
+    },
+    "Unknown field “%@” for file “%@”." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Неизвестное поле «%@» у файла «%@»."
+          }
+        }
+      }
+    },
+    "Field “%@” for file “%@” must have type %@." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Поле «%@» у файла «%@» должно иметь тип %@."
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

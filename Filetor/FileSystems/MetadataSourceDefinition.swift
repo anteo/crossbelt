@@ -1,0 +1,282 @@
+import CoreFoundation
+import Foundation
+import Observation
+
+nonisolated enum MetadataSourceValueType: String, CaseIterable, Codable, Identifiable, Sendable {
+    case text, integer, decimal, boolean, date, localDateTime, dateTime, duration, byteSize, dimensions
+    case enumeration = "enum"
+
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .text: L10n.text("Text")
+        case .integer: L10n.text("Whole Number")
+        case .decimal: L10n.text("Decimal Number")
+        case .boolean: L10n.text("True or False")
+        case .date: L10n.text("Date")
+        case .localDateTime: L10n.text("Local Date and Time")
+        case .dateTime: L10n.text("Date and Time with Offset")
+        case .duration: L10n.text("Duration (ms)")
+        case .byteSize: L10n.text("Size (bytes)")
+        case .dimensions: L10n.text("Dimensions")
+        case .enumeration: L10n.text("Choice")
+        }
+    }
+
+    var example: Any? {
+        switch self {
+        case .text: "Acme"
+        case .integer: 42
+        case .decimal: 2.8
+        case .boolean: true
+        case .date: "2026-03-14"
+        case .localDateTime: "2026-03-14T11:40:00"
+        case .dateTime: "2026-03-14T11:40:00+03:00"
+        case .duration: 222_000
+        case .byteSize: 1_048_576
+        case .dimensions: ["width": 1920, "height": 1080]
+        case .enumeration: nil
+        }
+    }
+
+    func accepts(_ value: Any) -> Bool {
+        switch self {
+        case .text, .enumeration: return value is String
+        case .integer: return Self.integer(value) != nil
+        case .decimal: return Self.number(value)?.doubleValue.isFinite == true
+        case .boolean:
+            return (value as? NSNumber).map { CFGetTypeID($0) == CFBooleanGetTypeID() } == true
+        case .date, .localDateTime, .dateTime:
+            guard let text = value as? String else { return false }
+            let clock = #"T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](?:\.[0-9]+)?"#
+            let offset = #"(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])"#
+            let suffix = self == .date ? "" : self == .localDateTime ? clock : clock + offset
+            let pattern = #"\A[0-9]{4}-[0-9]{2}-[0-9]{2}"# + suffix + #"\z"#
+            guard text.range(of: pattern, options: .regularExpression) != nil else { return false }
+            let date = String(text.prefix(10))
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.calendar = Calendar(identifier: .gregorian)
+            formatter.timeZone = TimeZone(secondsFromGMT: 0)
+            formatter.dateFormat = "yyyy-MM-dd"
+            return formatter.date(from: date).map { formatter.string(from: $0) == date } == true
+        case .duration, .byteSize:
+            return Self.integer(value).map { $0 >= 0 } == true
+        case .dimensions:
+            guard let size = value as? [String: Any], size.count == 2,
+                  let width = size["width"], let height = size["height"] else { return false }
+            return Self.integer(width).map { $0 > 0 } == true && Self.integer(height).map { $0 > 0 } == true
+        }
+    }
+
+    private static func number(_ value: Any) -> NSNumber? {
+        guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
+        return number
+    }
+
+    private static func integer(_ value: Any) -> Int64? {
+        number(value).flatMap { Int64($0.stringValue) }
+    }
+}
+
+nonisolated struct MetadataSourceDefinition: Codable, Equatable, Identifiable, Sendable {
+    struct Field: Codable, Equatable, Identifiable, Sendable {
+        struct Choice: Codable, Equatable, Identifiable, Sendable {
+            var id = UUID()
+            var key = ""
+            var name = ""
+        }
+
+        var id = UUID()
+        var key = ""
+        var name = ""
+        var type = MetadataSourceValueType.text
+        var isList = false
+        var choices: [Choice]?
+
+        var enumChoices: [Choice] {
+            get { choices ?? [] }
+            set { choices = newValue.isEmpty ? nil : newValue }
+        }
+
+        var example: Any? {
+            let value: Any? = type == .enumeration ? enumChoices.first?.key : type.example
+            guard let value else { return nil }
+            return isList ? [value] as Any : value
+        }
+
+        func outputProblem(_ value: Any, fileID: String) -> String? {
+            if value is NSNull { return nil }
+            let elements = isList ? value as? [Any] : [value]
+            guard let elements, elements.allSatisfy(type.accepts) else {
+                let typeName = isList ? L10n.format("List of %@", type.title) : type.title
+                return L10n.format("Field “%@” for file “%@” must have type %@.", key, fileID, typeName)
+            }
+            if type == .enumeration {
+                let keys = Set(enumChoices.map(\.key))
+                if let unknown = elements.compactMap({ $0 as? String }).first(where: { !keys.contains($0) }) {
+                    return L10n.format("Unknown choice key “%@” in field “%@” for file “%@”.", unknown, key, fileID)
+                }
+            }
+            return nil
+        }
+    }
+
+    var id = UUID()
+    var revision = 1
+    var name = ""
+    var extensions = ""
+    var mimeTypes = ""
+    var fields = [Field()]
+    var script = ""
+
+    var normalized: Self {
+        var source = self
+        source.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        source.extensions = Self.tokens(extensions).map { $0.hasPrefix(".") ? String($0.dropFirst()) : $0 }.joined(separator: ", ")
+        source.mimeTypes = Self.tokens(mimeTypes).joined(separator: ", ")
+        for index in source.fields.indices {
+            source.fields[index].key = fields[index].key.trimmingCharacters(in: .whitespacesAndNewlines)
+            source.fields[index].name = fields[index].name.trimmingCharacters(in: .whitespacesAndNewlines)
+            if fields[index].type == .enumeration {
+                source.fields[index].enumChoices = fields[index].enumChoices.map {
+                    var choice = $0
+                    choice.key = choice.key.trimmingCharacters(in: .whitespacesAndNewlines)
+                    choice.name = choice.name.trimmingCharacters(in: .whitespacesAndNewlines)
+                    return choice
+                }
+            } else {
+                source.fields[index].choices = nil
+            }
+        }
+        return source
+    }
+
+    var schemaProblem: String? {
+        guard !fields.isEmpty else { return L10n.text("Add at least one metadata field.") }
+        guard fields.allSatisfy({ !$0.key.isEmpty && !$0.name.isEmpty }) else {
+            return L10n.text("Every field needs a JSON key and a display name.")
+        }
+        guard Set(fields.map(\.key)).count == fields.count else { return L10n.text("JSON keys must be unique within a source.") }
+        for field in fields where field.type == .enumeration {
+            let choices = field.enumChoices
+            guard !choices.isEmpty, choices.allSatisfy({ !$0.key.isEmpty && !$0.name.isEmpty }) else {
+                return L10n.format("Add choices with keys and names for field “%@”.", field.name)
+            }
+            guard Set(choices.map(\.key)).count == choices.count else {
+                return L10n.format("Choice keys must be unique in field “%@”.", field.name)
+            }
+        }
+        return nil
+    }
+
+    var configurationProblem: String? {
+        guard !name.isEmpty else { return L10n.text("Enter a source name.") }
+        guard !extensions.isEmpty || !mimeTypes.isEmpty else { return L10n.text("Enter an extension or a MIME type.") }
+        if Self.tokens(extensions).contains(where: { $0.contains("/") || $0.contains("*") || $0.hasPrefix(".") }) {
+            return L10n.text("Enter file extensions such as pdf or jpg.")
+        }
+        if Self.tokens(mimeTypes).contains(where: {
+            $0.range(of: #"\A(?:[a-z0-9!#$&^_.+-]+/(?:[a-z0-9!#$&^_.+-]+|\*)|\*/\*)\z"#, options: .regularExpression) == nil
+        }) {
+            return L10n.text("Enter MIME types such as application/pdf or image/*.")
+        }
+        if let schemaProblem { return schemaProblem }
+        guard !script.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return L10n.text("Enter an extraction script.") }
+        return nil
+    }
+
+    var exampleResponse: String? {
+        guard schemaProblem == nil else { return nil }
+        let pairs: [(String, Any)] = fields.compactMap { field in
+            field.example.map { (field.key, $0) }
+        }
+        let values = Dictionary(uniqueKeysWithValues: pairs)
+        let response: [[String: Any]] = [
+            ["id": "file-1", "fields": values],
+            ["id": "file-2", "fields": [:] as [String: Any]],
+        ]
+        let lines = response.compactMap { record in
+            (try? JSONSerialization.data(withJSONObject: record, options: [.sortedKeys])).map { String(decoding: $0, as: UTF8.self) }
+        }
+        return lines.count == response.count ? lines.joined(separator: "\n") + "\n" : nil
+    }
+
+    func responseProblems(_ json: String) -> [String] {
+        if let schemaProblem { return [schemaProblem] }
+        guard !json.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return [L10n.text("Enter at least one result line.")]
+        }
+        let lines = json.utf8.split(separator: 0x0A, omittingEmptySubsequences: false)
+        let byKey = Dictionary(uniqueKeysWithValues: fields.map { ($0.key, $0) })
+        var ids: Set<String> = []
+        var problems: [String] = []
+        for (index, line) in lines.enumerated() {
+            if line.isEmpty && index == lines.count - 1 { continue }
+            guard let result = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any] else {
+                problems.append(L10n.format("Line %lld must be a JSON object.", Int64(index + 1)))
+                continue
+            }
+            guard let id = result["id"] as? String, !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                problems.append(L10n.format("Result %lld needs a file ID.", Int64(index + 1)))
+                continue
+            }
+            if !ids.insert(id).inserted { problems.append(L10n.format("Duplicate file ID “%@”.", id)) }
+            if let error = result["error"] as? String, !error.isEmpty, result["fields"] == nil { continue }
+            guard let values = result["fields"] as? [String: Any], result["error"] == nil else {
+                problems.append(L10n.format("Result “%@” needs a fields object or an error message.", id))
+                continue
+            }
+            for key in values.keys.sorted() {
+                guard let field = byKey[key] else {
+                    problems.append(L10n.format("Unknown field “%@” for file “%@”.", key, id))
+                    continue
+                }
+                if let value = values[key], let problem = field.outputProblem(value, fileID: id) {
+                    problems.append(problem)
+                }
+            }
+        }
+        return problems
+    }
+
+    private static func tokens(_ text: String) -> [String] {
+        var seen: Set<String> = []
+        return text.lowercased().split { $0 == "," || $0.isWhitespace }.map(String.init).filter { seen.insert($0).inserted }
+    }
+}
+
+@Observable
+final class MetadataSourceStore {
+    static let shared = MetadataSourceStore()
+    private let storage: VersionedDefaultsStore<MetadataSourceDefinition>
+    private(set) var sources: [MetadataSourceDefinition]
+
+    init(defaults: UserDefaults = .standard) {
+        let storage = VersionedDefaultsStore<MetadataSourceDefinition>(defaults: defaults, key: "metadataSources.records")
+        self.storage = storage
+        sources = storage.load(importing: "metadataSources.definitions")
+    }
+
+    func save(_ draft: MetadataSourceDefinition) {
+        var source = draft.normalized
+        guard source.configurationProblem == nil else { return }
+        var updated = sources
+        if let index = updated.firstIndex(where: { $0.id == source.id }) {
+            source.revision = updated[index].revision
+            guard source != updated[index] else { return }
+            source.revision += 1
+            updated[index] = source
+        } else {
+            updated.append(source)
+        }
+        persist(updated)
+    }
+
+    func delete(_ id: UUID) { persist(sources.filter { $0.id != id }) }
+
+    private func persist(_ updated: [MetadataSourceDefinition]) {
+        guard storage.save(updated) else { return }
+        sources = updated
+    }
+}

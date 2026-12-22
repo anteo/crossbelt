@@ -527,7 +527,7 @@ struct ExternalToolEditor: View {
     }
 }
 
-private struct ExternalScriptField: View {
+struct ExternalScriptField: View {
     @Binding var text: String
     let scale: CGFloat
     let title: String

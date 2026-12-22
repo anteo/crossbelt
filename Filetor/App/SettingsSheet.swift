@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 
 enum SettingsPage: String, CaseIterable, Identifiable {
     case general = "General", appearance = "Appearance", rows = "Rows", window = "Window"
-    case shortcuts = "Shortcuts", externalTools = "External Tools", sorting = "Sorting"
+    case shortcuts = "Shortcuts", externalTools = "External Tools", metadataSources = "Metadata Sources", sorting = "Sorting"
     case folderAccess = "Folder Access", ai = "AI Search", about = "About"
     var id: String { rawValue }
     var title: String { L10n.text(rawValue) }
@@ -14,6 +14,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .general: "gearshape"
         case .shortcuts: "command"
         case .externalTools: "wrench.and.screwdriver"
+        case .metadataSources: "doc.text.magnifyingglass"
         case .appearance: "circle.lefthalf.filled"
         case .rows: "list.bullet"
         case .window: "sidebar.left"
@@ -328,7 +329,7 @@ struct SettingsSheet: View {
             Spacer(minLength: 0)
         }
         .padding(12)
-        .frame(width: 200 * s)
+        .frame(width: 240 * s)
         .frame(maxHeight: .infinity)
         .background(Color.primary.opacity(0.05))
     }
@@ -353,7 +354,7 @@ struct SettingsSheet: View {
         @Bindable var tb = app.toolbarModel
         @Bindable var am = app
         switch page {
-        case .shortcuts, .externalTools:
+        case .shortcuts, .externalTools, .metadataSources:
             EmptyView()
         case .general:
             group {
@@ -588,6 +589,8 @@ struct SettingsSheet: View {
                     ShortcutEditor(app: app)
                 } else if page == .externalTools {
                     ExternalToolsSettings(toolbar: app.toolbarModel, scale: s)
+                } else if page == .metadataSources {
+                    MetadataSourcesSettings(scale: s)
                 } else {
                     SettingsPageScrollView {
                         VStack(alignment: .leading, spacing: 22 * s) { pageContent }
@@ -595,12 +598,12 @@ struct SettingsSheet: View {
                 }
             }
             .padding(26)
-            .frame(width: 520 * s)
+            .frame(width: 544 * s)
         }
         .frame(height: min(500 * s, maxHeight))
         .font(.system(size: 13 * s))
         .background {
-            if page != .externalTools {
+            if page != .externalTools && page != .metadataSources {
                 Button("") { dismiss() }.keyboardShortcut(.cancelAction).opacity(0).frame(width: 0, height: 0)
             }
         }
