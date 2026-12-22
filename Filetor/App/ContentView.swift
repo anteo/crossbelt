@@ -18,9 +18,9 @@ struct ContentView: View {
         let commands = CommandCatalog.all + CommandCatalog.dynamicGroups(in: app).flatMap(\.commands)
         return ForEach(commands) { command in
             ForEach(command.extraWindowShortcuts, id: \.text) { binding in
-                Button(command.title) { command.perform(in: CommandContext.focused(app)) }
+                Button(command.title) { command.perform(in: command.shortcutContext(.focused(app))) }
                     .keyboardShortcut(binding.keyboardShortcut)
-                    .disabled(app.showSettings || !command.canRun(in: context))
+                    .disabled(app.showSettings || !command.canRun(in: command.shortcutContext(context)))
             }
         }
         .opacity(0)

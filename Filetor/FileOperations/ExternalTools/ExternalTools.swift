@@ -229,6 +229,9 @@ extension ExternalTool {
         let mimeTypes = allowedMIMETypes
         guard !extensions.isEmpty || !mimeTypes.isEmpty else { return items }
         let files = items.filter { !$0.isDirectory }
+        if kind == .application && context.opensInChosenApplication {
+            return files.count == items.count ? files : nil
+        }
         let matchingExtensions = Set(files.map { $0.url.pathExtension.lowercased() }).filter {
             extensions.contains($0) || Self.matchesMIMEType(of: $0, against: mimeTypes)
         }

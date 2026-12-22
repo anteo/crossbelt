@@ -104,6 +104,47 @@ import UniformTypeIdentifiers
     #expect(ExternalToolStore(defaults: defaults).editor(in: imageSelection)?.id == images.id)
 }
 
+@Test @MainActor func explicitApplicationShortcutOpensFilesOutsideItsFilters() throws {
+    let suite = "ExternalToolTests.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let store = ExternalToolStore(defaults: defaults)
+    let app = AppModel()
+    let root = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let urls = ["syntax.cases", "Makefile", "notes.md"].map { root.appending(path: $0) }
+    for url in urls { try Data().write(to: url) }
+    let zed = ExternalTool(name: "Edit with Zed", application: URL(fileURLWithPath: "/Applications/Zed.app"),
+                           extensions: "md", mimeTypes: "image/png", useForEdit: true)
+    let fallback = ExternalTool(name: "Hex editor", application: URL(fileURLWithPath: "/Applications/Hex Fiend.app"),
+                                useForEdit: true)
+    let script = ExternalTool(name: "Convert markdown", kind: .script, script: "true", extensions: "md")
+    for tool in [fallback, zed, script] { store.save(tool) }
+
+    var command = CommandCatalog.externalTool(zed, store: store)
+    command.shortcuts = [.init("z"), .init("z", [.command, .shift], scope: .window)]
+    #expect(command.menuShortcut == nil)
+    #expect(command.extraWindowShortcuts.count == 2)
+
+    for url in urls.prefix(2) {
+        let context = CommandContext(app: app, selection: [FileItem(url: url)])
+        let explicit = command.shortcutContext(context)
+        #expect(!command.canRun(in: context))
+        #expect(command.canRun(in: explicit))
+        #expect(!script.canRun(in: explicit))
+        #expect(store.editor(in: context)?.id == fallback.id)
+        let editShortcut = CommandCatalog["editWithTool"].shortcutContext(context)
+        #expect(!editShortcut.opensInChosenApplication)
+        #expect(store.editor(in: editShortcut)?.id == fallback.id)
+    }
+
+    let markdown = CommandContext(app: app, selection: [FileItem(url: urls[2])])
+    #expect(command.canRun(in: markdown))
+    #expect(store.editor(in: markdown)?.id == zed.id)
+    let empty = CommandContext(app: app, selection: [])
+    #expect(!command.canRun(in: command.shortcutContext(empty)))
+}
+
 @Test @MainActor func conversionPresetsAreSeededOnceAndKeepExistingFiles() throws {
     let suite = "ExternalToolTests.\(UUID().uuidString)"
     let defaults = try #require(UserDefaults(suiteName: suite))

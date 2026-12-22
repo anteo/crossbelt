@@ -107,6 +107,7 @@ struct CommandContext {
     var drop: Drop? = nil
     var tab: PaneModel? = nil
     var searchSuggestion: SearchHistory.Suggestion? = nil
+    var opensInChosenApplication = false
 
     var pane: PaneModel { sourcePane ?? app.active }
     var items: [FileItem] { selection?.filter { $0.folderReadError == nil } ?? pane.selectedFiles(ordered: false) }
@@ -154,6 +155,7 @@ struct AppCommand: Identifiable {
     var state: ((CommandContext) -> Bool)? = nil
     var displayTitle: ((CommandContext) -> String)? = nil
     var shortcutDetail: String? = nil
+    var shortcutOpensInApplication = false
     var run: ((CommandContext) -> Void)? = nil
 
     var canEditShortcuts: Bool {
@@ -163,7 +165,7 @@ struct AppCommand: Identifiable {
     var isPaneFocusCommand: Bool { id == "switchPane" || id == "focusDropStack" }
 
     var activeShortcuts: [CommandShortcut] { ShortcutPreferences.shared.bindings(for: self) }
-    var usesMenuShortcut: Bool { menu != nil }
+    var usesMenuShortcut: Bool { menu != nil && !shortcutOpensInApplication }
     var extraWindowShortcuts: [CommandShortcut] {
         let menu = usesMenuShortcut ? menuBinding.map { ShortcutAssignment($0) } : nil
         return activeShortcuts.filter {
@@ -175,7 +177,13 @@ struct AppCommand: Identifiable {
         let bindings = activeShortcuts
         return bindings.first(where: \.showsInMenu) ?? bindings.first { $0.scope == .window }
     }
-    var menuShortcut: KeyboardShortcut? { menuBinding?.keyboardShortcut }
+    var menuShortcut: KeyboardShortcut? { usesMenuShortcut ? menuBinding?.keyboardShortcut : nil }
+
+    func shortcutContext(_ context: CommandContext) -> CommandContext {
+        var shortcut = context
+        shortcut.opensInChosenApplication = shortcutOpensInApplication
+        return shortcut
+    }
 
     func title(in context: CommandContext) -> String { displayTitle?(context) ?? title }
 

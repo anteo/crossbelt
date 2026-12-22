@@ -53,15 +53,16 @@ extension CommandCatalog {
         ].filter { !$0.commands.isEmpty }
     }
 
-    static var externalTools: [AppCommand] { ExternalToolStore.shared.items.map(externalTool) }
+    static var externalTools: [AppCommand] { ExternalToolStore.shared.items.map { externalTool($0) } }
 
-    static func externalTool(_ tool: ExternalTool) -> AppCommand {
+    static func externalTool(_ tool: ExternalTool, store: ExternalToolStore? = nil) -> AppCommand {
         let id = tool.id
-        let store = ExternalToolStore.shared
+        let store = store ?? ExternalToolStore.shared
         return AppCommand(id: tool.commandID, title: tool.name, section: .tools, menu: .tools,
                           toolbar: .init(tool.commandID, tool.kind.symbol),
                           isEnabled: { store.item(id)?.canRun(in: $0) == true },
                           shortcutDetail: tool.kind.title,
+                          shortcutOpensInApplication: tool.kind == .application,
                           run: { context in store.item(id)?.run(in: context) })
     }
 
