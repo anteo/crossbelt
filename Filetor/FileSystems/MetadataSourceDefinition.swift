@@ -121,6 +121,26 @@ nonisolated struct MetadataSourceDefinition: Codable, Equatable, Identifiable, S
             }
             return nil
         }
+
+        func shellValue(_ text: String) -> Any {
+            switch type {
+            case .integer, .duration, .byteSize:
+                if let value = Int64(text) { return value }
+            case .decimal:
+                if let value = Double(text) { return value }
+            case .boolean:
+                if ["true", "1"].contains(text.lowercased()) { return true }
+                if ["false", "0"].contains(text.lowercased()) { return false }
+            case .dimensions:
+                let parts = text.split(whereSeparator: { $0 == "x" || $0 == "×" })
+                if parts.count == 2, let width = Int64(parts[0]), let height = Int64(parts[1]) {
+                    return ["width": width, "height": height]
+                }
+            default:
+                break
+            }
+            return text
+        }
     }
 
     var id = UUID()
@@ -248,7 +268,7 @@ nonisolated struct MetadataSourceDefinition: Codable, Equatable, Identifiable, S
             self.fields = Dictionary(uniqueKeysWithValues: fields.map { ($0.key, $0) })
         }
 
-        mutating func read(_ line: Data, number: Int) -> Record {
+        mutating func read(_ line: Data, number: Int, acceptsShellValues: Bool = false) -> Record {
             guard let result = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else {
                 return Record(problems: [L10n.format("Line %lld must be a JSON object.", Int64(number))])
             }
@@ -261,7 +281,13 @@ nonisolated struct MetadataSourceDefinition: Codable, Equatable, Identifiable, S
                 record.error = error
                 return record
             }
-            guard let values = result["fields"] as? [String: Any], result["error"] == nil else {
+            let values: [String: Any]
+            if acceptsShellValues, let entries = result["_filetorMeta"] as? [[String]],
+               result["fields"] == nil, result["error"] == nil {
+                values = shellValues(entries, fileID: id, problems: &record.problems)
+            } else if let fields = result["fields"] as? [String: Any], result["error"] == nil {
+                values = fields
+            } else {
                 record.problems.append(L10n.format("Result “%@” needs a fields object or an error message.", id))
                 return record
             }
@@ -276,6 +302,31 @@ nonisolated struct MetadataSourceDefinition: Codable, Equatable, Identifiable, S
             }
             if record.problems.isEmpty { record.values = values }
             return record
+        }
+
+        private func shellValues(_ entries: [[String]], fileID: String, problems: inout [String]) -> [String: Any] {
+            var values: [String: Any] = [:]
+            var lists: [String: [Any]] = [:]
+            for entry in entries {
+                guard entry.count == 3, entry[0] == "set" || entry[0] == "add" else {
+                    problems.append(L10n.format("Invalid shell helper result for file “%@”.", fileID))
+                    continue
+                }
+                let key = entry[1]
+                guard let field = fields[key] else {
+                    problems.append(L10n.format("Unknown field “%@” for file “%@”.", key, fileID))
+                    continue
+                }
+                guard field.isList == (entry[0] == "add") else {
+                    let message = field.isList ? "Use filetor_meta_add for list field “%@”." : "Use filetor_meta_set for field “%@”."
+                    problems.append(L10n.format(message, key))
+                    continue
+                }
+                if field.isList { lists[key, default: []].append(field.shellValue(entry[2])) }
+                else { values[key] = field.shellValue(entry[2]) }
+            }
+            for (key, list) in lists { values[key] = list }
+            return values
         }
     }
 

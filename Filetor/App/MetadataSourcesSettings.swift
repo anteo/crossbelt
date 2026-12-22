@@ -257,16 +257,28 @@ private struct MetadataSourceEditor: View {
 
     private var scriptEditor: some View {
         VStack(alignment: .leading, spacing: 8 * scale) {
-            Text(L10n.text("Read a JSON object with a files array from stdin. Each item has an id and path. Write and flush one JSON result line per file to stdout."))
+            Text(L10n.text("Use filetor_meta_each_file to visit files, filetor_meta_set for one value, and filetor_meta_add for list items."))
                 .font(.system(size: 11 * scale)).foregroundStyle(.secondary)
             ExternalScriptField(text: $source.script, scale: scale, title: L10n.text("Script"), scrolls: true, cancel: cancel)
             HStack {
                 Button(L10n.text("Test on Files…"), action: testScript)
+                Button(L10n.text("Insert Shell Example")) { source.script = Self.shellExample }
+                    .disabled(!source.script.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 Button(L10n.text("Check Output…")) { showsOutputCheck = true }
             }
             .buttonStyle(PathsButtonStyle(scale: scale))
         }
     }
+
+    private static let shellExample = #"""
+    # Define a Text field with the key extension.
+    extract() {
+        local file_path="$1"
+        filetor_meta_set extension "${file_path:e}"
+    }
+
+    filetor_meta_each_file extract
+    """#
 
     private func testScript() {
         saveProblem = source.normalized.configurationProblem
@@ -283,6 +295,8 @@ private struct MetadataSourceEditor: View {
         VStack(alignment: .leading, spacing: 8 * scale) {
             Button(L10n.text("Back to Script"), systemImage: "chevron.left") { showsOutputCheck = false }
                 .buttonStyle(.borderless)
+            Text(L10n.text("Read a JSON object with a files array from stdin. Each item has an id and path. Write and flush one JSON result line per file to stdout."))
+                .font(.system(size: 11 * scale)).foregroundStyle(.secondary)
             Text(L10n.text("Paste one JSON result per line to check it against the declared fields."))
                 .font(.system(size: 11 * scale)).foregroundStyle(.secondary)
             TextEditor(text: $sample)
@@ -385,8 +399,9 @@ private struct MetadataScriptPreview: View {
             runFooter
         }
         .onAppear {
+            let helpers = ExternalToolStore.shared.scriptHelpers
             task = Task {
-                for await output in MetadataSourceScript.preview(source, urls: files) {
+                for await output in MetadataSourceScript.preview(source, urls: files, helpers: helpers) {
                     guard !Task.isCancelled else { return }
                     switch output {
                     case let .file(url, result):

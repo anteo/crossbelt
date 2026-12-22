@@ -12690,6 +12690,61 @@
         }
       }
     },
+    "Insert Shell Example" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вставить пример zsh"
+          }
+        }
+      }
+    },
+    "Use filetor_meta_each_file to visit files, filetor_meta_set for one value, and filetor_meta_add for list items." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Используйте filetor_meta_each_file для обхода файлов, filetor_meta_set для одного значения и filetor_meta_add для элементов списка."
+          }
+        }
+      }
+    },
+    "Invalid shell helper result for file “%@”." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Хелпер вернул некорректный результат для файла «%@»."
+          }
+        }
+      }
+    },
+    "Use filetor_meta_add for list field “%@”." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Для списка «%@» используйте filetor_meta_add."
+          }
+        }
+      }
+    },
+    "Use filetor_meta_set for field “%@”." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Для поля «%@» используйте filetor_meta_set."
+          }
+        }
+      }
+    },
     "Test on Files…" : {
       "extractionState" : "manual",
       "localizations" : {

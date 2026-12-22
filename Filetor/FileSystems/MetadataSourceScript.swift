@@ -21,7 +21,12 @@ nonisolated enum MetadataSourceScript {
         let files: [InputFile]
     }
 
-    static func preview(_ source: MetadataSourceDefinition, urls: [URL]) -> AsyncStream<Output> {
+    private static let shellHelpers: String = {
+        guard let url = Bundle.main.url(forResource: "MetadataSourceHelpers", withExtension: "zsh") else { return "" }
+        return (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+    }()
+
+    static func preview(_ source: MetadataSourceDefinition, urls: [URL], helpers: String = "") -> AsyncStream<Output> {
         AsyncStream { continuation in
             let cancellation = ExternalScript.Cancellation()
             continuation.onTermination = { reason in
@@ -49,7 +54,10 @@ nonisolated enum MetadataSourceScript {
                     var input = try JSONEncoder().encode(Input(files: files))
                     input.append(0x0A)
                     let directory = FileManager.default.temporaryDirectory
-                    let script = ExternalScript(directory: directory, body: source.script, arguments: [[]])
+                    let manifest = Data((files.flatMap { [$0.id, $0.path] }.joined(separator: "\0") + "\0").utf8)
+                    let prelude = #"FILETOR_META_FILES="$1"; shift"#
+                    let script = ExternalScript(directory: directory, body: prelude + "\n" + source.script,
+                                                arguments: [[.dataFile(manifest)]], helpers: shellHelpers + "\n" + helpers)
                     var validator = MetadataSourceDefinition.OutputValidator(fields: source.fields)
                     var lines = Lines()
                     var received: Set<String> = []
@@ -60,7 +68,7 @@ nonisolated enum MetadataSourceScript {
                             diagnose(L10n.format("Result line %lld is too large.", Int64(number)))
                             return
                         }
-                        let record = validator.read(data, number: number)
+                        let record = validator.read(data, number: number, acceptsShellValues: true)
                         if let id = record.id, let file = byID[id], received.insert(id).inserted {
                             if !record.problems.isEmpty {
                                 continuation.yield(.file(file, .failed(record.problems.joined(separator: "\n"))))

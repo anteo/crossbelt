@@ -311,6 +311,7 @@ nonisolated struct ExternalScript: Sendable {
     enum Argument: Sendable {
         case value(String)
         case fileList([URL])
+        case dataFile(Data)
     }
 
     struct Result: Sendable {
@@ -438,6 +439,10 @@ nonisolated struct ExternalScript: Sendable {
                         let file = folder.appending(path: "\(index + 1).txt")
                         let lines = urls.map(\.path).joined(separator: "\n") + "\n"
                         try Data(lines.utf8).write(to: file)
+                        return file.path
+                    case .dataFile(let data):
+                        let file = folder.appending(path: "\(index + 1).data")
+                        try data.write(to: file)
                         return file.path
                     }
                 }
