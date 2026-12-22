@@ -110,6 +110,13 @@ struct PathsTextFieldStyle: TextFieldStyle {
     }
 }
 
+extension Picker {
+    func neutralMenuStyle() -> some View {
+        pickerStyle(.menu)
+            .tint(nil)
+    }
+}
+
 // MARK: - Accent colour and click-outside panels
 
 /// Keeps the accent choice in sync across views and persists it in preferences.

@@ -129,6 +129,7 @@ struct ConnectSheet: View {
                     Picker(L10n.text("Protocol"), selection: $draft.kind) {
                         ForEach(ConnectionKind.allCases) { kind in Text(kind.title).tag(kind) }
                     }
+                    .neutralMenuStyle()
                     .onChange(of: draft.kind) { _, kind in
                         server = kind == .s3 ? "s3.amazonaws.com" : ""
                         transport = "https"

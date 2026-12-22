@@ -420,8 +420,8 @@ struct BatchRenameSheet: View {
                     Text(L10n.text(option.rawValue)).tag(option)
                 }
             }
+            .neutralMenuStyle()
             .labelsHidden()
-            .tint(nil)
         }
     }
 

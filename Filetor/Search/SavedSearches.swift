@@ -779,9 +779,8 @@ private struct SearchScopeFields: View {
                     Text(L10n.text("This Folder")).tag(false)
                     Text(L10n.text("This Mac")).tag(true)
                 }
+                .neutralMenuStyle()
                 .labelsHidden()
-                .pickerStyle(.menu)
-                .tint(Color.primary)
                 .fixedSize()
                 .help(draft.folder.isEmpty ? L10n.text(draft.searchesWholeMac ? "This Mac" : "This Folder") : draft.folder)
                 Toggle(L10n.text("Subfolders"), isOn: Binding(
@@ -826,6 +825,7 @@ private struct SearchFilterFields: View {
                     Text(L10n.text("Pane Order")).tag("")
                     ForEach(fields, id: \.id) { field in Text(field.title).tag(field.id) }
                 }
+                .neutralMenuStyle()
                 .labelsHidden()
                 .fixedSize()
                 if draft.sort != nil {
@@ -836,12 +836,11 @@ private struct SearchFilterFields: View {
                         Text(L10n.text("Ascending")).tag(true)
                         Text(L10n.text("Descending")).tag(false)
                     }
+                    .neutralMenuStyle()
                     .labelsHidden()
                     .fixedSize()
                 }
             }
-            .pickerStyle(.menu)
-            .tint(Color.primary)
         }
     }
 

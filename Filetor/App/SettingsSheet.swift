@@ -205,6 +205,7 @@ struct SettingsSheet: View {
                             Text(L10n.text("Extension")).tag(SortRule.Kind.ext)
                             Text(L10n.text("Name contains")).tag(SortRule.Kind.name)
                         }
+                        .neutralMenuStyle()
                         .labelsHidden()
                         .frame(width: 124 * s)
                         TextField(rule.kind == .ext ? L10n.text("psd, ai") : "invoice", text: $rule.value)
@@ -503,6 +504,7 @@ struct SettingsSheet: View {
                         Picker("", selection: $aiLocalModel) {
                             ForEach(localModels, id: \.self) { Text($0).tag($0) }
                         }
+                        .neutralMenuStyle()
                         .labelsHidden()
                         .fixedSize()
                         .frame(width: 220 * s, alignment: .trailing)
