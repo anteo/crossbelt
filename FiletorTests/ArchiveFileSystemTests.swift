@@ -306,8 +306,8 @@ struct ArchiveFileSystemTests {
         let folder = temporary.appending(path: "Folder", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
         try Data([1]).write(to: folder.appending(path: "file"))
-        let batch = try await provider.beginWriteBatch()
-        try await systems.transfer(folder, into: provider.root, move: false, archiveBatch: batch)
+        let batch = try await systems.beginWriteBatch(at: provider.root)
+        try await systems.transfer(folder, into: provider.root, move: false, writeBatch: batch)
         #expect(try Data(contentsOf: archive) == original)
 
         let task = Task {
@@ -376,7 +376,8 @@ struct ArchiveFileSystemTests {
         let systems = FileSystems()
         #expect(systems.register(provider, backedBy: archive))
         #expect(systems.backingItem(for: provider.root) == archive)
-        #expect(systems.archiveRoot(backedBy: archive) == provider.root)
+        #expect(systems.containerRoot(backedBy: archive) == provider.root)
+        #expect(systems.containerPresentation(at: provider.root)?.icon == "archivebox")
         #expect(systems.allows(.createFile, at: provider.root) == format.writable)
 
         let rows = try #require(await systems.list(provider.root, hidden: false))

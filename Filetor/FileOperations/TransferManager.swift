@@ -162,7 +162,7 @@ final class TransferManager {
             return await self.askUser(info, for: job)
         }
         let pairs = items
-        let portable = pairs.contains { !$0.src.isFileURL || !$0.dstDir.isFileURL }
+        let portable = pairs.contains { !fileSystems.usesNativeTransfer(from: $0.src, to: $0.dstDir) }
         let worker = Task.detached(priority: .userInitiated) { [archivePasswords] in
             await ArchivePasswords.$prompts.withValue(archivePasswords) {
                 await engine.run(items: pairs, reviewedCopies: reviewedCopies)

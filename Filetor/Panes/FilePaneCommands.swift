@@ -17,13 +17,13 @@ enum PaneCommandRequirement {
         return switch self {
         case .none: true
         case .fileDirectory: directory != nil
-        case .localDirectory: directory?.isFileURL == true
-        case .localSelection: !urls.isEmpty && urls.allSatisfy(\.isFileURL)
+        case .localDirectory: directory.flatMap { systems.nativeURL(at: $0) } != nil
+        case .localSelection: !urls.isEmpty && urls.allSatisfy { systems.nativeURL(at: $0) != nil }
         case .comparisonDirectories: app.comparisonDirectories != nil
         case .directory(let operation):
             directory.map { systems.allows(operation, at: $0) } ?? false
         case .destination(let operation, let local):
-            destination.map { (!local || $0.isFileURL) && systems.allows(operation, at: $0) } ?? false
+            destination.map { (!local || systems.nativeURL(at: $0) != nil) && systems.allows(operation, at: $0) } ?? false
         case .selection(let operation):
             !urls.isEmpty && urls.allSatisfy { systems.allows(operation, at: $0) }
         case .open:
@@ -31,8 +31,8 @@ enum PaneCommandRequirement {
         case .duplicate:
             destination.map { systems.allowsTransfer(urls, to: $0, move: false, knownItems: files) } ?? false
         case .archiveOutput(let operation):
-            destination.map { $0.isFileURL && systems.allows(operation, at: $0) } == true &&
-                !urls.isEmpty && urls.allSatisfy { $0.isFileURL && systems.allows(.read, at: $0) }
+            destination.map { systems.nativeURL(at: $0) != nil && systems.allows(operation, at: $0) } == true &&
+                !urls.isEmpty && urls.allSatisfy { systems.nativeURL(at: $0) != nil && systems.allows(.read, at: $0) }
         case .chooseTransfer(let move):
             systems.allowsTransfer(urls, to: nil, move: move, knownItems: files)
         case .transfer(let move):
@@ -83,7 +83,8 @@ final class FilePaneCommands: NSObject, QLPreviewPanelDataSource, QLPreviewPanel
     }
 
     private var previewURLs: [URL] {
-        previewFiles.compactMap { $0.url.isFileURL ? $0.url : previewCopies[$0.url]?.url }
+        guard let systems = target?()?.pane.fileSystems else { return [] }
+        return previewFiles.compactMap { systems.nativeURL(at: $0.url) ?? previewCopies[$0.url]?.url }
     }
 
     private var previewCopies: [URL: LocalFileWorkspace.ExportedCopy] = [:]
@@ -237,8 +238,9 @@ final class FilePaneCommands: NSObject, QLPreviewPanelDataSource, QLPreviewPanel
             return
         }
         let files = previewFiles
-        if files.count == 1, let file = files.first, file.url.isFileURL, file.expandable || ArchiveKind.isArchive(file.url) {
-            app.spacePreview = file.url
+        if files.count == 1, let file = files.first, let native = app.fileSystems.nativeURL(at: file.url),
+           file.expandable || ArchiveKind.isArchive(file.url) {
+            app.spacePreview = native
         } else if !files.isEmpty {
             loadPreviewCopies(files) { [weak self] in
                 if focusResponder {
@@ -254,10 +256,10 @@ final class FilePaneCommands: NSObject, QLPreviewPanelDataSource, QLPreviewPanel
         let requested = files.map(\.url)
         guard !files.isEmpty else { return }
         guard previewDownload == nil || previewDownloadURLs != requested else { return }
-        let missing = files.filter { !$0.url.isFileURL && previewCopies[$0.url] == nil }
-        guard !missing.isEmpty else { ready(); return }
         guard let target = target?() else { return }
         let pane = target.pane
+        let missing = files.filter { pane.fileSystems.nativeURL(at: $0.url) == nil && previewCopies[$0.url] == nil }
+        guard !missing.isEmpty else { ready(); return }
         let app = target.app
         cancelPreviewDownload()
         let generation = pane.navigationGeneration

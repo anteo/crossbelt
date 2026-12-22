@@ -228,7 +228,12 @@ nonisolated protocol RemoteConnectionProvider: FileSystemProvider {
 }
 
 nonisolated protocol RemoteFileEditor: RemoteConnectionProvider {
+    func canEditStagedFile(at reference: FileReference) -> Bool
     func replaceFile(_ snapshot: FileMutationItem, with local: URL, version: CopiedFileVersion) async throws -> FileMutationItem
+}
+
+extension RemoteFileEditor {
+    nonisolated func canEditStagedFile(at reference: FileReference) -> Bool { true }
 }
 
 extension FileReference {

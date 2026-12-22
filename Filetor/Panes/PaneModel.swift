@@ -343,7 +343,7 @@ final class PaneModel: Identifiable {
     var searchScopeDirectory: URL? {
         guard let directory = savedSearchRoot ?? fileDirectory,
               fileSystems.searchFeatures(at: directory).contains(.savedSearches) else { return nil }
-        return directory
+        return fileSystems.nativeURL(at: directory)
     }
 
     /// Search and tag results display entries without choosing a destination for writes.
@@ -587,18 +587,18 @@ final class PaneModel: Identifiable {
     }
 
     private func updatePathRoot() {
-        if !currentURL.isFileURL {
+        guard let native = fileSystems.nativeURL(at: currentURL) else {
             pathRootTask?.cancel()
             pathRootCandidate = nil
             let root = FileReference(currentURL).root ?? currentURL
-            if root.scheme == ArchiveFileSystem.scheme, let archive = fileSystems.backingItem(for: root) {
-                pathRoot = FolderPathRoot(url: root, name: archive.lastPathComponent, icon: "archivebox", ejectable: false)
+            if let container = fileSystems.containerPresentation(at: root), let backing = fileSystems.backingItem(for: root) {
+                pathRoot = FolderPathRoot(url: root, name: backing.lastPathComponent, icon: container.icon, ejectable: false)
             } else {
                 pathRoot = FolderPathRoot(url: root, name: root.host ?? "/", icon: "network", ejectable: false)
             }
             return
         }
-        let candidate = FolderPathRoot.candidate(for: currentURL)
+        let candidate = FolderPathRoot.candidate(for: native)
         guard candidate != pathRootCandidate else { return }
         pathRootCandidate = candidate
         pathRootTask?.cancel()
@@ -719,14 +719,14 @@ final class PaneModel: Identifiable {
             } else if !item.isLink, !item.isPackage, ArchiveKind.isArchive(url) {
                 openArchive(item)
                 return
-            } else if url.isFileURL {
+            } else if let native = fileSystems.nativeURL(at: url) {
                 if let target = item.localLinkDestination,
                    let values = try? target.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey]),
                    values.isDirectory == true, values.isPackage != true {
                     navigate(to: target)
                     return
                 }
-                NSWorkspace.shared.open(url)
+                NSWorkspace.shared.open(native)
             } else {
                 openRemote(item)
             }
@@ -1273,7 +1273,8 @@ final class PaneModel: Identifiable {
     }
 
     func canCalculateFolderSize(_ item: FileItem) -> Bool {
-        isFolderLocation && item.isDirectory && (item.url.isFileURL || (!item.isLink && fileSystems.allows(.list, at: item.url)))
+        isFolderLocation && item.isDirectory
+            && (fileSystems.nativeURL(at: item.url) != nil || (!item.isLink && fileSystems.allows(.list, at: item.url)))
     }
 
     func calculateFolderSizes(for items: [FileItem], reportFailure: ((String) -> Void)? = nil) {
@@ -1282,7 +1283,7 @@ final class PaneModel: Identifiable {
 
     /// Calculates the total size of every folder in the background when "Calculate all folder sizes" is on.
     private func startFolderSizes() {
-        guard currentURL.isFileURL, FileViewPreferences.shared.calculateAllFolderSizes else { return }
+        guard fileSystems.nativeURL(at: currentURL) != nil, FileViewPreferences.shared.calculateAllFolderSizes else { return }
         enqueueFolderSizes(items.filter(\.isDirectory).map(\.url), manually: false)
     }
 
@@ -1315,8 +1316,7 @@ final class PaneModel: Identifiable {
             while !Task.isCancelled, let url = self?.folderSizeQueue.popLast() {
                 let priority: TaskPriority = self?.requestedFolderSizes.contains(url) == true ? .userInitiated : .utility
                 let scan = Task.detached(priority: priority) {
-                    if url.isFileURL { return FileTools.size(of: url) }
-                    return try await fileSystems.remoteFolderSize(at: url)
+                    try await fileSystems.folderSize(at: url)
                 }
                 let result = await withTaskCancellationHandler { await scan.result } onCancel: { scan.cancel() }
                 guard let self, !Task.isCancelled else { return }

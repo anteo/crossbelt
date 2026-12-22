@@ -594,9 +594,9 @@ final class AppModel {
     @discardableResult
     func closeFileSystem(at root: URL) -> Bool {
         let backingItem = fileSystems.backingItem(for: root)
-        let archive = fileSystems.archiveProvider(for: root)
+        let provider = fileSystems.connectedProvider(at: root)
         guard fileSystems.unregister(root) else { return false }
-        if let archive { Task { await archive.disconnect() } }
+        if let provider { Task { await provider.disconnect() } }
         RemoteFileCopies.shared.finish(at: root)
         Self.windows.removeAll { $0.model == nil }
         for window in Self.windows.compactMap(\.model) where window.fileSystems === fileSystems {
@@ -680,20 +680,20 @@ final class AppModel {
     }
 
     func remoteCopy(for item: FileItem) async throws -> LocalFileWorkspace.ExportedCopy {
-        let archiveTransfers = item.url.scheme == ArchiveFileSystem.scheme ? transfers : nil
         func copy() async throws -> LocalFileWorkspace.ExportedCopy {
-            try await RemoteFileCopies.shared.copy(for: item, using: fileSystems, archiveTransfers: archiveTransfers,
+            try await RemoteFileCopies.shared.copy(for: item, using: fileSystems, transfers: transfers,
                                                    saved: { [weak self] url in self?.refreshParents(of: [url]) },
                                                    report: { [weak self] message in self?.alert = message })
         }
-        if let archiveTransfers {
-            return try await archiveTransfers.trackOperation(L10n.format("Extracting %@", "\(item.name)"), operation: copy)
+        if let title = fileSystems.stagedFilePresentation(at: item.url).prepareTitle {
+            return try await transfers.trackOperation(title, operation: copy)
         }
         return try await copy()
     }
 
     func openProjectFolder() {
-        guard let directory = active.fileWriteDirectory, directory.isFileURL, fileSystems.allows(.createDirectory, at: directory) else { return }
+        guard let directory = active.fileWriteDirectory, fileSystems.nativeURL(at: directory) != nil,
+              fileSystems.allows(.createDirectory, at: directory) else { return }
         projectDialog = true
     }
 
@@ -714,7 +714,7 @@ final class AppModel {
             do {
                 let item = try await fileSystems.create(in: directory, folder: folder)
                 guard let self else { return }
-                if item.url.isFileURL {
+                if fileSystems.nativeURL(at: item.url) != nil {
                     self.pushUndo(folder ? L10n.text("New Folder") : L10n.text("New File"), retryOnFailure: true, work: Self.createdSteps(item))
                 }
                 self.refresh(in: [FileReference(directory)])
@@ -740,13 +740,12 @@ final class AppModel {
 
     func linkDestination(from source: PaneModel, inOtherPane: Bool) -> PaneModel? {
         let destination = inOtherPane ? otherPane(from: source) : source
-        guard let directory = destination?.fileWriteDirectory, directory.isFileURL,
-              fileSystems.allows(.createFile, at: directory) else { return nil }
+        guard let directory = destination?.fileWriteDirectory, fileSystems.allows(.createLink, at: directory) else { return nil }
         return destination
     }
 
     func makeLinks(_ urls: Set<URL>, kind: LocalLinkKind, from source: PaneModel, inOtherPane: Bool, title: String) {
-        guard !urls.isEmpty, urls.allSatisfy(\.isFileURL),
+        guard !urls.isEmpty, urls.allSatisfy({ fileSystems.nativeURL(at: $0) != nil }),
               let destination = linkDestination(from: source, inOtherPane: inOtherPane),
               let directory = destination.fileWriteDirectory else { return }
         let sourceFocus = source.contentFocusRequest
@@ -758,11 +757,11 @@ final class AppModel {
                   source.selection == sourceSelection else { return }
             self.focusContent(of: destination)
         })
-        Task { [weak self] in
+        Task { [weak self, fileSystems] in
             var created: [FileMutationItem] = []
             do {
                 for url in urls.sorted(by: { $0.path < $1.path }) {
-                    created.append(try await LocalFileSystem.makeLink(to: url, in: directory, kind: kind, useSuffix: !inOtherPane))
+                    created.append(try await fileSystems.makeLink(to: url, in: directory, kind: kind, useSuffix: !inOtherPane))
                 }
             } catch {
                 self?.alert = error.localizedDescription
@@ -781,31 +780,32 @@ final class AppModel {
     }
 
     func touch(_ urls: Set<URL>) {
-        guard urls.allSatisfy({ $0.isFileURL && fileSystems.allows(.write, at: $0) }) else { return }
-        for url in urls {
+        guard urls.allSatisfy({ fileSystems.allows(.write, at: $0) }),
+              let native = fileSystems.nativeURLs(for: urls) else { return }
+        for url in native {
             try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: url.path)
         }
         refreshParents(of: urls)
     }
 
     func openTerminal(at url: URL? = nil) {
-        guard let directory = url ?? active.fileDirectory, directory.isFileURL else { return }
+        guard let directory = (url ?? active.fileDirectory).flatMap({ fileSystems.nativeURL(at: $0) }) else { return }
         NSWorkspace.shared.open([directory],
                                 withApplicationAt: URL(fileURLWithPath: "/System/Applications/Utilities/Terminal.app"),
                                 configuration: NSWorkspace.OpenConfiguration())
     }
 
     func airDrop(_ urls: Set<URL>) {
-        guard !urls.isEmpty, urls.allSatisfy(\.isFileURL) else { return }
-        NSSharingService(named: .sendViaAirDrop)?.perform(withItems: Array(urls))
+        guard !urls.isEmpty, let native = fileSystems.nativeURLs(for: urls) else { return }
+        NSSharingService(named: .sendViaAirDrop)?.perform(withItems: native)
     }
 
     /// Opens Finder's Get Info window for the selection through the system "Show Info in Finder" service.
     func getInfo(_ urls: Set<URL>) {
-        guard !urls.isEmpty, urls.allSatisfy(\.isFileURL) else { return }
+        guard !urls.isEmpty, let native = fileSystems.nativeURLs(for: urls) else { return }
         let pb = NSPasteboard(name: NSPasteboard.Name("com.anteo.Filetor.getinfo"))
         pb.clearContents()
-        pb.writeObjects(urls.sorted { $0.path < $1.path } as [NSURL])
+        pb.writeObjects(native.sorted { $0.path < $1.path } as [NSURL])
         if !NSPerformService("Finder/Show Info", pb) {
             alert = L10n.text("Could not open Get Info in Finder.")
         }
@@ -1108,23 +1108,24 @@ final class AppModel {
                 var failed: [String] = []
                 var removed: Set<URL> = []
                 var finished = 0
-                var archiveItems: [URL: [FileMutationItem]] = [:]
-                for item in items where item.url.scheme == ArchiveFileSystem.scheme {
-                    if let root = FileReference(item.url).root { archiveItems[root, default: []].append(item) }
+                let batchRoots = items.map { fileSystems.deletionBatchRoot(at: $0.url) }
+                var batches: [URL: [FileMutationItem]] = [:]
+                for (index, root) in batchRoots.enumerated() {
+                    if let root { batches[root, default: []].append(items[index]) }
                 }
-                for item in items {
+                for (index, item) in items.enumerated() {
                     guard !job.control.cancelled else { break }
                     let group: [FileMutationItem]
-                    let archive = fileSystems.archiveProvider(for: item.url)
-                    if item.url.scheme == ArchiveFileSystem.scheme, let root = FileReference(item.url).root {
-                        guard let batch = archiveItems.removeValue(forKey: root) else { continue }
+                    let root = batchRoots[index]
+                    if let root {
+                        guard let batch = batches.removeValue(forKey: root) else { continue }
                         group = batch
                     } else {
                         group = [item]
                     }
                     job.currentName = item.url.lastPathComponent
                     do {
-                        if let archive {
+                        if root != nil {
                             let report = TransferStageProgress.report
                             try await TransferStageProgress.$report.withValue({ stage in
                                 let grouped = stage.map {
@@ -1132,10 +1133,9 @@ final class AppModel {
                                 }
                                 report?(grouped)
                             }) {
-                                try await archive.delete(group)
+                                try await fileSystems.deleteBatch(group)
                             }
                         } else {
-                            guard group.count == 1 else { throw CocoaError(.featureUnsupported) }
                             try await fileSystems.delete(item)
                         }
                         removed.formUnion(group.map(\.url))
@@ -1166,7 +1166,8 @@ final class AppModel {
 
     func beginRename(_ urls: Set<URL>, in source: PaneModel? = nil, defaultExtension: String? = nil) {
         let pane = source ?? active
-        guard active === pane, pane.isFolderLocation, urls.count <= 1 || urls.allSatisfy(\.isFileURL),
+        guard active === pane, pane.isFolderLocation,
+              urls.count <= 1 || urls.allSatisfy({ fileSystems.allows(.renameBatch, at: $0) }),
               urls.allSatisfy({ fileSystems.allows(.rename, at: $0) }) else { return }
         if urls.count > 1 {
             renameRequest = nil
@@ -1283,7 +1284,9 @@ final class AppModel {
     }
 
     func allowsTransfer(_ urls: [URL], to directory: URL?, move: Bool) -> Bool {
-        if directory?.isFileURL != false && urls.allSatisfy(\.isFileURL) {
+        if urls.allSatisfy({ url in
+            directory.map { fileSystems.usesNativeTransfer(from: url, to: $0) } ?? (fileSystems.nativeURL(at: url) != nil)
+        }) {
             return fileSystems.allowsTransfer(urls, to: directory, move: move)
         }
         let requested = Set(urls)

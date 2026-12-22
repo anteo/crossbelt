@@ -229,23 +229,25 @@ nonisolated final class TransferEngine: @unchecked Sendable {
     /// Returns a list of human readable failures (empty when everything went fine).
     func run(items: [(src: URL, dstDir: URL)], reviewedCopies: [URL: ReviewedFileCopy] = [:]) async -> [String] {
         var failures: [String] = []
-        let sizes = items.map { $0.src.isFileURL && $0.dstDir.isFileURL ? size(of: $0.src) : 0 }
+        let nativeTransfers = items.map { fileSystems.usesNativeTransfer(from: $0.src, to: $0.dstDir) }
+        let sizes = items.enumerated().map { nativeTransfers[$0.offset] ? size(of: $0.element.src) : 0 }
         control.setFiles(items.enumerated().map {
-            let (source, destination) = $0.element
+            let source = $0.element.src
             return TransferFile(id: $0.offset, source: source, size: sizes[$0.offset],
-                                sizeIsEstimated: source.hasDirectoryPath && (!source.isFileURL || !destination.isFileURL))
+                                sizeIsEstimated: source.hasDirectoryPath && !nativeTransfers[$0.offset])
         })
         control.setTotal(sizes.reduce(0, +))
-        var archiveItems: [URL: [Int]] = [:]
-        for (index, item) in items.enumerated() where item.dstDir.scheme == ArchiveFileSystem.scheme {
-            if let root = FileReference(item.dstDir).root { archiveItems[root, default: []].append(index) }
+        let batchRoots = items.map { fileSystems.writeBatchRoot(at: $0.dstDir) }
+        var batches: [URL: [Int]] = [:]
+        for (index, root) in batchRoots.enumerated() {
+            if let root { batches[root, default: []].append(index) }
         }
 
         for (i, item) in items.enumerated() {
             if control.cancelled { break }
-            if item.dstDir.scheme == ArchiveFileSystem.scheme, let root = FileReference(item.dstDir).root {
-                if let indices = archiveItems.removeValue(forKey: root) {
-                    failures += await runArchiveBatch(indices, items: items)
+            if let root = batchRoots[i] {
+                if let indices = batches.removeValue(forKey: root) {
+                    failures += await runWriteBatch(indices, items: items)
                 }
                 continue
             }
@@ -257,7 +259,7 @@ nonisolated final class TransferEngine: @unchecked Sendable {
                 let destination: URL?
                 if let reviewed = reviewedCopies[item.src] {
                     control.setName(item.src.lastPathComponent)
-                    if item.src.isFileURL && item.dstDir.isFileURL {
+                    if nativeTransfers[i] {
                         try fileSystems.verifyLocalReviewedCopy(reviewed)
                         destination = try await process(item.src, into: item.dstDir)
                         if let destination, destination == reviewed.destination {
@@ -272,7 +274,7 @@ nonisolated final class TransferEngine: @unchecked Sendable {
                             control.cancelled
                         }
                     }
-                } else if item.src.isFileURL && item.dstDir.isFileURL {
+                } else if nativeTransfers[i] {
                     destination = try await process(item.src, into: item.dstDir)
                 } else {
                     control.setName(item.src.lastPathComponent)
@@ -303,7 +305,7 @@ nonisolated final class TransferEngine: @unchecked Sendable {
                              advance: { [control] in control.add($0) })
     }
 
-    private func runArchiveBatch(_ indices: [Int], items: [(src: URL, dstDir: URL)]) async -> [String] {
+    private func runWriteBatch(_ indices: [Int], items: [(src: URL, dstDir: URL)]) async -> [String] {
         var destinations: [Int: URL] = [:]
         var skipped: Set<Int> = []
         var failures: [String] = []
@@ -313,17 +315,16 @@ nonisolated final class TransferEngine: @unchecked Sendable {
         }
         do {
             let directory = items[indices[0]].dstDir
-            guard let archive = fileSystems.archiveProvider(for: directory) else { throw CocoaError(.featureUnsupported) }
             let preparing = L10n.text("Preparing…")
             let count = indices.count
             control.setStageProgress(TransferStageProgress(title: preparing, fraction: 0, itemCount: count))
-            let batch = try await archive.beginWriteBatch()
+            let batch = try await fileSystems.beginWriteBatch(at: directory)
             for (step, index) in indices.enumerated() {
                 let item = items[index]
                 control.begin(index)
                 control.setName(item.src.lastPathComponent)
                 let destination = try await fileSystems.transfer(item.src, into: item.dstDir, move: move, progress: fileProgress,
-                                                                 archiveBatch: batch, resolveConflict: { [self] in await resolve($0) },
+                                                                 writeBatch: batch, resolveConflict: { [self] in await resolve($0) },
                                                                  cancelled: { [control] in control.cancelled })
                 destinations[index] = destination
                 if destination == nil { skipped.insert(index) }

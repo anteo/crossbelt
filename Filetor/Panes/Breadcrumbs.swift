@@ -101,7 +101,7 @@ struct FolderPaneHeader: View {
         crumbAction("openInNewTab", in: context)
         Divider()
         crumbAction("copyPath", in: context)
-        if url.isFileURL {
+        if pane.fileSystems.nativeURL(at: url) != nil {
             crumbAction("getInfo", in: context)
             crumbAction("revealInFinder", in: context)
             crumbAction("terminal", in: context)
@@ -109,9 +109,10 @@ struct FolderPaneHeader: View {
         Divider()
         crumbAction("favorites", in: context)
         crumbAction("saveConnection", in: context)
-        if url.scheme == ArchiveFileSystem.scheme, FileReference(url).path == "/" {
+        if FileReference(url).sameLocation(as: FileReference(url).root ?? url),
+           let container = pane.fileSystems.containerPresentation(at: url) {
             Divider()
-            Button(L10n.text("Close Archive")) { app.closeFileSystem(at: url) }
+            Button(container.closeTitle) { app.closeFileSystem(at: url) }
         }
         if ejectable {
             Divider()
@@ -140,10 +141,11 @@ struct FolderPaneHeader: View {
         } status: {
             if let status {
                 HStack(spacing: 8 * s) {
-                    if pane.currentURL.scheme == ArchiveFileSystem.scheme, !pane.fileSystems.allows(.write, at: pane.currentURL) {
+                    if let container = pane.fileSystems.containerPresentation(at: pane.currentURL),
+                       !pane.fileSystems.allows(.write, at: pane.currentURL) {
                         Image(systemName: "lock")
-                            .help(L10n.text("Read-only archive"))
-                            .accessibilityLabel(L10n.text("Read-only archive"))
+                            .help(container.readOnlyTitle)
+                            .accessibilityLabel(container.readOnlyTitle)
                     }
                     Text(status)
                         .help(status)

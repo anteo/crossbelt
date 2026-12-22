@@ -190,8 +190,9 @@ final class ExternalToolStore {
 
     func editor(in context: CommandContext) -> ExternalTool? {
         let selection = context.items
+        let systems = context.pane.fileSystems
         guard !selection.isEmpty, selection.allSatisfy({ item in
-            item.url.scheme != ArchiveFileSystem.scheme || context.pane.fileSystems.remoteEditor(for: item) != nil
+            systems.nativeURL(at: item.url) != nil || systems.remoteEditor(for: item) != nil
         }) else { return nil }
         let matches = items.filter { $0.useForEdit && $0.canRun(in: context) }
         return matches.first { $0.hasFileTypeFilter } ?? matches.first
@@ -208,7 +209,7 @@ extension ExternalTool {
         switch kind {
         case .application:
             return !items.isEmpty && items.allSatisfy {
-                ($0.url.isFileURL || !$0.isDirectory) && context.pane.fileSystems.canOpen($0)
+                (context.pane.fileSystems.nativeURL(at: $0.url) != nil || !$0.isDirectory) && context.pane.fileSystems.canOpen($0)
             }
         case .script:
             return scriptRuns(in: context, items: items) != nil
@@ -220,7 +221,7 @@ extension ExternalTool {
         let items = context.items
         let preset = filePreset
         if let preset {
-            guard items.allSatisfy({ $0.url.isFileURL }),
+            guard items.allSatisfy({ context.pane.fileSystems.nativeURL(at: $0.url) != nil }),
                   preset.requirement.allows(context.app, in: context.pane, items: items) else { return nil }
         }
 
@@ -255,7 +256,7 @@ extension ExternalTool {
                 do {
                     var urls: [URL] = []
                     for item in items {
-                        if item.url.isFileURL { urls.append(item.url) }
+                        if let native = app.fileSystems.nativeURL(at: item.url) { urls.append(native) }
                         else { urls.append(try await app.remoteCopy(for: item).url) }
                     }
                     _ = try await NSWorkspace.shared.open(urls, withApplicationAt: application, configuration: .init())
@@ -277,16 +278,18 @@ extension ExternalTool {
     }
 
     private func scriptRuns(in context: CommandContext, items: [FileItem], helpers: String = "") -> ExternalScript? {
-        guard let source = context.pane.fileDirectory, source.isFileURL,
-              items.allSatisfy({ $0.url.isFileURL }), !runPerFile || !items.isEmpty else { return nil }
-        let selection = items.map(\.url).sorted { $0.path < $1.path }
+        let systems = context.pane.fileSystems
+        let selection = items.compactMap { systems.nativeURL(at: $0.url) }.sorted { $0.path < $1.path }
+        guard let directory = context.pane.fileDirectory, let source = systems.nativeURL(at: directory),
+              selection.count == items.count, !runPerFile || !selection.isEmpty else { return nil }
         let target = context.app.otherPane(from: context.pane)
-        let targetFolder = target?.fileDirectory
+        let targetFolder = target?.fileDirectory.flatMap { systems.nativeURL(at: $0) }
         let needsTargetSelection = arguments.contains {
             $0.parameter == .targetSelection || $0.parameter == .targetSelectionListFile
         }
-        let targetSelection = needsTargetSelection ? (target?.selectedFiles(ordered: true).map(\.url) ?? []) : []
-        if needsTargetSelection, targetSelection.isEmpty || !targetSelection.allSatisfy(\.isFileURL) { return nil }
+        let targetItems = needsTargetSelection ? target?.selectedFiles(ordered: true) ?? [] : []
+        let targetSelection = targetItems.compactMap { systems.nativeURL(at: $0.url) }
+        if needsTargetSelection, targetSelection.isEmpty || targetSelection.count != targetItems.count { return nil }
 
         var runs: [[ExternalScript.Argument]] = []
         for selected in runPerFile ? selection.map({ [$0] }) : [selection] {
@@ -300,7 +303,7 @@ extension ExternalTool {
                     if argument.parameter == .selectionListFile { values.append(.fileList(selected)) }
                     else { values.append(contentsOf: selected.map { .value($0.path) }) }
                 case .targetFolder:
-                    guard let targetFolder, targetFolder.isFileURL else { return nil }
+                    guard let targetFolder else { return nil }
                     values.append(.value(targetFolder.path))
                 case .targetSelection, .targetSelectionListFile:
                     if argument.parameter == .targetSelectionListFile { values.append(.fileList(targetSelection)) }

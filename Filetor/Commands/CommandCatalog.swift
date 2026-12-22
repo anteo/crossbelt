@@ -262,8 +262,8 @@ struct AppCommand: Identifiable {
         .init(id: "terminal", title: L10n.text("Open in Terminal"), section: .files, menu: .file, group: 2,
               toolbar: .init("terminal", "apple.terminal", title: L10n.text("Terminal")),
               isEnabled: { c in
-                  if let url = c.targetURL { return url.isFileURL }
-                  return c.selection != nil ? c.items.first?.url.isFileURL == true : c.pane.fileDirectory?.isFileURL == true
+                  let url = c.targetURL ?? (c.selection != nil ? c.items.first?.url : c.pane.fileDirectory)
+                  return url.flatMap { c.pane.fileSystems.nativeURL(at: $0) } != nil
               }, run: { c in
             if let url = c.targetURL { c.app.openTerminal(at: url) }
             else if c.selection != nil, let first = c.items.sorted(by: { $0.url.path < $1.url.path }).first {
@@ -271,7 +271,9 @@ struct AppCommand: Identifiable {
             } else { c.app.openTerminal() }
         }),
         .init(id: "revealInFinder", title: L10n.text("Reveal in Finder"), section: .files, menu: .file, group: 2,
-              requirement: .localSelection, run: { NSWorkspace.shared.activateFileViewerSelecting(Array($0.urls)) }),
+              requirement: .localSelection, run: { c in
+            NSWorkspace.shared.activateFileViewerSelecting(c.urls.compactMap { c.pane.fileSystems.nativeURL(at: $0) })
+        }),
     ]
 
     private static let editCommands: [AppCommand] = [
@@ -317,7 +319,7 @@ struct AppCommand: Identifiable {
         .init(id: "rename", title: L10n.text("Rename…"), section: .files,
               shortcuts: [.init(.f2, []), .init(.return, [], scope: .pane, keyCodes: [36, 76])], menu: .edit, group: 1,
               toolbar: .init("rename", "pencil", title: L10n.text("Rename")), requirement: .selection(.rename),
-              isEnabled: { $0.urls.count == 1 || $0.urls.allSatisfy(\.isFileURL) }, run: {
+              isEnabled: { c in c.urls.count == 1 || c.urls.allSatisfy { c.pane.fileSystems.allows(.renameBatch, at: $0) } }, run: {
             $0.app.beginRename($0.urls, in: $0.pane)
         }),
         .init(id: "duplicate", title: L10n.text("Duplicate"), section: .files, shortcuts: [.init("d")], menu: .edit, group: 1,
@@ -525,7 +527,7 @@ struct AppCommand: Identifiable {
             if let url = c.targetURL { c.app.openFolderInOtherPane(url, from: c.pane) }
         }),
         .init(id: "eject", title: L10n.text("Eject"), section: .files, inPalette: false, inShortcuts: false,
-              isEnabled: { $0.targetURL?.isFileURL == true }, run: { c in
+              isEnabled: { c in c.targetURL.flatMap { c.pane.fileSystems.nativeURL(at: $0) } != nil }, run: { c in
             if let url = c.targetURL { c.app.eject(url) }
         }),
         .init(id: "share", title: L10n.text("Share"), section: .files, inPalette: false,

@@ -615,15 +615,15 @@ private struct AppAlerts: ViewModifier {
         } message: { request in
             let items = request.items
             let file = items.count == 1 ? items.first?.url : nil
-            if let file, file.scheme == ArchiveFileSystem.scheme, let archive = app.fileSystems.backingItem(for: file) {
+            if let file, let container = app.fileSystems.containerPresentation(at: file),
+               let backing = app.fileSystems.backingItem(for: file) {
                 let entryPath = FileReference(file).path.drop(while: { $0 == "/" })
-                Text(L10n.format("“%@” will be permanently deleted from the archive “%@”.",
-                                 "\(entryPath)", "\(archive.lastPathComponent)"))
+                Text(L10n.format(container.deleteEntryFormat, "\(entryPath)", backing.lastPathComponent))
             } else {
                 let selection = file.map(deletionTarget) ?? L10n.count("%lld items", items.count)
                 let folderObjects = items.compactMap(\.contentsCount).reduce(0, +)
                 let message = folderObjects > 0
-                    ? L10n.format("%@ will be deleted right away, including %@ objects in S3 folders. You can't undo this.", "\(selection)", "\(folderObjects)")
+                    ? L10n.format("%@ will be deleted right away, including %@ objects in the selected folders. You can't undo this.", "\(selection)", "\(folderObjects)")
                     : L10n.format("%@ will be deleted right away. You can't undo this.", "\(selection)")
                 Text(message)
             }
@@ -633,8 +633,8 @@ private struct AppAlerts: ViewModifier {
     private func deletionTarget(_ file: URL) -> String {
         let parent = FileReference(file).parentDirectory
         let folder: String
-        if parent.isFileURL {
-            folder = (parent.path as NSString).abbreviatingWithTildeInPath
+        if let native = app.fileSystems.nativeURL(at: parent) {
+            folder = (native.path as NSString).abbreviatingWithTildeInPath
         } else if let session = app.connectionSessions.active.values.first(where: { $0.root == FileReference(parent).root }) {
             folder = session.connection.title + (parent.path == "/" ? "" : parent.path)
         } else {

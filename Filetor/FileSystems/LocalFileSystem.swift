@@ -87,6 +87,11 @@ nonisolated struct LocalFileSystem: FileSystemProvider {
         try item.url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true
     }
 
+    @concurrent
+    func makeLink(to source: URL, in directory: FileReference, kind: LocalLinkKind, useSuffix: Bool) async throws -> FileMutationItem {
+        try await Self.makeLink(to: source, in: directory.url, kind: kind, useSuffix: useSuffix)
+    }
+
     @MainActor
     func search(_ query: SavedSearch, at directory: FileReference, using fileSystems: FileSystems,
                 showHidden: Bool) -> AsyncStream<FileSearchBatch> {

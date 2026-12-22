@@ -6,18 +6,19 @@ extension AppModel {
         let mode = pane.viewMode
         Task {
             do {
-                let source = if item.url.isFileURL {
-                    await Task.detached { item.url.resolvingSymlinksInPath() }.value
+                let native = fileSystems.nativeURL(at: item.url)
+                let source = if let native {
+                    await Task.detached { native.resolvingSymlinksInPath() }.value
                 } else {
                     item.url
                 }
                 guard pane.isCurrentFileView(generation, mode: mode) else { return }
-                if let root = fileSystems.archiveRoot(backedBy: source) {
+                if let root = fileSystems.containerRoot(backedBy: source) {
                     pane.navigate(to: root)
                     return
                 }
                 let provider = try await transfers.trackOperation(L10n.format("Opening %@", "\(item.name)")) {
-                    let copy = source.isFileURL ? nil : try await fileSystems.stageRemoteFile(item, in: .shared).0
+                    let copy = native != nil ? nil : try await fileSystems.stageRemoteFile(item, in: .shared).0
                     let archive = copy?.url ?? source
                     var password: String?
                     while pane.isCurrentFileView(generation, mode: mode) {
@@ -33,7 +34,7 @@ extension AppModel {
                     throw CancellationError()
                 }
                 guard pane.isCurrentFileView(generation, mode: mode) else { return }
-                if let root = fileSystems.archiveRoot(backedBy: source) {
+                if let root = fileSystems.containerRoot(backedBy: source) {
                     pane.navigate(to: root)
                 } else {
                     openFileSystem(provider, backedBy: source, in: pane)

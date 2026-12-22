@@ -41,7 +41,7 @@ nonisolated struct FileReference: Hashable, Sendable {
 }
 
 nonisolated enum FileOperation: CaseIterable, Sendable {
-    case list, listTree, read, write, createFile, createDirectory, rename, delete, trash, copy, move
+    case list, listTree, read, write, createFile, createDirectory, createLink, rename, renameBatch, delete, trash, copy, move
 }
 
 nonisolated struct SynchronizationFeatures: OptionSet, Sendable {
@@ -192,6 +192,34 @@ nonisolated protocol TransferWriter: Sendable {
     func confirmsPublishedVersion(_ written: FileMutationItem, of item: FileItem) async throws -> Bool
 }
 
+nonisolated protocol FileWriteBatch: TransferWriter {
+    var moveSources: [URL: FileMutationItem] { get async }
+    func retain(_ copy: LocalFileWorkspace.ExportedCopy, moving source: FileMutationItem?) async
+    func commit() async throws
+}
+
+nonisolated protocol BatchWritingProvider: FileSystemProvider {
+    func beginWriteBatch() async throws -> any FileWriteBatch
+}
+
+nonisolated protocol BatchDeletingProvider: FileSystemProvider {
+    func delete(_ items: [FileMutationItem]) async throws
+}
+
+nonisolated struct FileSystemContainerPresentation: Sendable {
+    let icon: String
+    let closeTitle: String
+    let readOnlyTitle: String
+    let deleteEntryFormat: String
+}
+
+nonisolated struct StagedFilePresentation: Sendable {
+    var opensReadOnly = false
+    var prepareTitle: String?
+    var saveTitle: String?
+    var saveFailureFormat = "Couldn’t upload %@. %@ The local copy is at %@."
+}
+
 /// Capabilities must be cheap to query from menus. Providers enforce their
 /// actual access rights again during I/O. Directory URLs carry a trailing slash.
 nonisolated protocol FileSystemProvider: TransferWriter {
@@ -206,6 +234,9 @@ nonisolated protocol FileSystemProvider: TransferWriter {
     func nativeURL(at reference: FileReference) -> URL?
     func scanForComparison(_ directory: FileReference, scope: FolderScanScope) async throws -> FolderAnalysis.ComparisonListing?
     func isComparableFile(_ item: FileItem) throws -> Bool
+    func makeLink(to source: URL, in directory: FileReference, kind: LocalLinkKind, useSuffix: Bool) async throws -> FileMutationItem
+    var containerPresentation: FileSystemContainerPresentation? { get }
+    func stagedFilePresentation(at reference: FileReference) -> StagedFilePresentation
     func rename(_ pairs: [(URL, String)]) async throws -> FileUndoWork?
     func snapshot(_ reference: FileReference) async throws -> FileMutationItem
     func trash(_ item: FileMutationItem) async throws -> FileMutationItem?
@@ -229,6 +260,10 @@ extension FileSystemProvider {
     nonisolated func scanForComparison(_ directory: FileReference, scope: FolderScanScope) async throws
         -> FolderAnalysis.ComparisonListing? { nil }
     nonisolated func isComparableFile(_ item: FileItem) throws -> Bool { !item.isDirectory && !item.isLink }
+    nonisolated func makeLink(to source: URL, in directory: FileReference, kind: LocalLinkKind,
+                              useSuffix: Bool) async throws -> FileMutationItem { throw CocoaError(.featureUnsupported) }
+    nonisolated var containerPresentation: FileSystemContainerPresentation? { nil }
+    nonisolated func stagedFilePresentation(at reference: FileReference) -> StagedFilePresentation { .init() }
 
     func replacementSnapshot(_ target: FileReference) async throws -> FileMutationItem? { nil }
     func replace(_ target: FileMutationItem, contentsOf staged: URL, reportBytes: TransferByteReport?) async throws -> FileMutationItem {
@@ -316,6 +351,20 @@ nonisolated final class FileSystems: @unchecked Sendable {
         provider(for: url)?.nativeURL(at: FileReference(url))
     }
 
+    func nativeURLs(for urls: some Sequence<URL>) -> [URL]? {
+        var result: [URL] = []
+        for url in urls {
+            guard let native = nativeURL(at: url) else { return nil }
+            result.append(native)
+        }
+        return result
+    }
+
+    func makeLink(to source: URL, in directory: URL, kind: LocalLinkKind, useSuffix: Bool) async throws -> FileMutationItem {
+        guard let native = nativeURL(at: source) else { throw CocoaError(.featureUnsupported) }
+        return try await require(.createLink, at: directory).makeLink(to: native, in: FileReference(directory), kind: kind, useSuffix: useSuffix)
+    }
+
     func prepareNativeTransferDirectory(_ directory: URL) throws {
         guard let native = nativeURL(at: directory) else { throw CocoaError(.featureUnsupported) }
         try FileManager.default.createDirectory(at: native, withIntermediateDirectories: true)
@@ -323,6 +372,11 @@ nonisolated final class FileSystems: @unchecked Sendable {
 
     func synchronizationFeatures(at url: URL) -> SynchronizationFeatures {
         provider(for: url)?.synchronizationFeatures ?? []
+    }
+
+    func usesNativeTransfer(from source: URL, to destination: URL) -> Bool {
+        synchronizationFeatures(at: source).contains(.nativeTransfers)
+            && synchronizationFeatures(at: destination).contains(.nativeTransfers)
     }
 
     func synchronizationIdentity(at url: URL) -> SyncFolderIdentity? {
@@ -374,12 +428,41 @@ nonisolated final class FileSystems: @unchecked Sendable {
 
     func backingItem(for url: URL) -> URL? { registration(for: url)?.backingItem }
 
-    func archiveRoot(backedBy item: URL) -> URL? {
+    func containerRoot(backedBy item: URL) -> URL? {
         lock.lock()
         defer { lock.unlock() }
-        return providers.first { root, registration in
-            root.scheme == ArchiveFileSystem.scheme && registration.backingItem.map(FileReference.init)?.sameLocation(as: item) == true
+        return providers.first { _, registration in
+            registration.provider.containerPresentation != nil
+                && registration.backingItem.map(FileReference.init)?.sameLocation(as: item) == true
         }?.key
+    }
+
+    func containerPresentation(at url: URL) -> FileSystemContainerPresentation? {
+        guard let registration = registration(for: url), registration.backingItem != nil else { return nil }
+        return registration.provider.containerPresentation
+    }
+
+    func stagedFilePresentation(at url: URL) -> StagedFilePresentation {
+        provider(for: url)?.stagedFilePresentation(at: FileReference(url)) ?? .init()
+    }
+
+    func connectedProvider(at url: URL) -> (any RemoteConnectionProvider)? {
+        provider(for: url) as? any RemoteConnectionProvider
+    }
+
+    func writeBatchRoot(at url: URL) -> URL? {
+        (provider(for: url) as? any BatchWritingProvider)?.root
+    }
+
+    func deletionBatchRoot(at url: URL) -> URL? {
+        (provider(for: url) as? any BatchDeletingProvider)?.root
+    }
+
+    func beginWriteBatch(at url: URL) async throws -> any FileWriteBatch {
+        guard let provider = try require(.write, at: url) as? any BatchWritingProvider else {
+            throw CocoaError(.featureUnsupported)
+        }
+        return try await provider.beginWriteBatch()
     }
 
     func handles(_ url: URL) -> Bool { provider(for: url) != nil }
@@ -394,23 +477,22 @@ nonisolated final class FileSystems: @unchecked Sendable {
 
     func canOpen(_ item: FileItem) -> Bool {
         if item.isDirectory { return allows(.list, at: item.url) }
-        if item.url.scheme == ArchiveFileSystem.scheme { return canPreview(item) }
-        return item.url.isFileURL ? allows(.read, at: item.url) : remoteEditor(for: item) != nil
+        if nativeURL(at: item.url) != nil { return allows(.read, at: item.url) }
+        return remoteEditor(for: item) != nil || (stagedFilePresentation(at: item.url).opensReadOnly && canPreview(item))
     }
 
     func canPreview(_ item: FileItem) -> Bool {
-        item.url.isFileURL || (!item.isDirectory && Self.canStage(item) && allows(.read, at: item.url))
+        allows(.read, at: item.url) && (nativeURL(at: item.url) != nil || (!item.isDirectory && Self.canStage(item)))
     }
 
     func remoteEditor(for item: FileItem) -> (any RemoteFileEditor)? {
         guard !item.isDirectory, Self.canStage(item), let provider = provider(for: item.url) as? any RemoteFileEditor,
-              provider.isConnected else { return nil }
-        if item.url.scheme == ArchiveFileSystem.scheme, !allows(.write, at: item.url) { return nil }
+              provider.isConnected, provider.canEditStagedFile(at: item.reference) else { return nil }
         return provider
     }
 
     func stageRemoteFile(_ item: FileItem, in workspace: LocalFileWorkspace) async throws -> (LocalFileWorkspace.ExportedCopy, FileMutationItem) {
-        guard !item.url.isFileURL, canPreview(item), Self.validName(item.name) else {
+        guard nativeURL(at: item.url) == nil, canPreview(item), Self.validName(item.name) else {
             throw CocoaError(.featureUnsupported)
         }
         let provider = try require(.read, at: item.url)
@@ -427,7 +509,7 @@ nonisolated final class FileSystems: @unchecked Sendable {
         guard !urls.isEmpty else { return false }
         if let directory, !allows(.write, at: directory) { return false }
         guard knownItems.allSatisfy({ item in
-            (item.url.isFileURL && directory?.isFileURL != false) || Self.canStage(item)
+            (nativeURL(at: item.url) != nil && (directory.map { nativeURL(at: $0) != nil } ?? true)) || Self.canStage(item)
         }) else { return false }
         return urls.allSatisfy { url in
             guard allows(.read, at: url), allows(move ? .move : .copy, at: url),
@@ -435,7 +517,7 @@ nonisolated final class FileSystems: @unchecked Sendable {
             if url.hasDirectoryPath {
                 guard allows(.list, at: url) else { return false }
                 // A portable directory move needs a conditional tree delete.
-                if move && (!url.isFileURL || directory?.isFileURL == false) { return false }
+                if move && (nativeURL(at: url) == nil || directory.map { nativeURL(at: $0) == nil } == true) { return false }
             }
             guard let directory else { return true }
             guard allows(url.hasDirectoryPath ? .createDirectory : .createFile, at: directory) else { return false }
@@ -460,7 +542,7 @@ nonisolated final class FileSystems: @unchecked Sendable {
         let provider = try require(.list, at: directory)
         let listing = try await provider.list(FileReference(directory), hidden: hidden, unlessUnchanged: unlessUnchanged)
         guard handles(directory) else { throw CocoaError(.featureUnsupported) }
-        if let listing, !directory.isFileURL {
+        if let listing, nativeURL(at: directory) == nil {
             // Validate child identities before any UI command or recursive copy can act on them.
             for item in listing.items {
                 guard item.isDirectory == item.url.hasDirectoryPath,
@@ -547,7 +629,8 @@ nonisolated final class FileSystems: @unchecked Sendable {
     func rename(_ pairs: [(URL, String)]) async throws -> FileUndoWork? {
         guard let first = pairs.first else { return nil }
         let provider = try require(.rename, at: first.0)
-        guard pairs.allSatisfy({ FileReference($0.0).root == provider.root && allows(.rename, at: $0.0) }) else {
+        guard pairs.allSatisfy({ FileReference($0.0).root == provider.root && allows(.rename, at: $0.0)
+            && (pairs.count == 1 || allows(.renameBatch, at: $0.0)) }) else {
             throw CocoaError(.featureUnsupported)
         }
         guard pairs.allSatisfy({ Self.validName($0.1) }) else { throw CocoaError(.fileWriteInvalidFileName) }
@@ -556,7 +639,7 @@ nonisolated final class FileSystems: @unchecked Sendable {
 
     func snapshot(_ url: URL, for operation: FileOperation) async throws -> FileMutationItem {
         let item = try await require(operation, at: url).snapshot(FileReference(url))
-        guard item.url == url, url.isFileURL || item.version != nil else { throw CocoaError(.fileReadCorruptFile) }
+        guard item.url == url, nativeURL(at: url) != nil || item.version != nil else { throw CocoaError(.fileReadCorruptFile) }
         return item
     }
 
@@ -568,8 +651,13 @@ nonisolated final class FileSystems: @unchecked Sendable {
         try await require(.delete, at: item.url).delete(item)
     }
 
-    func archiveProvider(for url: URL) -> ArchiveFileSystem? {
-        provider(for: url) as? ArchiveFileSystem
+    func deleteBatch(_ items: [FileMutationItem]) async throws {
+        guard let first = items.first,
+              let provider = try require(.delete, at: first.url) as? any BatchDeletingProvider,
+              items.allSatisfy({ FileReference($0.url).root == provider.root && allows(.delete, at: $0.url) }) else {
+            throw CocoaError(.featureUnsupported)
+        }
+        try await provider.delete(items)
     }
 
     private func writeTransferTarget(_ target: URL, duplicating: Bool, cancelled: @Sendable () -> Bool,
@@ -611,7 +699,8 @@ nonisolated final class FileSystems: @unchecked Sendable {
     }
 
     @concurrent
-    func remoteFolderSize(at url: URL) async throws -> Int64 {
+    func folderSize(at url: URL) async throws -> Int64 {
+        if let native = nativeURL(at: url) { return FileTools.size(of: native) }
         let folder = FileItem(reference: FileReference(url), isDirectory: true)
         return try await scanFolderTree(of: folder, workspace: .shared, keepingCopyPlan: false, cancelled: { false }).size
     }
@@ -762,11 +851,11 @@ nonisolated final class FileSystems: @unchecked Sendable {
     @concurrent
     @discardableResult
     func transfer(_ source: URL, into directory: URL, move: Bool, progress: FileTransferProgress? = nil,
-                  archiveBatch: ArchiveFileSystem.WriteBatch? = nil,
+                  writeBatch: (any FileWriteBatch)? = nil,
                   resolveConflict: (@Sendable (ConflictInfo) async -> ConflictChoice)? = nil,
                   cancelled: @Sendable () -> Bool = { false }) async throws -> URL? {
         try await transfer(source, into: directory, move: move, plan: nil, progress: progress,
-                           archiveBatch: archiveBatch, resolveConflict: resolveConflict, cancelled: cancelled)
+                           writeBatch: writeBatch, resolveConflict: resolveConflict, cancelled: cancelled)
     }
 
     @concurrent
@@ -788,7 +877,7 @@ nonisolated final class FileSystems: @unchecked Sendable {
 
         do {
             return try await copyStagedFile(item, into: copy.destinationDirectory, using: reader, writer: writer,
-                                            move: false, reservedSize: 0, progress: progress, archiveBatch: nil,
+                                            move: false, reservedSize: 0, progress: progress, writeBatch: nil,
                                             resolveConflict: nil, cancelled: cancelled, didWrite: { staged, written in
                 await self.recordReviewedCopy(copy, written: written, checksumURL: staged, cancelled: cancelled)
             }) { exported in
@@ -850,7 +939,7 @@ nonisolated final class FileSystems: @unchecked Sendable {
 
     @discardableResult
     private func transfer(_ source: URL, into directory: URL, move: Bool, plan: TransferPlan?, progress: FileTransferProgress?,
-                          archiveBatch: ArchiveFileSystem.WriteBatch?,
+                          writeBatch: (any FileWriteBatch)?,
                           resolveConflict: (@Sendable (ConflictInfo) async -> ConflictChoice)?,
                           cancelled: @Sendable () -> Bool) async throws -> URL? {
         guard !cancelled() else { throw CancellationError() }
@@ -862,7 +951,7 @@ nonisolated final class FileSystems: @unchecked Sendable {
         guard allowsTransfer([source], to: directory, move: move),
               let reader = provider(for: source), let destinationProvider = provider(for: directory),
               Self.validName(source.lastPathComponent) else { throw CocoaError(.featureUnsupported) }
-        let writer: any TransferWriter = archiveBatch.map { $0 as any TransferWriter } ?? destinationProvider
+        let writer: any TransferWriter = writeBatch.map { $0 as any TransferWriter } ?? destinationProvider
         let item = try await reader.item(FileReference(source))
         guard item.url == source, item.name == source.lastPathComponent, Self.canStage(item),
               !item.isDirectory || !move,
@@ -893,7 +982,7 @@ nonisolated final class FileSystems: @unchecked Sendable {
                 var merged = false
                 for child in children {
                     if try await transfer(child.url, into: existing, move: false, plan: child, progress: progress,
-                                          archiveBatch: archiveBatch, resolveConflict: resolveConflict, cancelled: cancelled) != nil {
+                                          writeBatch: writeBatch, resolveConflict: resolveConflict, cancelled: cancelled) != nil {
                         merged = true
                     }
                 }
@@ -912,7 +1001,7 @@ nonisolated final class FileSystems: @unchecked Sendable {
             do {
                 for child in children {
                     try await transfer(child.url, into: created.url, move: false, plan: child, progress: progress,
-                                       archiveBatch: archiveBatch, resolveConflict: resolveConflict, cancelled: cancelled)
+                                       writeBatch: writeBatch, resolveConflict: resolveConflict, cancelled: cancelled)
                 }
                 if stageLocally {
                     try created.verify()
@@ -924,7 +1013,7 @@ nonisolated final class FileSystems: @unchecked Sendable {
                 }
                 return created.url
             } catch {
-                if archiveBatch != nil { throw error }
+                if writeBatch != nil { throw error }
                 if stageLocally {
                     if let identity = created.identity { workspace.discard(created.url, expected: identity) }
                     throw error
@@ -935,13 +1024,13 @@ nonisolated final class FileSystems: @unchecked Sendable {
         }
 
         return try await copyStagedFile(item, into: directory, using: reader, writer: writer, move: move,
-                                        reservedSize: plan?.size ?? 0, progress: progress, archiveBatch: archiveBatch,
+                                        reservedSize: plan?.size ?? 0, progress: progress, writeBatch: writeBatch,
                                         resolveConflict: resolveConflict, cancelled: cancelled) { _ in destination }
     }
 
     private func copyStagedFile(_ item: FileItem, into directory: URL, using reader: any FileSystemProvider,
                                 writer: any TransferWriter, move: Bool, reservedSize: Int64, progress: FileTransferProgress?,
-                                archiveBatch: ArchiveFileSystem.WriteBatch?,
+                                writeBatch: (any FileWriteBatch)?,
                                 resolveConflict: (@Sendable (ConflictInfo) async -> ConflictChoice)?,
                                 cancelled: @Sendable () -> Bool,
                                 didWrite: ((URL, FileMutationItem) async -> Void)? = nil,
@@ -951,17 +1040,17 @@ nonisolated final class FileSystems: @unchecked Sendable {
         let operation = try workspace.beginExport()
         defer { operation.end() }
         let staged = try operation.exportFile()
-        let copy = archiveBatch.map { _ in LocalFileWorkspace.ExportedCopy(url: staged, owner: workspace) }
+        let copy = writeBatch.map { _ in LocalFileWorkspace.ExportedCopy(url: staged, owner: workspace) }
         defer { if copy == nil { workspace.discard(staged) } }
-        let countsRead = !source.isFileURL
-        let countsWrite = !directory.isFileURL || source.isFileURL
+        let countsRead = nativeURL(at: source) == nil
+        let countsWrite = nativeURL(at: directory) == nil || !countsRead
         let meter = progress.map {
             StagedFileProgress(size: item.size, reservedSize: reservedSize, countsRead: countsRead, countsWrite: countsWrite, report: $0)
         }
         let reportRead = countsRead ? meter.map { meter -> TransferByteReport in { meter.downloaded($0) } } : nil
         let reportWrite = countsWrite ? meter.map { meter -> TransferByteReport in { meter.uploaded($0) } } : nil
         let snapshot = try await reader.export(item.reference, to: staged, reportBytes: reportRead)
-        guard snapshot.url == source, !move || source.isFileURL || snapshot.version != nil else { throw CocoaError(.fileReadCorruptFile) }
+        guard snapshot.url == source, !move || !countsRead || snapshot.version != nil else { throw CocoaError(.fileReadCorruptFile) }
         guard handles(source) else { throw CancellationError() }
         let destination = try await selectDestination(snapshot)
         if let meter {
@@ -973,8 +1062,8 @@ nonisolated final class FileSystems: @unchecked Sendable {
                                                   reportBytes: reportWrite) else { return nil }
         if let didWrite { await didWrite(staged, written) }
         meter?.finish()
-        if let archiveBatch, let copy {
-            await archiveBatch.retain(copy, moving: move ? snapshot : nil)
+        if let writeBatch, let copy {
+            await writeBatch.retain(copy, moving: move ? snapshot : nil)
         } else if move {
             try await completeMove(snapshot, to: written.url, cancelled: cancelled)
         }

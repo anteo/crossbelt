@@ -20,7 +20,7 @@ actor MemoryProvider: FileSystemProvider {
     private var revision = 0
     private(set) var exportCount = 0
 
-    init(_ host: String, permissions: Set<FileOperation> = Set(FileOperation.allCases),
+    init(_ host: String, permissions: Set<FileOperation> = Set(FileOperation.allCases).subtracting([.createLink, .renameBatch]),
          blocked: Set<String> = [], unreadable: Set<String> = [], failWrites: Bool = false, failDeletes: Bool = false,
          writtenModificationDate: Date? = nil) {
         root = URL(string: "memory://\(host)/")!

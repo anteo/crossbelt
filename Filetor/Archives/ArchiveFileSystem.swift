@@ -1,7 +1,7 @@
 import Darwin
 import Foundation
 
-actor ArchiveFileSystem: RemoteFileEditor {
+actor ArchiveFileSystem: RemoteFileEditor, BatchWritingProvider, BatchDeletingProvider {
     nonisolated static let scheme = "filetor-archive"
     nonisolated let root: URL
     nonisolated let isConnected = true
@@ -57,6 +57,22 @@ actor ArchiveFileSystem: RemoteFileEditor {
             if reference.path != "/" { operations.insert(.delete) }
         }
         return operations
+    }
+
+    nonisolated var containerPresentation: FileSystemContainerPresentation? {
+        .init(icon: "archivebox", closeTitle: L10n.text("Close Archive"), readOnlyTitle: L10n.text("Read-only archive"),
+              deleteEntryFormat: "“%@” will be permanently deleted from the archive “%@”.")
+    }
+
+    nonisolated func stagedFilePresentation(at reference: FileReference) -> StagedFilePresentation {
+        let name = reference.url.lastPathComponent
+        return .init(opensReadOnly: true, prepareTitle: L10n.format("Extracting %@", name),
+                     saveTitle: L10n.format("Saving %@ to archive", name),
+                     saveFailureFormat: "Couldn’t save %@ to the archive. %@ The local copy is at %@.")
+    }
+
+    nonisolated func canEditStagedFile(at reference: FileReference) -> Bool {
+        capabilities(at: reference).contains(.write)
     }
 
     func disconnect() async { password = nil }
@@ -162,7 +178,7 @@ actor ArchiveFileSystem: RemoteFileEditor {
         try publish(changes.entries)
     }
 
-    func beginWriteBatch() throws -> WriteBatch {
+    func beginWriteBatch() throws -> any FileWriteBatch {
         try prepareWrite()
         return WriteBatch(archive: self, revision: revision)
     }
@@ -282,7 +298,7 @@ actor ArchiveFileSystem: RemoteFileEditor {
 }
 
 extension ArchiveFileSystem {
-    actor WriteBatch: TransferWriter {
+    actor WriteBatch: FileWriteBatch {
         private let archive: ArchiveFileSystem
         private let revision: Int
         private var changes: [[String]: ArchiveChanges.Change] = [:]

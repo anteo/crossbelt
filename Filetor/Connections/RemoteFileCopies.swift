@@ -18,7 +18,7 @@ final class RemoteFileCopies {
         self.workspace = workspace
     }
 
-    func copy(for item: FileItem, using systems: FileSystems, archiveTransfers: TransferManager? = nil, saved: @escaping (URL) -> Void,
+    func copy(for item: FileItem, using systems: FileSystems, transfers: TransferManager? = nil, saved: @escaping (URL) -> Void,
               report: @escaping (String) -> Void) async throws -> LocalFileWorkspace.ExportedCopy {
         guard !closing, let root = item.reference.root, systems.handles(item.url), finishing[root] == nil else {
             throw CocoaError(.fileReadNoSuchFile)
@@ -36,7 +36,8 @@ final class RemoteFileCopies {
                     let editor = systems.remoteEditor(for: item)
                     let (copy, snapshot) = try await systems.stageRemoteFile(item, in: workspace)
                     try Task.checkCancellation()
-                    let local = try RemoteFileCopy(copy: copy, snapshot: snapshot, editor: editor, workspace: workspace, archiveTransfers: archiveTransfers,
+                    let local = try RemoteFileCopy(copy: copy, snapshot: snapshot, editor: editor, workspace: workspace, transfers: transfers,
+                                                   presentation: systems.stagedFilePresentation(at: item.url),
                                                    saved: saved, report: report)
                     entries[item.reference] = .ready(local)
                     return local
@@ -94,7 +95,8 @@ private final class RemoteFileCopy {
     let copy: LocalFileWorkspace.ExportedCopy
     private let editor: (any RemoteFileEditor)?
     private let workspace: LocalFileWorkspace
-    private weak var archiveTransfers: TransferManager?
+    private weak var transfers: TransferManager?
+    private let presentation: StagedFilePresentation
     private let saved: (URL) -> Void
     private let report: (String) -> Void
     private var snapshot: FileMutationItem
@@ -106,12 +108,14 @@ private final class RemoteFileCopy {
     private var upload: Task<Void, Never>?
 
     init(copy: LocalFileWorkspace.ExportedCopy, snapshot: FileMutationItem, editor: (any RemoteFileEditor)?, workspace: LocalFileWorkspace,
-         archiveTransfers: TransferManager?, saved: @escaping (URL) -> Void, report: @escaping (String) -> Void) throws {
+         transfers: TransferManager?, presentation: StagedFilePresentation,
+         saved: @escaping (URL) -> Void, report: @escaping (String) -> Void) throws {
         self.copy = copy
         self.snapshot = snapshot
         self.editor = editor
         self.workspace = workspace
-        self.archiveTransfers = archiveTransfers
+        self.transfers = transfers
+        self.presentation = presentation
         self.saved = saved
         self.report = report
         synchronized = try CopiedFileVersion.metadata(at: copy.url)
@@ -150,9 +154,8 @@ private final class RemoteFileCopy {
             if previousDigest != digest {
                 let operation = try workspace.begin()
                 defer { operation.end() }
-                if let archiveTransfers {
-                    let title = L10n.format("Saving %@ to archive", "\(snapshot.url.lastPathComponent)")
-                    snapshot = try await archiveTransfers.trackOperation(title) {
+                if let transfers, let title = presentation.saveTitle {
+                    snapshot = try await transfers.trackOperation(title) {
                         try await editor.replaceFile(snapshot, with: copy.url, version: version)
                     }
                 } else {
@@ -168,12 +171,7 @@ private final class RemoteFileCopy {
             let message = error.localizedDescription
             if lastError != message {
                 lastError = message
-                if snapshot.url.scheme == ArchiveFileSystem.scheme {
-                    report(L10n.format("Couldn’t save %@ to the archive. %@ The local copy is at %@.",
-                                       "\(snapshot.url.lastPathComponent)", "\(message)", "\(copy.url.path)"))
-                } else {
-                    report(L10n.format("Couldn’t upload %@. %@ The local copy is at %@.", "\(snapshot.url.lastPathComponent)", "\(message)", "\(copy.url.path)"))
-                }
+                report(L10n.format(presentation.saveFailureFormat, snapshot.url.lastPathComponent, message, copy.url.path))
             }
         }
     }

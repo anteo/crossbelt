@@ -1328,13 +1328,13 @@
         }
       }
     },
-    "%@ will be deleted right away, including %@ objects in S3 folders. You can't undo this." : {
+    "%@ will be deleted right away, including %@ objects in the selected folders. You can't undo this." : {
       "extractionState" : "manual",
       "localizations" : {
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Будут сразу удалены %@, включая объекты в папках S3 (%@). Действие нельзя отменить."
+            "value" : "Будут сразу удалены %@, включая объекты в выбранных папках (%@). Действие нельзя отменить."
           }
         }
       }
