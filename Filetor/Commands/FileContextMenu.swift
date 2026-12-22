@@ -15,23 +15,24 @@ enum FileContextMenu {
         }
 
         let applicationMenu = openWith(in: context, systemApplications: app.openApps(for: context.urls), toolStore: .shared)
-        addGroup(actions(["open", "quickLook"], in: context)
+        addGroup(actions(["open"], in: context)
                  + [applicationMenu].compactMap { $0 }
-                 + actions(["editWithTool"], in: context), to: menu)
+                 + actions(["quickLook", "editWithTool"], in: context), to: menu)
         let tools = CommandCatalog.externalTools.compactMap { action($0, in: context) }
         addGroup(tools, to: menu)
-        addGroup(actions(["rename", "copyToPane", "moveToPane", "addToDropStack"], in: context), to: menu)
         let linkActions = actions(["makeAliasHere", "makeAliasInOtherPane", "makeSymlinkHere", "makeSymlinkInOtherPane"], in: context)
-        if let links = submenu(L10n.text("Create Link"), items: linkActions) { addGroup([links], to: menu) }
-        if PaneCommandRequirement.localSelection.allows(app, in: pane, items: items),
-           PaneCommandRequirement.selection(.write).allows(app, in: pane, items: items) {
-            addGroup([tags(in: context)], to: menu)
-        }
+        let links = submenu(L10n.text("Create Link"), items: linkActions)
+        addGroup(actions(["rename", "copyToPane", "moveToPane", "addToDropStack"], in: context)
+                 + [links].compactMap { $0 }, to: menu)
 
         addGroup(actions(["archiveProject"], in: context), to: menu)
         addGroup(actions(["optimize"], in: context), to: menu)
 
-        addGroup(actions(["copyPath", "touch", "getInfo", "calculateFolderSizes"], in: context)
+        let canTag = PaneCommandRequirement.localSelection.allows(app, in: pane, items: items)
+            && PaneCommandRequirement.selection(.write).allows(app, in: pane, items: items)
+        let tagMenu = canTag ? tags(in: context) : nil
+        addGroup([tagMenu].compactMap { $0 }
+                 + actions(["copyPath", "touch", "getInfo", "calculateFolderSizes"], in: context)
                  + [share(in: context)].compactMap { $0 }
                  + actions(["revealInFinder", "terminal", "favorites", "showInFolder"], in: context), to: menu)
         let removal = pane.fileSystems.canDeleteWithoutTrash(context.urls)
