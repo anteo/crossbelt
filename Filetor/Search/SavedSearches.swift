@@ -528,21 +528,24 @@ enum SpotlightSearch {
 @Observable
 final class SavedSearchStore {
     static let shared = SavedSearchStore(defaults: .standard, shortcuts: .shared)
-    private static let key = "savedSearches.v1"
     private static let largeFilesAddedKey = "savedSearches.largeFilesAdded"
 
     private let defaults: UserDefaults
     private let shortcuts: ShortcutPreferences
+    private let storage: VersionedDefaultsStore<SavedSearch>
     private(set) var items: [SavedSearch]
 
     init(defaults: UserDefaults, shortcuts: ShortcutPreferences) {
         self.defaults = defaults
         self.shortcuts = shortcuts
-        if let data = defaults.data(forKey: Self.key),
-           let saved = try? JSONDecoder().decode([SavedSearch].self, from: data) {
-            items = saved
-        } else {
-            items = []
+        let storage = VersionedDefaultsStore<SavedSearch>(defaults: defaults, key: "savedSearches.records")
+        self.storage = storage
+        items = storage.load(importing: "savedSearches.v1") { searches in
+            searches.map { search in
+                var migrated = search
+                migrated.selectedTags = search.selectedTags
+                return migrated
+            }
         }
     }
 
@@ -555,34 +558,32 @@ final class SavedSearchStore {
             candidate.id = item.id
             return item == candidate
         }
-        if !alreadyAdded {
-            items.append(search)
-            guard persist() else {
-                items.removeLast()
-                return
-            }
-        }
+        if !alreadyAdded, !persist(items + [search]) { return }
         defaults.set(true, forKey: Self.largeFilesAddedKey)
     }
 
     func item(_ id: UUID) -> SavedSearch? { items.first { $0.id == id } }
 
     func save(_ search: SavedSearch) {
-        if let i = items.firstIndex(where: { $0.id == search.id }) { items[i] = search } else { items.append(search) }
-        persist()
+        var updated = items
+        if let i = updated.firstIndex(where: { $0.id == search.id }) {
+            updated[i] = search
+        } else {
+            updated.append(search)
+        }
+        persist(updated)
     }
 
     func remove(_ id: UUID) {
         guard let search = item(id) else { return }
-        items.removeAll { $0.id == id }
-        persist()
+        guard persist(items.filter { $0.id != id }) else { return }
         shortcuts.set([], for: CommandCatalog.savedSearch(search))
     }
 
     @discardableResult
-    private func persist() -> Bool {
-        guard let data = try? JSONEncoder().encode(items) else { return false }
-        defaults.set(data, forKey: Self.key)
+    private func persist(_ updated: [SavedSearch]) -> Bool {
+        guard storage.save(updated) else { return false }
+        items = updated
         return true
     }
 }
