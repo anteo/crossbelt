@@ -985,29 +985,9 @@ private struct SearchFilterFields: View {
         return SearchFilterRow(fields.first?.field.name ?? group.conditions.first?.label ?? "", scale: s) {
             HStack(spacing: 8 * s) {
                 Group {
-                    if let source, let field = fields.first {
-                        switch field.kind {
-                        case .text:
-                            metadataText(field, source: source, group: group)
-                        case .date:
-                            SearchDatePeriodFields(title: field.field.name, s: s,
-                                                   period: metadataPeriod(field, source: source, group: group))
-                        case .integer, .decimal:
-                            if field.field.type == .dimensions {
-                                VStack(alignment: .leading, spacing: 6 * s) {
-                                    ForEach(fields) { axis in
-                                        HStack(spacing: 8 * s) {
-                                            Text(L10n.text(axis.part == .width ? "Width (px)" : "Height (px)"))
-                                                .foregroundStyle(.secondary)
-                                                .frame(width: 102 * s, alignment: .leading)
-                                            metadataNumbers(axis, source: source, group: group)
-                                        }
-                                    }
-                                }
-                            } else {
-                                metadataNumbers(field, source: source, group: group)
-                            }
-                        }
+                    if let source, !fields.isEmpty {
+                        MetadataConditionEditor(source: source, fields: fields, scale: s,
+                                                conditions: metadataConditions(for: group.id))
                     } else {
                         Text(L10n.text("Unavailable field")).foregroundStyle(.secondary)
                     }
@@ -1018,74 +998,14 @@ private struct SearchFilterFields: View {
         }
     }
 
-    private func metadataText(_ field: MetadataSearchField, source: MetadataSourceDefinition,
-                              group: MetadataConditionGroup) -> some View {
-        let condition = Binding(
-            get: { draft.metadataFilters.first { $0.fieldKey == group.id } ?? field.condition(in: source) },
-            set: { updateMetadata(group.id, part: field.part, with: [$0], placeholder: field.condition(in: source)) }
-        )
-        return HStack(spacing: 8 * s) {
-            Picker(L10n.text("Comparison"), selection: condition.comparison) {
-                ForEach(field.comparisons, id: \.self) { Text($0.title).tag($0) }
-            }
-            .neutralMenuStyle()
-            .labelsHidden()
-            .fixedSize()
-            TextField(L10n.text("Value"), text: condition.text)
-                .textFieldStyle(PathsTextFieldStyle(scale: s))
-                .accessibilityLabel(field.label)
-        }
-    }
-
-    private func metadataNumbers(_ field: MetadataSearchField, source: MetadataSourceDefinition,
-                                 group: MetadataConditionGroup) -> some View {
-        let bounds = Binding(get: {
-            MetadataConditionGroup(id: group.id, conditions: draft.metadataFilters.filter { $0.fieldKey == group.id })
-                .bounds(for: field.part)
-        }, set: {
-            updateMetadata(group.id, part: field.part, with: field.conditions(in: source, bounds: $0),
-                           placeholder: field.condition(in: source))
+    private func metadataConditions(for id: MetadataSearchCondition.FieldID) -> Binding<[MetadataSearchCondition]> {
+        Binding(get: { draft.metadataFilters.filter { $0.fieldKey == id } }, set: { replacements in
+            var filters = draft.metadataFilters
+            let position = filters.firstIndex { $0.fieldKey == id } ?? filters.endIndex
+            filters.removeAll { $0.fieldKey == id }
+            filters.insert(contentsOf: replacements, at: position)
+            draft.metadataFilters = filters
         })
-        let minimum = L10n.text("Min")
-        let maximum = L10n.text("Max")
-        let unit = field.numericUnit
-        return HStack(spacing: 8 * s) {
-            TextField(minimum, text: bounds.lower)
-                .accessibilityLabel(Text(L10n.format("Min %@", field.label)))
-            rangeSeparator
-            TextField(maximum, text: bounds.upper)
-                .accessibilityLabel(Text(L10n.format("Max %@", field.label)))
-            if let unit { Text(unit).foregroundStyle(.secondary) }
-        }
-        .textFieldStyle(PathsTextFieldStyle(scale: s))
-    }
-
-    private func metadataPeriod(_ field: MetadataSearchField, source: MetadataSourceDefinition,
-                                group: MetadataConditionGroup) -> Binding<SearchDatePeriod> {
-        Binding(get: {
-            let clauses = draft.metadataFilters.filter { $0.fieldKey == group.id }
-            let bounds = MetadataConditionGroup(id: group.id, conditions: clauses).bounds(for: field.part)
-            let days = clauses.first { $0.comparison == .recentDays }.flatMap { Int($0.text) } ?? 0
-            return SearchDatePeriod(days: days, from: MetadataSearchDate.date(bounds.lower),
-                                    through: MetadataSearchDate.date(bounds.upper))
-        }, set: { period in
-            let clauses = period.days > 0
-                ? [field.condition(in: source, comparison: .recentDays, value: String(period.days))]
-                : field.conditions(in: source, bounds: .init(lower: period.from.map(MetadataSearchDate.string) ?? "",
-                                                            upper: period.through.map(MetadataSearchDate.string) ?? ""))
-            updateMetadata(group.id, part: field.part, with: clauses, placeholder: field.condition(in: source))
-        })
-    }
-
-    private func updateMetadata(_ id: MetadataSearchCondition.FieldID, part: MetadataSearchCondition.Part,
-                                with replacements: [MetadataSearchCondition], placeholder: MetadataSearchCondition) {
-        var filters = draft.metadataFilters
-        let position = filters.firstIndex { $0.fieldKey == id } ?? filters.endIndex
-        filters.removeAll { $0.fieldKey == id && ($0.part == part || $0.isEmpty) }
-        let preservesOtherPart = filters.contains { $0.fieldKey == id }
-        filters.insert(contentsOf: replacements.isEmpty && !preservesOtherPart ? [placeholder] : replacements,
-                       at: position)
-        draft.metadataFilters = filters
     }
 
     private var addCondition: some View {
@@ -1192,13 +1112,17 @@ private struct SearchFilterFields: View {
     }
 }
 
-private struct SearchDatePeriod {
+struct SearchDatePeriod {
     var days = 0
     var from: Date?
     var through: Date?
 }
 
-private struct SearchDatePeriodFields: View {
+struct SearchDatePeriodFields: View {
+    private enum Selection: Hashable {
+        case recent(Int), period, presence(MetadataSearchCondition.Comparison)
+    }
+
     private enum PeriodBound {
         case from, through
 
@@ -1208,30 +1132,48 @@ private struct SearchDatePeriodFields: View {
     let title: String
     let s: CGFloat
     @Binding var period: SearchDatePeriod
+    var presence: Binding<MetadataSearchCondition.Comparison?>?
     @State private var showsPeriod = false
     @State private var editingBound: PeriodBound?
 
     var body: some View {
         let custom = showsPeriod || period.from != nil || period.through != nil
         HStack(spacing: 6 * s) {
-            Picker(title, selection: Binding(
-                get: { custom ? -1 : period.days },
+            Picker(title, selection: Binding<Selection>(
+                get: {
+                    if let mode = presence?.wrappedValue { return .presence(mode) }
+                    return custom ? .period : .recent(period.days)
+                },
                 set: { choice in
-                    showsPeriod = choice == -1
-                    period = SearchDatePeriod(days: showsPeriod ? 0 : choice)
+                    showsPeriod = choice == .period
                     editingBound = nil
+                    switch choice {
+                    case .presence(let mode):
+                        presence?.wrappedValue = mode
+                    case .period:
+                        presence?.wrappedValue = nil
+                        period = SearchDatePeriod()
+                    case .recent(let days):
+                        presence?.wrappedValue = nil
+                        period = SearchDatePeriod(days: days)
+                    }
                 }
             )) {
-                Text(L10n.text("Any")).tag(0)
-                Text(L10n.text("7 days")).tag(7)
-                Text(L10n.text("30 days")).tag(30)
-                Text(L10n.text("1 year")).tag(365)
-                Text(L10n.text("Period")).tag(-1)
+                Text(L10n.text("Any")).tag(Selection.recent(0))
+                Text(L10n.text("7 days")).tag(Selection.recent(7))
+                Text(L10n.text("30 days")).tag(Selection.recent(30))
+                Text(L10n.text("1 year")).tag(Selection.recent(365))
+                Text(L10n.text("Period")).tag(Selection.period)
+                if presence != nil {
+                    ForEach(MetadataSearchCondition.Comparison.presenceOptions, id: \.self) {
+                        Text($0.title).tag(Selection.presence($0))
+                    }
+                }
             }
             .neutralMenuStyle()
             .labelsHidden()
             .fixedSize()
-            if custom {
+            if custom, presence?.wrappedValue == nil {
                 periodField(.from)
                 Text("–").foregroundStyle(.secondary).accessibilityHidden(true)
                 periodField(.through)

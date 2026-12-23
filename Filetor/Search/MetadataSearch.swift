@@ -9,7 +9,10 @@ nonisolated struct MetadataSearchCondition: Codable, Hashable, Identifiable, Sen
     }
 
     enum Comparison: String, Codable, Hashable, CaseIterable, Sendable {
-        case contains, equal, atLeast, atMost, recentDays
+        case contains, equal, atLeast, atMost, recentDays, filled, empty
+
+        static let presenceOptions: [Self] = [.filled, .empty]
+        var isPresenceCheck: Bool { self == .filled || self == .empty }
 
         var title: String {
             switch self {
@@ -18,6 +21,8 @@ nonisolated struct MetadataSearchCondition: Codable, Hashable, Identifiable, Sen
             case .atLeast: L10n.text("At least")
             case .atMost: L10n.text("At most")
             case .recentDays: L10n.text("Modified")
+            case .filled: L10n.text("Has a Value")
+            case .empty: L10n.text("Is Empty")
             }
         }
     }
@@ -31,7 +36,7 @@ nonisolated struct MetadataSearchCondition: Codable, Hashable, Identifiable, Sen
     var text = ""
 
     var fieldKey: FieldID { .init(sourceID: sourceID, fieldID: fieldID) }
-    var isEmpty: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    var isEmpty: Bool { !comparison.isPresenceCheck && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     func chip(symbolic: Bool) -> String {
         let operation: String
@@ -41,6 +46,7 @@ nonisolated struct MetadataSearchCondition: Codable, Hashable, Identifiable, Sen
         case .atLeast: operation = ">="
         case .atMost: operation = "<="
         case .recentDays: return "\(label) · \(L10n.format("Last %@ days", text))"
+        case .filled, .empty: return "\(label) · \(comparison.title.lowercased())"
         }
         return "\(label) \(symbolic ? operation : comparison.title.lowercased()) \(text)"
     }
@@ -94,7 +100,7 @@ nonisolated enum MetadataSearchDate {
 }
 
 nonisolated struct MetadataSearchField: Identifiable {
-    enum Kind { case text, integer, decimal, date }
+    enum Kind { case text, integer, decimal, date, presence }
 
     let field: MetadataSourceDefinition.Field
     let part: MetadataSearchCondition.Part
@@ -120,12 +126,13 @@ nonisolated struct MetadataSearchField: Identifiable {
         case .text: [.contains, .equal]
         case .date: [.equal, .atLeast, .atMost, .recentDays]
         case .integer, .decimal: [.equal, .atLeast, .atMost]
+        case .presence: []
         }
     }
 
     static func options(in source: MetadataSourceDefinition) -> [Self] {
         source.fields.flatMap { field -> [Self] in
-            guard !field.isList else { return [] }
+            if field.isList { return [.init(field: field, part: .value, kind: .presence)] }
             let kind: Kind
             switch field.type {
             case .text, .enumeration: kind = .text
@@ -133,7 +140,7 @@ nonisolated struct MetadataSearchField: Identifiable {
             case .decimal: kind = .decimal
             case .date, .localDateTime, .dateTime: kind = .date
             case .dimensions: return [.init(field: field, part: .width, kind: .integer), .init(field: field, part: .height, kind: .integer)]
-            case .boolean, .json: return []
+            case .boolean, .json: kind = .presence
             }
             return [.init(field: field, part: .value, kind: kind)]
         }
@@ -145,8 +152,15 @@ nonisolated struct MetadataSearchField: Identifiable {
     }
 
     func condition(in source: MetadataSourceDefinition) -> MetadataSearchCondition {
-        .init(sourceID: source.id, fieldID: field.id, part: part, label: "\(source.name) · \(label)",
-              comparison: kind == .text ? .contains : .equal)
+        if kind == .presence { return presenceCondition(in: source, comparison: .filled) }
+        return .init(sourceID: source.id, fieldID: field.id, part: part, label: "\(source.name) · \(label)",
+                     comparison: kind == .text ? .contains : .equal)
+    }
+
+    func presenceCondition(in source: MetadataSourceDefinition,
+                           comparison: MetadataSearchCondition.Comparison) -> MetadataSearchCondition {
+        .init(sourceID: source.id, fieldID: field.id, part: .value, label: "\(source.name) · \(field.name)",
+              comparison: comparison)
     }
 
     func condition(in source: MetadataSourceDefinition, comparison: MetadataSearchCondition.Comparison,
@@ -163,13 +177,7 @@ nonisolated struct MetadataSearchField: Identifiable {
     }
 }
 
-nonisolated struct MetadataSearch: Sendable {
-    struct Context: Sendable {
-        let sources: [MetadataSourceDefinition]
-        let helpers: String
-        var refresh = false
-    }
-
+nonisolated struct MetadataFieldPredicate: Sendable {
     private enum Operand: Sendable {
         case string(String), integer(Int64), decimal(Double)
 
@@ -187,6 +195,7 @@ nonisolated struct MetadataSearch: Sendable {
             case .date:
                 guard MetadataSearchDate.date(text) != nil, let value = Int64(text.replacingOccurrences(of: "-", with: "")) else { return nil }
                 self = .integer(value)
+            case .presence: return nil
             }
         }
 
@@ -225,32 +234,29 @@ nonisolated struct MetadataSearch: Sendable {
             case .equal: actual == expected
             case .atLeast, .recentDays: actual >= expected
             case .atMost: actual <= expected
-            case .contains: false
+            case .contains, .filled, .empty: false
             }
         }
     }
 
-    private struct Rule: Sendable {
-        let key: String
-        let part: MetadataSearchCondition.Part
-        let comparison: MetadataSearchCondition.Comparison
-        let operand: Operand
+    private enum Test: Sendable {
+        case presence(Bool)
+        case value(Operand, MetadataSearchCondition.Part, MetadataSearchCondition.Comparison)
+    }
 
-        func matches(_ fields: FileMetadataExtractor.Fields) -> Bool {
-            fields[key].map { operand.matches($0, part: part, comparison: comparison) } ?? false
+    private let key: String
+    private let test: Test
+
+    init?(_ condition: MetadataSearchCondition, source: MetadataSourceDefinition) {
+        guard source.id == condition.sourceID else { return nil }
+        if condition.comparison.isPresenceCheck {
+            guard condition.part == .value, let field = source.fields.first(where: { $0.id == condition.fieldID }) else { return nil }
+            key = field.key
+            test = .presence(condition.comparison == .filled)
+            return
         }
-    }
-
-    private let sources: [(source: MetadataSourceDefinition, rules: [Rule])]
-    private let context: Context
-    private let fileSystems: FileSystems
-
-    static func valid(_ condition: MetadataSearchCondition, sources: [MetadataSourceDefinition]) -> Bool {
-        rule(for: condition, sources: sources) != nil
-    }
-
-    private static func rule(for condition: MetadataSearchCondition, sources: [MetadataSourceDefinition]) -> Rule? {
-        guard let option = MetadataSearchField.option(for: condition, in: sources), option.comparisons.contains(condition.comparison) else { return nil }
+        guard let option = MetadataSearchField.option(for: condition, in: [source]),
+              option.comparisons.contains(condition.comparison) else { return nil }
         var text = condition.text
         if condition.comparison == .recentDays {
             let calendar = Calendar.current
@@ -259,13 +265,54 @@ nonisolated struct MetadataSearch: Sendable {
             text = MetadataSearchDate.string(from)
         }
         guard let operand = Operand(text, kind: option.kind) else { return nil }
-        return Rule(key: option.field.key, part: condition.part, comparison: condition.comparison, operand: operand)
+        key = option.field.key
+        test = .value(operand, condition.part, condition.comparison)
+    }
+
+    func matches(_ fields: FileMetadataExtractor.Fields) -> Bool {
+        let value = fields[key]
+        switch test {
+        case .presence(let wantsValue): return Self.isFilled(value?.value) == wantsValue
+        case .value(let operand, let part, let comparison):
+            return value.map { operand.matches($0, part: part, comparison: comparison) } ?? false
+        }
+    }
+
+    private static func isFilled(_ value: MetadataValue?) -> Bool {
+        switch value {
+        case nil, .null?: false
+        case .text(let text)?, .enumeration(let text)?:
+            !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        case .list(let values)?: !values.isEmpty
+        case .object(let values)?: !values.isEmpty
+        default: true
+        }
+    }
+}
+
+nonisolated struct MetadataSearch: Sendable {
+    struct Context: Sendable {
+        let sources: [MetadataSourceDefinition]
+        let helpers: String
+        var refresh = false
+    }
+
+    private let sources: [(source: MetadataSourceDefinition, rules: [MetadataFieldPredicate])]
+    private let context: Context
+    private let fileSystems: FileSystems
+
+    static func valid(_ condition: MetadataSearchCondition, sources: [MetadataSourceDefinition]) -> Bool {
+        predicate(for: condition, sources: sources) != nil
+    }
+
+    private static func predicate(for condition: MetadataSearchCondition, sources: [MetadataSourceDefinition]) -> MetadataFieldPredicate? {
+        sources.first { $0.id == condition.sourceID }.flatMap { MetadataFieldPredicate(condition, source: $0) }
     }
 
     init?(conditions: [MetadataSearchCondition], context: Context, fileSystems: FileSystems) {
-        var rulesBySource: [UUID: [Rule]] = [:]
+        var rulesBySource: [UUID: [MetadataFieldPredicate]] = [:]
         for condition in conditions {
-            guard let rule = Self.rule(for: condition, sources: context.sources) else { return nil }
+            guard let rule = Self.predicate(for: condition, sources: context.sources) else { return nil }
             rulesBySource[condition.sourceID, default: []].append(rule)
         }
         sources = context.sources.compactMap { source in rulesBySource[source.id].map { (source, $0) } }

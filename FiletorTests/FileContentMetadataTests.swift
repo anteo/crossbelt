@@ -872,6 +872,76 @@ struct FileContentMetadataTests {
         }
     }
 
+    @Test func metadataPresenceChecksDistinguishEmptyCollectionsFromFalseAndZero() throws {
+        var source = MetadataSourceDefinition()
+        source.fields = [.init(key: "value", name: "Value", type: .json)]
+        let field = try #require(MetadataSearchField.options(in: source).first)
+        let filled = try #require(MetadataFieldPredicate(field.presenceCondition(in: source, comparison: .filled), source: source))
+        let empty = try #require(MetadataFieldPredicate(field.presenceCondition(in: source, comparison: .empty), source: source))
+        let emptyValues: [MetadataValue] = [.null, .text(" \n"), .list([]), .object([:])]
+        let filledValues: [MetadataValue] = [.integer(0), .boolean(false), .text("0"), .list([.integer(0)])]
+        #expect(empty.matches([:]))
+        #expect(!filled.matches([:]))
+        for value in emptyValues {
+            let fields = ["value": FileMetadataValue("", value: value)]
+            #expect(empty.matches(fields))
+            #expect(!filled.matches(fields))
+        }
+        for value in filledValues {
+            let fields = ["value": FileMetadataValue("", value: value)]
+            #expect(filled.matches(fields))
+            #expect(!empty.matches(fields))
+        }
+    }
+
+    @Test @MainActor func metadataPresenceSearchPersistsAndDistinguishesReadFailures() async throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        for name in ["filled.txt", "blank.txt", "missing.txt", "failed.txt", "unsupported.pdf"] {
+            try Data().write(to: root.appending(path: name))
+        }
+        var source = MetadataSourceDefinition()
+        source.name = "Presence fixture"
+        source.extensions = "txt"
+        source.fields = [.init(key: "camera", name: "Camera")]
+        source.script = #"""
+        read_camera() {
+            case "${1:t}" in
+                filled.txt) filetor_meta_set camera IXUS ;;
+                blank.txt) filetor_meta_set camera '   ' ;;
+                failed.txt) return 7 ;;
+            esac
+            return 0
+        }
+        filetor_meta_each read_camera
+        """#
+        let suite = "FiletorTests.SearchPresence.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let sources = MetadataSourceStore(defaults: defaults)
+        sources.save(source)
+        let field = try #require(MetadataSearchField.options(in: source).first)
+        let pane = PaneModel(url: root, fileSystems: FileSystems(), metadataSources: sources,
+                             externalTools: ExternalToolStore(defaults: defaults), sortDefaults: defaults)
+        let hasCamera = field.presenceCondition(in: source, comparison: .filled)
+        let query = SavedSearch(folder: root.path, metadataConditions: [hasCamera])
+        #expect(query.using(.indexed).activeMetadataFilters == [hasCamera])
+        pane.applySearch(query)
+        try #require(await waitForPane { !pane.searching })
+        #expect(pane.visibleFiles().map(\.name) == ["filled.txt"])
+
+        let noCamera = field.presenceCondition(in: source, comparison: .empty)
+        let saved = SavedSearch(name: "No camera", folder: root.path, metadataConditions: [noCamera])
+        let shortcuts = ShortcutPreferences(defaults: defaults)
+        SavedSearchStore(defaults: defaults, shortcuts: shortcuts).save(saved)
+        let reopened = try #require(SavedSearchStore(defaults: defaults, shortcuts: shortcuts).item(saved.id))
+        #expect(reopened.activeMetadataFilters == [noCamera])
+        pane.showSaved(reopened)
+        try #require(await waitForPane { !pane.tagSearching })
+        #expect(pane.visibleFiles().map(\.name).sorted() == ["blank.txt", "missing.txt"])
+        #expect(pane.searchError == nil)
+    }
+
     private func cliRecords(_ output: String) throws -> [[String: Any]] {
         try output.split(separator: "\n").map {
             try #require(JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any])
