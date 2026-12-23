@@ -306,29 +306,34 @@ struct FileTableView: NSViewRepresentable {
             metadataTask = Task { [weak self] in
                 try? await Task.sleep(for: .milliseconds(50))
                 guard !Task.isCancelled else { return }
+                let visibleItemsByURL = Dictionary(viewport.items.map { ($0.url, $0) }, uniquingKeysWith: { first, _ in first })
                 await withTaskGroup(of: Void.self) { tasks in
                     for source in viewport.sources {
                         tasks.addTask { [weak self] in
-                            let values = await systems.fileMetadata(for: viewport.items, using: source,
-                                                                    helpers: viewport.helpers, priority: .visible)
-                            await self?.showMetadata(values, sourceID: source.id, viewport: viewport)
+                            let values = await systems.fileMetadataUpdates(for: viewport.items, using: source,
+                                                                          helpers: viewport.helpers, priority: .visible)
+                            for await update in values {
+                                guard !Task.isCancelled, let item = visibleItemsByURL[update.url] else { continue }
+                                await self?.showMetadata(update.fields, for: item, sourceID: source.id, viewport: viewport)
+                            }
                         }
                     }
                 }
             }
         }
 
-        private func showMetadata(_ fields: FileMetadataExtractor.Results, sourceID: UUID, viewport: MetadataViewport) {
+        private func showMetadata(_ fields: FileMetadataExtractor.Fields, for item: FileItem, sourceID: UUID,
+                                  viewport: MetadataViewport) {
             guard !Task.isCancelled, viewport.navigationGeneration == pane.navigationGeneration,
-                  metadataViewport == viewport else { return }
-            let values = viewport.items.compactMap { item in fields[item.url].map { (item, $0) } }
-            metadataValues[sourceID] = Dictionary(values, uniquingKeysWith: { first, _ in first })
-            updateMetadataCells(sourceID: sourceID)
+                  metadataViewport == viewport, let table,
+                  let row = visibleRows(in: table).first(where: { items[$0] == item }) else { return }
+            metadataValues[sourceID, default: [:]][item] = fields
+            updateMetadataCells(sourceID: sourceID, rows: row..<(row + 1))
         }
 
-        private func updateMetadataCells(sourceID: UUID? = nil) {
+        private func updateMetadataCells(sourceID: UUID? = nil, rows: Range<Int>? = nil) {
             guard let table else { return }
-            let rows = visibleRows(in: table)
+            let rows = rows ?? visibleRows(in: table)
             for (index, column) in table.tableColumns.enumerated() {
                 guard !column.isHidden, let info = metadataColumns[column.identifier.rawValue],
                       sourceID == nil || sourceID == info.sourceID else { continue }

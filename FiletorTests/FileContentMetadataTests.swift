@@ -336,6 +336,51 @@ struct FileContentMetadataTests {
         #expect(results[audio.url]?["duration"]?.value == duration?.value)
     }
 
+    @Test func metadataCLIStreamReachesTheCacheBeforeTheScriptFinishes() async throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let photo = root.appending(path: "Photo.jpg")
+        let audio = root.appending(path: "Track.mp3")
+        try FileManager.default.copyItem(at: fixture("metadata-photo", "jpg"), to: photo)
+        try FileManager.default.copyItem(at: fixture("metadata-tagged", "mp3"), to: audio)
+        var source = MetadataSourceDefinition()
+        source.name = "Streaming CLI fixture"
+        source.extensions = "jpg, mp3"
+        source.fields = [.init(key: "cameraModel", name: "Camera"), .init(key: "artist", name: "Artist")]
+        source.script = #"""
+        set_gate() { gate="${1:h}/resume"; }
+        filetor_meta_each set_gate >/dev/null
+        print -r -- started >> "${gate:h}/launches"
+        filetor_cli metadata --stdin --fields cameraModel,artist | while IFS= read -r line; do
+            print -r -- "$line"
+            for attempt in {1..200}; do
+                [[ -f "$gate" ]] && break
+                /bin/sleep 0.02
+            done
+            [[ -f "$gate" ]] || exit 1
+        done
+        """#
+        let systems = FileSystems()
+        let photoItem = try await systems.item(at: photo)
+        let audioItem = try await systems.item(at: audio)
+        let stream = await systems.fileMetadataUpdates(for: [photoItem, audioItem], using: source,
+                                                       helpers: "", priority: .visible)
+        var updates = stream.makeAsyncIterator()
+        let first = try #require(await updates.next())
+        #expect(first.url == photoItem.url)
+        #expect(first.fields["cameraModel"]?.value == .text("Test A"))
+
+        let cached = await systems.fileMetadata(for: [photoItem], using: source, helpers: "")
+        #expect(cached[photoItem.url] == first.fields)
+        let launches = try String(contentsOf: root.appending(path: "launches"), encoding: .utf8)
+        #expect(launches == "started\n")
+        try Data().write(to: root.appending(path: "resume"))
+        let second = try #require(await updates.next())
+        #expect(second.url == audioItem.url)
+        #expect(second.fields["artist"]?.value == .text("Test artist"))
+        #expect(await updates.next() == nil)
+    }
+
     @Test @MainActor func mediaSourceMigrationPreservesColumnsAndExistingSources() async throws {
         let suite = "FiletorTests.MetadataMigration.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))

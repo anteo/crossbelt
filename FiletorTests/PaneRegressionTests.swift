@@ -484,6 +484,77 @@ private final class PaneBackgroundRows: NSObject, NSTableViewDataSource, NSTable
     ) == nil)
 }
 
+@Test @MainActor func fileTableShowsMetadataAsItArrivesAndIgnoresItAfterNavigation() async throws {
+    let root = try temporaryDirectory()
+    let resume = root.appending(path: "resume")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let destination = root.appending(path: "destination", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: false)
+    let app = AppModel()
+    let pane = app.active
+    pane.navigate(to: root)
+    var items: [FileItem] = []
+    for name in ["first.txt", "second.txt"] {
+        let url = root.appending(path: name)
+        try Data().write(to: url)
+        items.append(try await pane.fileSystems.item(at: url))
+    }
+    var source = MetadataSourceDefinition()
+    source.name = "Streaming test source"
+    source.extensions = "txt"
+    let field = MetadataSourceDefinition.Field(key: "label", name: "Label")
+    source.fields = [field]
+    source.script = #"""
+    extract() {
+        if [[ "${1:t}" == second.txt ]]; then
+            for attempt in {1..250}; do
+                [[ -f "${1:h}/resume" ]] && break
+                /bin/sleep 0.02
+            done
+            [[ -f "${1:h}/resume" ]] || return 1
+        fi
+        filetor_meta_set label "${1:t:r} ready"
+    }
+    filetor_meta_each extract
+    """#
+    let view = FileTableView(pane: pane, app: app, navigationGeneration: pane.navigationGeneration,
+                             fileMetadataRevision: pane.fileMetadataRevision, metadataSources: [source], scriptHelpers: "",
+                             items: items, selection: [], renameRequest: nil, folderToReveal: nil,
+                             selectionColor: nil, sortOrder: pane.sortOrder, nameLeadingInset: 0, scale: 1,
+                             striped: false, compact: false, iconSize: 17, showExtensions: true,
+                             previews: false, themed: false, tint: FolderTint("multi"), loading: [])
+    let coordinator = view.makeCoordinator()
+    coordinator.items = items
+    let frame = NSRect(x: 0, y: 0, width: 400, height: 180)
+    let table = PaneTableView(frame: frame)
+    coordinator.table = table
+    table.dataSource = coordinator
+    table.delegate = coordinator
+    coordinator.updateMetadataColumns(in: table)
+    let window = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = table.makePaneScrollView()
+    defer {
+        coordinator.cancelMetadata()
+        window.close()
+    }
+    table.reloadData()
+    window.contentView?.layoutSubtreeIfNeeded()
+    let first = try #require(table.view(atColumn: 0, row: 0, makeIfNecessary: true) as? NSTableCellView)
+    let second = try #require(table.view(atColumn: 0, row: 1, makeIfNecessary: true) as? NSTableCellView)
+    coordinator.updateVisibleMetadata()
+    try #require(try await waitForPane { first.textField?.stringValue == "first ready" })
+    #expect(second.textField?.stringValue == "—")
+
+    // Let the old request complete before SwiftUI replaces the visible rows.
+    pane.navigate(to: destination)
+    try Data().write(to: resume)
+    let results = await pane.fileSystems.fileMetadata(for: items, using: source, helpers: "")
+    #expect(results[items[1].url]?["label"]?.display == "second ready")
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(second.textField?.stringValue == "—")
+}
+
 @Test @MainActor func folderLinkIconReusesTheDestinationUntilTheLinkChanges() async throws {
     let root = try temporaryDirectory()
     let fm = FileManager.default
