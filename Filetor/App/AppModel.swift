@@ -446,13 +446,52 @@ final class AppModel {
     private static weak var sessionOwner: AppModel?
     @ObservationIgnored private var sessionRestore = SessionRestore.finished
 
+    nonisolated struct RestoredFolderTab: Sendable {
+        let index: Int
+        let url: URL
+        let columns: [URL]
+        let activeColumn: Int?
+
+        init?(index: Int, path: String, columnPaths: [String], activeColumn: Int?) {
+            func folder(at path: String) -> URL? {
+                var isDirectory: ObjCBool = false
+                guard path.hasPrefix("/"), FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory),
+                      isDirectory.boolValue else { return nil }
+                return URL(fileURLWithPath: path, isDirectory: true)
+            }
+            guard let url = folder(at: path) else { return nil }
+            self.index = index
+            self.url = url
+            var columns: [URL] = []
+            for path in columnPaths {
+                guard let child = folder(at: path) else { break }
+                let parent = (columns.last ?? url).resolvingSymlinksInPath()
+                let childParent = child.deletingLastPathComponent().resolvingSymlinksInPath()
+                guard FileReference(parent).sameLocation(as: childParent) else { break }
+                columns.append(child)
+            }
+            self.columns = columns
+            let column = activeColumn ?? (columns.isEmpty ? -1 : columns.count)
+            self.activeColumn = column >= 0 ? min(column, columns.count) : nil
+        }
+    }
+
     /// Saves the open folders and tabs of both panes (restored on next launch).
     func saveSession() {
         // With several windows, one of them owns the saved session (the first one, or whichever saves after it was closed).
         if Self.sessionOwner == nil { Self.sessionOwner = self }
         guard Self.sessionOwner === self, sessionRestore == .finished else { return }
+        let columnViews = groups.map { group in
+            group.tabs.map { pane -> (paths: [String], active: Int) in
+                guard pane.currentURL.isFileURL, pane.isFolderLocation,
+                      pane.fileContent == .folder, pane.viewMode == 2 else { return ([], -1) }
+                return (pane.columns.chain.map(\.path), pane.columns.activeColumn)
+            }
+        }
         let data: [String: Any] = [
             "tabs": groups.map { $0.tabs.map { $0.currentURL.isFileURL ? $0.currentURL.path : NSHomeDirectory() } },
+            "columns": columnViews.map { $0.map { $0.paths } },
+            "activeColumns": columnViews.map { $0.map { $0.active } },
             "selected": groups.map(\.selected),
             "active": activeIndex
         ]
@@ -469,31 +508,38 @@ final class AppModel {
               let tabs = data["tabs"] as? [[String]],
               tabs.count == groups.count else { return }
         let selected = data["selected"] as? [Int] ?? []
+        let columns = data["columns"] as? [[[String]]] ?? []
+        let activeColumns = data["activeColumns"] as? [[Int]] ?? []
         let initialActiveIndex = activeIndex
         let initialSessions = groups.map { group in
             (tabs: group.tabs.map(\.id), url: group.current.currentURL)
         }
         let restored = await Task.detached(priority: .userInitiated) {
-            tabs.map { paths in
-                paths.compactMap { path -> URL? in
-                    var isDirectory: ObjCBool = false
-                    guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory),
-                          isDirectory.boolValue else { return nil }
-                    return URL(fileURLWithPath: path, isDirectory: true)
+            tabs.enumerated().map { groupIndex, paths in
+                let chains = columns.indices.contains(groupIndex) ? columns[groupIndex] : []
+                let active = activeColumns.indices.contains(groupIndex) ? activeColumns[groupIndex] : []
+                return paths.enumerated().compactMap { index, path in
+                    RestoredFolderTab(index: index, path: path,
+                                      columnPaths: chains.indices.contains(index) ? chains[index] : [],
+                                      activeColumn: active.indices.contains(index) ? active[index] : nil)
                 }
             }
         }.value
         guard !Task.isCancelled else { return }
 
-        for (i, urls) in restored.enumerated() {
+        for (i, tabs) in restored.enumerated() {
             let group = groups[i]
             let initial = initialSessions[i]
-            guard !urls.isEmpty, group.tabs.map(\.id) == initial.tabs,
+            guard !tabs.isEmpty, group.tabs.map(\.id) == initial.tabs,
                   group.current.currentURL == initial.url, group.current.isFolderLocation,
                   group.current.tagFilter == nil else { continue }
-            group.tabs = urls.map { PaneModel(url: $0, fileSystems: fileSystems) }
+            group.tabs = tabs.map { tab in
+                let pane = PaneModel(url: tab.url, fileSystems: fileSystems)
+                if let column = tab.activeColumn { pane.restoreColumnView(folders: tab.columns, activeColumn: column) }
+                return pane
+            }
             let sel = i < selected.count ? selected[i] : 0
-            group.selected = min(max(sel, 0), urls.count - 1)
+            group.selected = tabs.firstIndex { $0.index >= sel } ?? (tabs.count - 1)
         }
         if dual, activeIndex == initialActiveIndex, let a = data["active"] as? Int,
            groups.indices.contains(a), a != activeIndex {

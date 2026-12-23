@@ -104,6 +104,13 @@ final class PaneModel: Identifiable {
         folderSort = saved.sort
     }
 
+    func restoreColumnView(folders: [URL], activeColumn: Int) {
+        applyingFolderView = true
+        defer { applyingFolderView = false }
+        viewMode = 2
+        columns.restore(folders: folders, activeColumn: activeColumn)
+    }
+
     private var resultSort: SearchSort? {
         if savedSearchID != nil { return savedSearchSort }
         return tagFilter == nil && !currentSearch.isEmpty ? searchCriteria.sort : nil

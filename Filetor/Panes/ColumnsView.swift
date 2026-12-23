@@ -239,6 +239,13 @@ final class FileColumnState {
         selectionCursor.reset()
     }
 
+    func restore(folders: [URL], activeColumn: Int) {
+        reset()
+        chain = folders
+        picked = Dictionary(uniqueKeysWithValues: folders.enumerated().map { ($0.offset, $0.element) })
+        self.activeColumn = min(max(0, activeColumn), folders.count)
+    }
+
     func roots(at root: URL) -> [URL] { [root] + chain }
 
     func directory(at root: URL) -> URL {
@@ -284,8 +291,17 @@ final class FileColumnState {
 
     /// Only a successful read of the parent can confirm that a folder in the open path disappeared.
     func reconcileBranch(in directory: URL, items: [FileItem], pane: PaneModel) {
-        guard let parent = roots(at: pane.currentURL).firstIndex(of: directory), chain.indices.contains(parent),
-              !items.contains(where: { $0.isDirectory && $0.url == chain[parent] }) else { return }
+        guard let parent = roots(at: pane.currentURL).firstIndex(of: directory), chain.indices.contains(parent) else { return }
+        let opened = chain[parent]
+        let reference = FileReference(opened)
+        if let item = items.first(where: { $0.isDirectory && reference.sameLocation(as: $0.url) }) {
+            if item.url != opened {
+                chain[parent] = item.url
+                picked[parent] = item.url
+                listings = listings.filter { $0.key.url != opened }
+            }
+            return
+        }
         trimBranch(after: parent)
         picked[parent] = nil
         if activeColumn > parent {

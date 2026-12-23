@@ -47,6 +47,37 @@ func waitForPane(_ condition: () -> Bool) async throws -> Bool {
     #expect(reopened.currentSort == firstSort)
 }
 
+@Test @MainActor func restoredFolderTabKeepsValidColumnPathsAndClampsTheActiveColumn() async throws {
+    let root = try temporaryDirectory().resolvingSymlinksInPath()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let child = root.appending(path: "First", directoryHint: .isDirectory)
+    let grandchild = child.appending(path: "Second", directoryHint: .isDirectory)
+    let sibling = root.appending(path: "Sibling", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: grandchild, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: sibling, withIntermediateDirectories: false)
+    let saved = try #require(AppModel.RestoredFolderTab(index: 1, path: root.path,
+                                                       columnPaths: [child.path, grandchild.path, sibling.path], activeColumn: 3))
+    #expect(saved.columns == [child, grandchild])
+    let activeColumn = try #require(saved.activeColumn)
+    #expect(activeColumn == 2)
+
+    let suite = "FiletorTests.ColumnView.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let systems = FileSystems()
+    let pane = PaneModel(url: saved.url, fileSystems: systems, sortDefaults: defaults)
+    pane.restoreColumnView(folders: saved.columns, activeColumn: activeColumn)
+    try #require(await waitForPane { !pane.isAwaitingFolder })
+    #expect(pane.viewMode == 2)
+    let listedChild = try #require(pane.items.first { $0.name == "First" }?.url)
+    #expect(pane.columns.picked[0] == listedChild)
+    let listing = try #require(try await systems.list(listedChild, hidden: false))
+    pane.columns.applyListing(listing, for: .init(url: listedChild, showHidden: false), in: pane)
+    let listedGrandchild = try #require(listing.items.first { $0.name == "Second" }?.url)
+    #expect(pane.columns.picked[1] == listedGrandchild)
+    #expect(pane.browsingDirectory == listedGrandchild)
+}
+
 @Test @MainActor func paneRecognizesDedicatedAndFnNavigationKeys() throws {
     let keys: [(character: Int, dedicated: UInt16, arrow: UInt16, key: PaneNavigationKey)] = [
         (NSHomeFunctionKey, 115, 123, .home),
