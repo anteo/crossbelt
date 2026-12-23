@@ -27,8 +27,10 @@ struct SidebarView: View {
         collapsedRaw = set.joined(separator: ",")
     }
 
-    @AppStorage("sidebarOrder") private var orderRaw = "Favorites,Locations,Searches,Tags"
+    @AppStorage("sidebarOrder") private var orderRaw = "Favorites,Folders,Locations,Searches,Tags"
     @AppStorage("hiddenSidebarSections") private var hiddenRaw = ""
+    @AppStorage(SidebarFolderTree.visibilityKey) private var showFolderTree = false
+    @State private var folderTree = SidebarFolderTree()
     @State private var draggingSection: String?
     /// Order while dragging; a plain @State so moves animate (the saved order follows).
     @State private var liveOrder: [String]?
@@ -37,10 +39,11 @@ struct SidebarView: View {
     @State private var sidebarFrame: CGRect = .zero
 
     /// Sections that can be dragged; Locations holds Cloud, Disks and Network.
-    private static let allSections = ["Favorites", "Locations", "Searches", "Tags"]
+    private static let allSections = ["Favorites", "Folders", "Locations", "Searches", "Tags"]
     /// Entry types that can be shown or hidden from the sidebar's context menu.
     private static let hideable: [(id: String, title: String)] = [
-        ("Favorites", L10n.text("Favorites")), ("Cloud", L10n.text("Cloud Storage")), ("Disks", L10n.text("Disks")),
+        ("Favorites", L10n.text("Favorites")), ("Folders", L10n.text("Folders")),
+        ("Cloud", L10n.text("Cloud Storage")), ("Disks", L10n.text("Disks")),
         ("Network", L10n.text("Network")), ("Connections", L10n.text("Connections")), ("Searches", L10n.text("Searches")), ("Tags", L10n.text("Tags")),
         (AppModel.dropStackSection, L10n.text("Drop Stack"))]
     private var locationsVisible: Bool {
@@ -56,7 +59,7 @@ struct SidebarView: View {
     /// Right-click anywhere in the sidebar: tick the sections to show.
     @ViewBuilder private var sectionsMenu: some View {
         ForEach(Self.hideable, id: \.id) { item in
-            Toggle(item.title, isOn: Binding(
+            Toggle(item.title, isOn: item.id == "Folders" ? $showFolderTree : Binding(
                 get: { !hiddenSections.contains(item.id) },
                 set: { setHidden(item.id, !$0) }))
         }
@@ -65,12 +68,16 @@ struct SidebarView: View {
         Button(command.title) { command.perform(in: CommandContext(app: app)) }
     }
 
-    /// Saved section order; unknown names are dropped and missing ones appended.
+    /// Saved section order, placing the new folder tree below Favorites if it has no saved position.
     private var order: [String] {
         if let liveOrder { return liveOrder }
         var out: [String] = []
         for t in orderRaw.split(separator: ",").map(String.init) where Self.allSections.contains(t) && !out.contains(t) { out.append(t) }
         for t in Self.allSections where !out.contains(t) { out.append(t) }
+        if !orderRaw.split(separator: ",").contains("Folders"), let index = out.firstIndex(of: "Favorites") {
+            out.removeAll { $0 == "Folders" }
+            out.insert("Folders", at: index + 1)
+        }
         return out
     }
 
@@ -132,6 +139,11 @@ struct SidebarView: View {
 
     @ViewBuilder private func sectionView(_ title: String) -> some View {
         switch title {
+        case "Folders":
+            if showFolderTree {
+                foldersSection
+                    .onDrop(of: [.text], delegate: sectionDelegate("Folders"))
+            }
         case "Locations":
             if locationsVisible {
                 locationsSection
@@ -153,6 +165,78 @@ struct SidebarView: View {
                     .onDrop(of: [.text, .fileURL], delegate: sectionDelegate("Favorites", urls: true))
             }
         }
+    }
+
+    private var foldersSection: some View {
+        VStack(alignment: .leading, spacing: 2 * s) {
+            sectionHeader("Folders")
+            if !isCollapsed("Folders") {
+                let pane = app.active
+                let showHidden = pane.showHidden
+                let directory = pane.isFolderLocation && pane.fileContent == .folder && folderTree.contains(pane.currentURL)
+                    ? pane.currentURL : nil
+                VStack(alignment: .leading, spacing: 2 * s) {
+                    ForEach(folderTree.rows(showHidden: showHidden)) { row in
+                        folderRow(row, selected: directory.map { FileReference(row.url).sameLocation(as: $0) } ?? false)
+                            .task(id: row.needsListing ? showHidden : nil) {
+                                guard row.needsListing else { return }
+                                await folderTree.loadChildren(of: row.url, showHidden: showHidden, fileSystems: app.fileSystems)
+                            }
+                    }
+                }
+                .onChange(of: directory, initial: true) { _, directory in
+                    if let directory { folderTree.reveal(directory, showHidden: showHidden) }
+                }
+                .onChange(of: directory == nil ? nil : pane.sidebarFolderSnapshot, initial: true) { _, snapshot in
+                    if let snapshot { folderTree.apply(snapshot) }
+                }
+            }
+        }
+    }
+
+    private func folderRow(_ row: SidebarFolderTree.Row, selected: Bool) -> some View {
+        let name = row.url.lastPathComponent
+        let expansionLabel = L10n.format(row.isExpanded ? "Collapse %@" : "Expand %@", name)
+        let command = CommandCatalog.folder(row.url, title: name)
+        return HStack(spacing: 6 * s) {
+            if row.isExpandable {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.15)) { folderTree.toggle(row.url) }
+                } label: {
+                    Image(systemName: row.isExpanded ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 9 * s, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 14 * s, height: 18 * s)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(expansionLabel)
+                .help(expansionLabel)
+            } else {
+                Color.clear.frame(width: 14 * s, height: 18 * s)
+                    .accessibilityHidden(true)
+            }
+            Button { command.perform(in: CommandContext(app: app)) } label: {
+                HStack(spacing: 8 * s) {
+                    Image(systemName: row.depth == 0 ? "house" : "folder")
+                        .font(.system(size: 12.5 * s))
+                        .foregroundStyle(Color.filetor)
+                        .frame(width: 20 * s)
+                    Text(name)
+                        .font(.system(size: 13 * s))
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                }
+                .padding(.vertical, 4 * s)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            .help(row.url.path)
+        }
+        .padding(.leading, 8 + CGFloat(row.depth) * 12 * s)
+        .padding(.trailing, 8)
+        .background(RoundedRectangle(cornerRadius: 7).fill(selected ? Color.primary.opacity(0.09) : Color.clear))
     }
 
     /// One row of the Locations section: a cloud provider, a disk or Network.

@@ -18,6 +18,10 @@ final class PaneModel: Identifiable {
     @ObservationIgnored private var pathRootCandidate: URL?
     @ObservationIgnored private var pathRootTask: Task<Void, Never>?
     var items: [FileItem] { folder.items }
+    var sidebarFolderSnapshot: SidebarFolderTree.Snapshot? {
+        guard folder.signature != nil, !readingRoot else { return nil }
+        return SidebarFolderTree.Snapshot(directory: currentURL, showHidden: showHidden, items: folder.items)
+    }
     var errorMessage: String? { folder.error }
     var isAwaitingFolder: Bool { folder.signature == nil && folder.error == nil }
     var isOpening: Bool { isAwaitingFolder && folder.showsProgress }

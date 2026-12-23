@@ -13,6 +13,68 @@ func waitForPane(_ condition: () -> Bool) async throws -> Bool {
     return true
 }
 
+@Test @MainActor func sidebarFolderTreeRestoresExpandedBranchesAndRevealsNavigation() async throws {
+    let suite = "FiletorTests.SidebarFolders.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let root = try temporaryDirectory().standardizedFileURL
+    defer { try? FileManager.default.removeItem(at: root) }
+    let branch = root.appending(path: "Branch", directoryHint: .isDirectory)
+    let leaf = branch.appending(path: "Leaf", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: leaf, withIntermediateDirectories: true)
+    let systems = FileSystems()
+    let tree = SidebarFolderTree(root: root, defaults: defaults)
+    try #require(tree.rows(showHidden: false).first?.isExpanded == true)
+
+    tree.reveal(leaf, showHidden: false)
+    let restored = SidebarFolderTree(root: root, defaults: defaults)
+    await restored.loadChildren(of: root, showHidden: false, fileSystems: systems)
+    try #require(restored.rows(showHidden: false).first { $0.url == branch }?.isExpanded == true)
+    await restored.loadChildren(of: branch, showHidden: false, fileSystems: systems)
+    #expect(restored.rows(showHidden: false).map(\.url) == [root, branch, leaf])
+    #expect(restored.rows(showHidden: false).map(\.depth) == [0, 1, 2])
+    #expect(!restored.contains(URL(fileURLWithPath: root.path + "-other", isDirectory: true)))
+
+    let pane = PaneModel(url: root, fileSystems: systems, sortDefaults: defaults)
+    pane.showHidden = false
+    pane.navigate(to: leaf)
+    try #require(await waitForPane { pane.sidebarFolderSnapshot != nil })
+    let snapshot = try #require(pane.sidebarFolderSnapshot)
+    restored.apply(snapshot)
+    #expect(restored.rows(showHidden: false).first { $0.url == leaf }?.isExpandable == false)
+    restored.toggle(branch)
+    #expect(restored.rows(showHidden: false).map(\.url) == [root, branch])
+
+    let another = root.appending(path: "Another", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: another, withIntermediateDirectories: false)
+    restored.reveal(another, showHidden: false)
+    #expect(restored.rows(showHidden: false).first?.needsListing == true)
+    await restored.loadChildren(of: root, showHidden: false, fileSystems: systems)
+    #expect(restored.rows(showHidden: false).map(\.url) == [root, another, branch])
+}
+
+@Test @MainActor func sidebarFolderTreeUsesTheHiddenFileSettingAndOnlyListsFolders() async throws {
+    let suite = "FiletorTests.SidebarHiddenFolders.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let root = try temporaryDirectory().standardizedFileURL
+    defer { try? FileManager.default.removeItem(at: root) }
+    let visible = root.appending(path: "Visible", directoryHint: .isDirectory)
+    let hidden = root.appending(path: ".Hidden", directoryHint: .isDirectory)
+    for folder in [visible, hidden] {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+    }
+    try Data().write(to: root.appending(path: "File.txt"))
+    let tree = SidebarFolderTree(root: root, defaults: defaults)
+    let systems = FileSystems()
+
+    await tree.loadChildren(of: root, showHidden: false, fileSystems: systems)
+    #expect(tree.rows(showHidden: false).map(\.url) == [root, visible])
+    await tree.loadChildren(of: root, showHidden: true, fileSystems: systems)
+    #expect(Set(tree.rows(showHidden: true).map(\.url)) == [root, hidden, visible])
+    #expect(tree.rows(showHidden: false).map(\.url) == [root, visible])
+}
+
 @Test @MainActor func paneRestoresTheViewAndSortOfEachLocalFolder() throws {
     let suite = "FiletorTests.FolderView.\(UUID().uuidString)"
     let defaults = try #require(UserDefaults(suiteName: suite))
