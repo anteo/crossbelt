@@ -17,6 +17,7 @@ struct FileTableView: NSViewRepresentable {
     let iconSize: CGFloat
     let showExtensions: Bool
     let truncateMiddle: Bool
+    let dateStyle: Int
     let previews: Bool
     let themed: Bool
     let tint: Int
@@ -107,7 +108,7 @@ struct FileTableView: NSViewRepresentable {
         c.parent = self
         guard let table = c.table else { return }
 
-        let settings = [scale, striped ? 1 : 0, compact ? 1 : 0, iconSize, showExtensions ? 1 : 0, previews ? 1 : 0, themed ? 1 : 0, CGFloat(tint), truncateMiddle ? 1 : 0]
+        let settings = [scale, striped ? 1 : 0, compact ? 1 : 0, iconSize, showExtensions ? 1 : 0, previews ? 1 : 0, themed ? 1 : 0, CGFloat(tint), truncateMiddle ? 1 : 0, CGFloat(dateStyle)]
         let settingsChanged = settings != c.lastSettings
         let itemsChanged = items != c.items
         c.lastSettings = settings
@@ -585,13 +586,7 @@ struct FileTableView: NSViewRepresentable {
             ])
         }
 
-        private static func dateString(_ d: Date) -> String {
-            let cal = Calendar.current
-            let time = d.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute())
-            if cal.isDateInToday(d) { return "Today, " + time }
-            if cal.isDateInYesterday(d) { return "Yesterday, " + time }
-            return d.formatted(.dateTime.day().month(.abbreviated).year())
-        }
+        private static func dateString(_ d: Date) -> String { DateDisplay.list(d) }
 
         func tableViewSelectionDidChange(_ notification: Notification) {
             guard !syncing, let table else { return }

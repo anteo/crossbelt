@@ -30,6 +30,10 @@ struct SettingsSheet: View {
     @AppStorage("listIconSize") private var listIconSize = 17.0
     @AppStorage("showExtensions") private var showExtensions = true
     @AppStorage("truncateMiddle") private var truncateMiddle = true
+    @AppStorage("dateFormat") private var dateFormat = 0
+    @AppStorage("timeFormat") private var timeFormat = 0
+    @AppStorage("dateWithTime") private var dateWithTime = false
+    @AppStorage("relativeDates") private var relativeDates = true
     @AppStorage("returnOpens") private var returnOpens = false
     @AppStorage("deleteKeyTrashes") private var deleteKeyTrashes = false
     @AppStorage("iconPreviews") private var iconPreviews = false
@@ -423,6 +427,16 @@ struct SettingsSheet: View {
                 switchRow("Show file extensions", isOn: $showExtensions)
                 switchRow("Show icon previews", isOn: $iconPreviews, last: true)
             }
+            group("Dates") {
+                row("Date format", "Example: \(DateDisplay.example(format: dateFormat))") {
+                    SegmentedChoice(options: ["Abbreviated", "Numeric", "ISO"], selection: $dateFormat, scale: s)
+                }
+                row("Time format", "Follows the region set in macOS") {
+                    SegmentedChoice(options: ["System", "24-hour", "12-hour"], selection: $timeFormat, scale: s)
+                }
+                switchRow("Show time with every date", isOn: $dateWithTime)
+                switchRow("Use Today and Yesterday", isOn: $relativeDates, last: true)
+            }
             group("File names") {
                 row("Shorten long names", last: true) {
                     SegmentedChoice(options: ["At the end", "In the middle"],
@@ -566,6 +580,9 @@ struct SettingsSheet: View {
         case .about:
             group {
                 row(aboutLine, last: false) { EmptyView() }
+                row("davidpraznik.com/filetor") {
+                    Link("Open", destination: URL(string: "https://davidpraznik.com/filetor/")!)
+                }
                 row("github.com/\(UpdateChecker.repo)") {
                     Link("Open", destination: URL(string: "https://github.com/\(UpdateChecker.repo)")!)
                 }
@@ -577,7 +594,10 @@ struct SettingsSheet: View {
     }
 
     var body: some View {
-        let maxHeight = (NSScreen.main?.visibleFrame.height ?? 800) - 90
+        // Three quarters of the usable screen height, never less than 500 or more than 720 pt, and always clear of the Dock and menu bar.
+        let visible = NSScreen.main?.visibleFrame.height ?? 800
+        let maxHeight = visible - 90
+        let wanted = min(max(500, visible * 0.75), 720)
         HStack(spacing: 0) {
             sidebar
             VStack(alignment: .leading, spacing: 16 * s) {
@@ -591,7 +611,7 @@ struct SettingsSheet: View {
             .padding(26)
             .frame(width: 520 * s)
         }
-        .frame(height: min(500 * s, maxHeight))
+        .frame(height: min(wanted * s, maxHeight))
         .overlay {
             if let editing = commandEditor {
                 CommandEditor(command: editing,
