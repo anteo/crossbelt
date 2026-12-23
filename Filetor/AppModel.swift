@@ -13,6 +13,13 @@ struct UndoStep {
     let redo: () -> String?
 }
 
+/// Runs an undo or redo closure off the main thread. These closures only touch the file system and their own captured state.
+nonisolated final class StepRunner: @unchecked Sendable {
+    private let body: () -> String?
+    init(_ body: @escaping () -> String?) { self.body = body }
+    func run() -> String? { body() }
+}
+
 @Observable
 final class PaneGroup {
     var tabs: [PaneModel] = [PaneModel()]
@@ -154,9 +161,8 @@ final class AppModel {
             NSApp.sendAction(Selector(("undo:")), to: nil, from: nil)
             return
         }
-        guard let step = undoSteps.popLast() else { NSSound.beep(); return }
-        if let error = step.undo() { alert = error } else { redoSteps.append(step) }
-        refresh()
+        guard !stepRunning, let step = undoSteps.popLast() else { NSSound.beep(); return }
+        runStep(title: "Undoing " + step.title, step.undo) { self.redoSteps.append(step) }
     }
 
     /// ⇧⌘Z.
@@ -165,9 +171,31 @@ final class AppModel {
             NSApp.sendAction(Selector(("redo:")), to: nil, from: nil)
             return
         }
-        guard let step = redoSteps.popLast() else { NSSound.beep(); return }
-        if let error = step.redo() { alert = error } else { undoSteps.append(step) }
-        refresh()
+        guard !stepRunning, let step = redoSteps.popLast() else { NSSound.beep(); return }
+        runStep(title: "Redoing " + step.title, step.redo) { self.undoSteps.append(step) }
+    }
+
+    /// True while an undo or redo is running, so a second one cannot start before it ends.
+    @ObservationIgnored private var stepRunning = false
+
+    /// Runs an undo or redo off the main thread (on a network disk moving to the Trash can take a while and showed the spinning wheel).
+    /// The toolbar progress ring only shows up when it takes longer than a moment, so quick steps cause no flicker.
+    private func runStep(title: String, _ body: @escaping () -> String?, onSuccess: @escaping () -> Void) {
+        stepRunning = true
+        let job = TransferJob(title: title)
+        let runner = StepRunner(body)
+        Task {
+            let shower = Task {
+                try? await Task.sleep(for: .milliseconds(400))
+                if !Task.isCancelled { transfers.jobs.append(job) }
+            }
+            let error = await Task.detached(priority: .userInitiated) { runner.run() }.value
+            shower.cancel()
+            transfers.jobs.removeAll { $0.id == job.id }
+            stepRunning = false
+            if let error { alert = error } else { onSuccess() }
+            refreshInBackground()
+        }
     }
 
     init() {

@@ -300,11 +300,7 @@ extension AppModel {
                 }
                 let before = result.before
                 let after = result.after
-                self.pushUndo("Tags", undo: { restore(before) }, redo: { [weak self] in
-                    let error = restore(after)
-                    self?.reloadPanesKeepingSelection()
-                    return error
-                })
+                self.pushUndo("Tags", undo: { restore(before) }, redo: { restore(after) })
             }
             // Update the lists in place instead of re-reading the folders (slow on cloud drives).
             for g in self.groups { for tab in g.tabs { tab.applyTagChanges(result.after) } }

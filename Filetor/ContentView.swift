@@ -115,6 +115,14 @@ struct ContentView: View {
         }
         .onChange(of: appearance) { _, v in Self.applyAppearance(v) }
         .onChange(of: app.transfers.jobs.isEmpty) { _, empty in if empty { app.showTransfers = false } }
+        // A new job that is still running after a moment opens the transfers window, so a long action never goes unnoticed.
+        .onChange(of: app.transfers.jobs.count) { old, new in
+            guard new > old, let id = app.transfers.jobs.last?.id else { return }
+            Task {
+                try? await Task.sleep(for: .milliseconds(400))
+                if app.transfers.jobs.contains(where: { $0.id == id }) { app.showTransfers = true }
+            }
+        }
         .tint(SettingsSheet.accents[min(max(accent, 0), SettingsSheet.accents.count - 1)])
         .navigationTitle(pane.title)
         .toolbar(removing: .sidebarToggle)
