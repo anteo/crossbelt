@@ -805,9 +805,33 @@ struct FileTableView: NSViewRepresentable {
                 return
             }
             let urls = Set(table.selectedRowIndexes.compactMap { $0 < items.count ? items[$0].url : nil })
-            menu.addItem(item("Open") { [weak self] in self?.parent.pane.open(urls) })
             let apps = parent.app.openApps(for: urls)
-            if !apps.isEmpty, MenuCommand.openWith.isOn {
+            for id in MenuLayout.load() { addEntry(id, to: menu, urls: urls, apps: apps) }
+            tidySeparators(menu)
+        }
+
+        /// Adds one row of the menu layout. A command that does not apply to the selection adds nothing.
+        private func addEntry(_ id: String, to menu: NSMenu, urls: Set<URL>, apps: [URL]) {
+            if id.hasPrefix("s:") { menu.addItem(.separator()); return }
+            if id.hasPrefix("u:") { addCustomItem(id, to: menu, urls: urls, apps: apps); return }
+            if id.hasPrefix("f:") {
+                guard let fixed = FixedCommand(rawValue: String(id.dropFirst(2))) else { return }
+                switch fixed {
+                case .open:
+                    menu.addItem(item("Open") { [weak self] in self?.parent.pane.open(urls) })
+                case .rename:
+                    menu.addItem(item("Rename…") { [weak self] in self?.parent.app.beginRename(urls) })
+                case .trash:
+                    menu.addItem(item("Move to Trash") { [weak self] in self?.parent.app.trash(urls) })
+                }
+                return
+            }
+            guard id.hasPrefix("c:"), let command = MenuCommand(rawValue: String(id.dropFirst(2))), command.isOn else { return }
+            let folders = urls.filter { u in items.first { $0.url == u }?.isDirectory ?? false }
+            let inSearch = parent.pane.searchActive || parent.pane.tagFilter != nil
+            switch command {
+            case .openWith:
+                guard !apps.isEmpty else { return }
                 let with = NSMenuItem(title: "Open With", action: nil, keyEquivalent: "")
                 let sub = NSMenu()
                 for appURL in apps {
@@ -821,28 +845,22 @@ struct FileTableView: NSViewRepresentable {
                 }
                 with.submenu = sub
                 menu.addItem(with)
-            }
-            menu.addItem(.separator())
-            menu.addItem(item("Rename…") { [weak self] in self?.parent.app.beginRename(urls) })
-            if MenuCommand.copyToPane.isOn {
+            case .copyToPane:
                 menu.addItem(item("Copy to Other Pane") { [weak self] in self?.parent.app.transfer(urls, move: false) })
-            }
-            if MenuCommand.moveToPane.isOn {
+            case .moveToPane:
                 menu.addItem(item("Move to Other Pane") { [weak self] in self?.parent.app.transfer(urls, move: true) })
-            }
-            menu.addItem(.separator())
-            if MenuCommand.tags.isOn { menu.addItem(tagsItem(urls)) }
-            menu.addItem(.separator())
-            if MenuCommand.compress.isOn {
+            case .tags:
+                menu.addItem(tagsItem(urls))
+            case .compress:
                 menu.addItem(item("Compress") { [weak self] in self?.parent.app.compress(urls) })
-            }
-            if MenuCommand.compress.isOn, urls.contains(where: { FileTools.isArchive($0) }) {
-                menu.addItem(item("Decompress") { [weak self] in self?.parent.app.decompress(urls) })
-            }
-            if MenuCommand.archiveProject.isOn, urls.count == 1, let only = urls.first, items.first(where: { $0.url == only })?.isDirectory == true {
+                if urls.contains(where: { FileTools.isArchive($0) }) {
+                    menu.addItem(item("Decompress") { [weak self] in self?.parent.app.decompress(urls) })
+                }
+            case .archiveProject:
+                guard urls.count == 1, let only = urls.first, items.first(where: { $0.url == only })?.isDirectory == true else { return }
                 menu.addItem(item("Archive Project…") { [weak self] in self?.parent.app.archiveFolder = only })
-            }
-            if MenuCommand.imageTools.isOn, urls.contains(where: { FileTools.isImage($0) }) {
+            case .imageTools:
+                guard urls.contains(where: { FileTools.isImage($0) }) else { return }
                 menu.addItem(.separator())
                 menu.addItem(item("Rotate Left") { [weak self] in self?.parent.app.rotateImages(urls, degrees: 270) })
                 menu.addItem(item("Rotate Right") { [weak self] in self?.parent.app.rotateImages(urls, degrees: 90) })
@@ -861,92 +879,102 @@ struct FileTableView: NSViewRepresentable {
                 menu.addItem(conv)
                 menu.addItem(item("Optimize…") { [weak self] in self?.parent.app.optimizeImages(urls) })
                 menu.addItem(item("Strip Metadata") { [weak self] in self?.parent.app.stripMetadata(urls) })
-            }
-            menu.addItem(.separator())
-            if MenuCommand.copyPath.isOn { menu.addItem(item("Copy Path") {
-                let paths = urls.map(\.path).sorted().joined(separator: "\n")
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(paths, forType: .string)
-            }) }
-            if MenuCommand.touch.isOn { menu.addItem(item("Touch") { [weak self] in self?.parent.app.touch(urls) }) }
-            if MenuCommand.getInfo.isOn { menu.addItem(item("Get Info") { [weak self] in self?.parent.app.getInfo(urls) }) }
-            let shareItems = urls.sorted { $0.path < $1.path }
-            let shareMenu = NSMenu()
-            for name in [NSSharingService.Name.sendViaAirDrop, .composeEmail, .composeMessage] {
-                guard let service = NSSharingService(named: name), service.canPerform(withItems: shareItems) else { continue }
-                let mi = item(service.menuItemTitle) { service.perform(withItems: shareItems) }
-                let img = service.image.copy() as? NSImage
-                img?.size = NSSize(width: 16, height: 16)
-                mi.image = img
-                shareMenu.addItem(mi)
-            }
-            if MenuCommand.share.isOn, shareMenu.items.isEmpty == false {
+            case .newFolderWithSelection:
+                menu.addItem(item("New Folder with Selection…") { [weak self] in self?.parent.app.newFolder(containing: urls) })
+            case .copyPath:
+                menu.addItem(item("Copy Path") {
+                    let paths = urls.map(\.path).sorted().joined(separator: "\n")
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(paths, forType: .string)
+                })
+            case .touch:
+                menu.addItem(item("Touch") { [weak self] in self?.parent.app.touch(urls) })
+            case .getInfo:
+                menu.addItem(item("Get Info") { [weak self] in self?.parent.app.getInfo(urls) })
+            case .share:
+                let shareItems = urls.sorted { $0.path < $1.path }
+                let shareMenu = NSMenu()
+                for name in [NSSharingService.Name.sendViaAirDrop, .composeEmail, .composeMessage] {
+                    guard let service = NSSharingService(named: name), service.canPerform(withItems: shareItems) else { continue }
+                    let mi = item(service.menuItemTitle) { service.perform(withItems: shareItems) }
+                    let img = service.image.copy() as? NSImage
+                    img?.size = NSSize(width: 16, height: 16)
+                    mi.image = img
+                    shareMenu.addItem(mi)
+                }
+                guard !shareMenu.items.isEmpty else { return }
                 let shareItem = NSMenuItem(title: "Share", action: nil, keyEquivalent: "")
                 shareItem.submenu = shareMenu
                 menu.addItem(shareItem)
-            }
-            if MenuCommand.reveal.isOn {
+            case .reveal:
                 menu.addItem(item("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting(Array(urls)) })
-            }
-            if MenuCommand.terminal.isOn { menu.addItem(item("Open in Terminal") { [weak self] in
-                guard let first = urls.sorted(by: { $0.path < $1.path }).first else { return }
-                let isDir = self?.items.first { $0.url == first }?.isDirectory ?? false
-                let folder = isDir ? first : first.deletingLastPathComponent()
-                NSWorkspace.shared.open([folder],
-                                        withApplicationAt: URL(fileURLWithPath: "/System/Applications/Utilities/Terminal.app"),
-                                        configuration: NSWorkspace.OpenConfiguration())
-            }) }
-            addCustomItems(to: menu, urls: urls, apps: apps)
-            menu.addItem(.separator())
-            let folders = urls.filter { u in items.first { $0.url == u }?.isDirectory ?? false }
-            if MenuCommand.favorites.isOn, !folders.isEmpty {
-                menu.addItem(.separator())
+            case .terminal:
+                menu.addItem(item("Open in Terminal") { [weak self] in
+                    guard let first = urls.sorted(by: { $0.path < $1.path }).first else { return }
+                    let isDir = self?.items.first { $0.url == first }?.isDirectory ?? false
+                    let folder = isDir ? first : first.deletingLastPathComponent()
+                    NSWorkspace.shared.open([folder],
+                                            withApplicationAt: URL(fileURLWithPath: "/System/Applications/Utilities/Terminal.app"),
+                                            configuration: NSWorkspace.OpenConfiguration())
+                })
+            case .showPackage:
+                guard urls.count == 1, let only = urls.first, items.first(where: { $0.url == only })?.isPackage == true else { return }
+                menu.addItem(item("Show Package Contents") { [weak self] in
+                    guard let pane = self?.parent.pane else { return }
+                    pane.filter = ""
+                    pane.navigate(to: only)
+                })
+            case .favorites:
+                guard !folders.isEmpty else { return }
                 menu.addItem(item("Add to Favorites") { [weak self] in
                     self?.parent.app.favorites.insert(Array(folders), before: nil)
                 })
-            }
-            if parent.pane.searchActive || parent.pane.tagFilter != nil, urls.count == 1, let url = urls.first {
-                menu.addItem(.separator())
+            case .showInFolder:
+                guard inSearch, urls.count == 1, let url = urls.first else { return }
                 menu.addItem(item("Show in Folder") { [weak self] in
                     guard let pane = self?.parent.pane else { return }
                     pane.filter = ""
                     pane.navigate(to: url.deletingLastPathComponent())
                     pane.selection = [url]
                 })
-            }
-            menu.addItem(.separator())
-            menu.addItem(item("Move to Trash") { [weak self] in self?.parent.app.trash(urls) })
-            if MenuCommand.deleteNow.isOn {
+            case .containingWindow:
+                guard inSearch, urls.count == 1, let url = urls.first else { return }
+                menu.addItem(item("Containing Folder in New Window") {
+                    AppModel.pendingStart = (url.deletingLastPathComponent(), url)
+                    NSApp.sendAction(Selector(("newWindowForTab:")), to: nil, from: nil)
+                })
+            case .containingTab:
+                guard inSearch, urls.count == 1, let url = urls.first else { return }
+                menu.addItem(item("Containing Folder in New Tab") { [weak self] in
+                    guard let app = self?.parent.app else { return }
+                    app.activeGroup.newTab(at: url.deletingLastPathComponent())
+                    app.active.selection = [url]
+                })
+            case .deleteNow:
                 menu.addItem(item("Delete Immediately…") { [weak self] in self?.parent.app.deleteImmediately(Set(urls)) })
             }
-            tidySeparators(menu)
         }
 
-        private func addCustomItems(to menu: NSMenu, urls: Set<URL>, apps: [URL]) {
-            let commands = CustomCommandStore.load().filter { $0.enabled && !$0.path.isEmpty }
-            var added = false
-            for command in commands {
-                switch command.kind {
-                case .openWith:
-                    guard apps.contains(where: { $0.path == command.path }) else { continue }
-                    let appURL = URL(fileURLWithPath: command.path)
-                    let mi = item(command.title) { [weak self] in self?.parent.app.open(urls, with: appURL) }
-                    let icon = NSWorkspace.shared.icon(forFile: command.path)
-                    icon.size = NSSize(width: 16, height: 16)
-                    mi.image = icon
-                    if !added { menu.addItem(.separator()); added = true }
-                    menu.addItem(mi)
-                case .moveTo, .copyTo:
-                    var isDir: ObjCBool = false
-                    guard FileManager.default.fileExists(atPath: command.path, isDirectory: &isDir), isDir.boolValue else { continue }
-                    let folder = URL(fileURLWithPath: command.path, isDirectory: true)
-                    let move = command.kind == .moveTo
-                    let mi = item(command.title) { [weak self] in
-                        self?.parent.app.dropTransfer(Array(urls), into: folder, move: move)
-                    }
-                    if !added { menu.addItem(.separator()); added = true }
-                    menu.addItem(mi)
-                }
+        private func addCustomItem(_ id: String, to menu: NSMenu, urls: Set<URL>, apps: [URL]) {
+            guard let command = CustomCommandStore.load().first(where: { "u:" + $0.id.uuidString == id }),
+                  command.enabled, !command.path.isEmpty else { return }
+            switch command.kind {
+            case .openWith:
+                guard apps.contains(where: { $0.path == command.path }) else { return }
+                let appURL = URL(fileURLWithPath: command.path)
+                let mi = item(command.title) { [weak self] in self?.parent.app.open(urls, with: appURL) }
+                let icon = NSWorkspace.shared.icon(forFile: command.path)
+                icon.size = NSSize(width: 16, height: 16)
+                mi.image = icon
+                menu.addItem(mi)
+            case .moveTo, .copyTo:
+                var isDir: ObjCBool = false
+                guard FileManager.default.fileExists(atPath: command.path, isDirectory: &isDir), isDir.boolValue else { return }
+                let folder = URL(fileURLWithPath: command.path, isDirectory: true)
+                let move = command.kind == .moveTo
+                menu.addItem(item(command.title) { [weak self] in
+                    self?.parent.app.dropTransfer(Array(urls), into: folder, move: move)
+                })
             }
         }
 

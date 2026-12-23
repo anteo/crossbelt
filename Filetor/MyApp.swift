@@ -16,6 +16,7 @@ struct WindowRoot: View {
     var body: some View {
         ContentView(app: app)
             .focusedSceneValue(\.appModel, app)
+            .onAppear { app.applyPendingStart() }
     }
 }
 

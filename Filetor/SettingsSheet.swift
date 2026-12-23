@@ -43,6 +43,9 @@ struct SettingsSheet: View {
     @AppStorage(MenuCommand.storageKey) var hiddenCommands = ""
     @State var customCommands: [CustomCommand] = CustomCommandStore.load()
     @State var commandEditor: CustomCommand?
+    @State var menuIDs: [String] = MenuLayout.load()
+    @State var draggingID: String?
+    @State var confirmReset = false
     @AppStorage("showHidden") private var showHidden = false
     @AppStorage("autoUpdate") private var autoUpdate = true
     @AppStorage("networkSearch") private var networkSearch = true

@@ -476,6 +476,73 @@ final class AppModel {
         }
     }
 
+    /// Where a window that is just being opened starts (Containing Folder in New Window).
+    static var pendingStart: (folder: URL, select: URL)?
+
+    func applyPendingStart() {
+        guard let start = Self.pendingStart else { return }
+        Self.pendingStart = nil
+        active.navigate(to: start.folder)
+        active.selection = [start.select]
+    }
+
+    /// New folder next to the selected items, with the items moved into it. The folder name is then open for renaming.
+    func newFolder(containing urls: Set<URL>) {
+        guard let first = urls.first else { return }
+        let dir = first.deletingLastPathComponent()
+        let pane = active
+        let chosen = Array(urls)
+        Task { [weak self, weak pane] in
+            let result = await Task.detached(priority: .userInitiated) { () -> Result<(folder: URL, moves: [(from: URL, to: URL)]), Error> in
+                let fm = FileManager.default
+                var name = "New Folder with Items"
+                var n = 2
+                while fm.fileExists(atPath: dir.appending(path: name).path) {
+                    name = "New Folder with Items \(n)"
+                    n += 1
+                }
+                let folder = dir.appending(path: name, directoryHint: .isDirectory)
+                do {
+                    try fm.createDirectory(at: folder, withIntermediateDirectories: false)
+                    var moves: [(from: URL, to: URL)] = []
+                    for u in chosen {
+                        let to = folder.appending(path: u.lastPathComponent)
+                        try fm.moveItem(at: u, to: to)
+                        moves.append((u, to))
+                    }
+                    return .success((folder, moves))
+                } catch {
+                    return .failure(error)
+                }
+            }.value
+            guard let self, let pane else { return }
+            switch result {
+            case .failure(let error):
+                self.alert = error.localizedDescription
+                self.refreshInBackground()
+            case .success(let made):
+                let created = Self.createdSteps(made.folder)
+                let moves = made.moves
+                self.pushUndo("New Folder with Selection", undo: {
+                    for m in moves.reversed() {
+                        do { try FileManager.default.moveItem(at: m.to, to: m.from) } catch { return error.localizedDescription }
+                    }
+                    return created.undo()
+                }, redo: {
+                    if let problem = created.redo() { return problem }
+                    for m in moves {
+                        do { try FileManager.default.moveItem(at: m.from, to: m.to) } catch { return error.localizedDescription }
+                    }
+                    return nil
+                })
+                self.beginRename([made.folder])
+                let gone = Set(moves.map(\.from))
+                pane.items.removeAll { gone.contains($0.url) }
+                pane.addCreated(made.folder)
+            }
+        }
+    }
+
     /// Undo of a created item sends it to the Trash; redo takes it back out.
     static func createdSteps(_ url: URL) -> (undo: () -> String?, redo: () -> String?) {
         var trashed: URL?

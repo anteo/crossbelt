@@ -7,6 +7,7 @@ import UniformTypeIdentifiers
 enum MenuCommand: String, CaseIterable, Identifiable {
     case openWith, copyToPane, moveToPane, tags, compress, archiveProject, imageTools
     case copyPath, touch, getInfo, share, reveal, terminal, favorites, deleteNow
+    case newFolderWithSelection, showPackage, showInFolder, containingWindow, containingTab
 
     var id: String { rawValue }
 
@@ -27,12 +28,20 @@ enum MenuCommand: String, CaseIterable, Identifiable {
         case .terminal: "Open in Terminal"
         case .favorites: "Add to Favorites"
         case .deleteNow: "Delete Immediately…"
+        case .newFolderWithSelection: "New Folder with Selection…"
+        case .showPackage: "Show Package Contents"
+        case .showInFolder: "Show in Folder"
+        case .containingWindow: "Containing Folder in New Window"
+        case .containingTab: "Containing Folder in New Tab"
         }
     }
 
     var subtitle: String? {
         switch self {
         case .archiveProject, .favorites: "Folders only"
+        case .newFolderWithSelection: "Files and folders"
+        case .showPackage: "Apps and packages only"
+        case .showInFolder, .containingWindow, .containingTab: "Search results only"
         case .imageTools: "Rotate, Convert, Optimize and Strip Metadata. Images only"
         default: nil
         }
@@ -45,6 +54,84 @@ enum MenuCommand: String, CaseIterable, Identifiable {
     }
 
     var isOn: Bool { !MenuCommand.hidden.contains(rawValue) }
+}
+
+// MARK: Fixed commands and menu order
+
+/// Commands that are always in the menu: they can be moved, not switched off.
+enum FixedCommand: String {
+    case open, rename, trash
+
+    var title: String {
+        switch self {
+        case .open: "Open"
+        case .rename: "Rename…"
+        case .trash: "Move to Trash"
+        }
+    }
+}
+
+/// The order of the right-click menu. Rows are "f:<fixed>", "c:<built-in>", "u:<custom id>" and "s:<separator id>".
+enum MenuLayout {
+    static let key = "menuLayout"
+
+    static let defaults: [String] = [
+        "f:open", "c:openWith", "s:1",
+        "f:rename", "c:copyToPane", "c:moveToPane", "s:2",
+        "c:tags", "s:3",
+        "c:compress", "c:archiveProject", "c:imageTools", "c:newFolderWithSelection", "s:4",
+        "c:copyPath", "c:touch", "c:getInfo", "c:share", "c:reveal", "c:terminal", "c:showPackage", "s:5",
+        "c:favorites", "c:showInFolder", "c:containingWindow", "c:containingTab", "s:6",
+        "f:trash", "c:deleteNow",
+    ]
+
+    static func load() -> [String] {
+        var ids = defaults
+        if let data = UserDefaults.standard.data(forKey: key),
+           let saved = try? JSONDecoder().decode([String].self, from: data) {
+            ids = saved
+        }
+        let customs = CustomCommandStore.load()
+        let customIDs = Set(customs.map { "u:" + $0.id.uuidString })
+        ids = ids.filter { id in
+            if id.hasPrefix("u:") { return customIDs.contains(id) }
+            if id.hasPrefix("c:") { return MenuCommand(rawValue: String(id.dropFirst(2))) != nil }
+            if id.hasPrefix("f:") { return FixedCommand(rawValue: String(id.dropFirst(2))) != nil }
+            return id.hasPrefix("s:")
+        }
+        // A built-in command that is missing (a new version added it) goes after the default row that precedes it.
+        for (i, d) in defaults.enumerated() where !d.hasPrefix("s:") && !ids.contains(d) {
+            var at = i == 0 ? 0 : ids.count
+            var j = i - 1
+            while j >= 0 {
+                if let p = ids.firstIndex(of: defaults[j]) { at = p + 1; break }
+                j -= 1
+            }
+            ids.insert(d, at: min(at, ids.count))
+        }
+        for c in customs where !ids.contains("u:" + c.id.uuidString) {
+            ids.insert("u:" + c.id.uuidString, at: customInsertIndex(ids))
+        }
+        return ids
+    }
+
+    static func save(_ ids: [String]) {
+        if let data = try? JSONEncoder().encode(ids) {
+            UserDefaults.standard.set(data, forKey: key)
+        }
+    }
+
+    static func reset() {
+        UserDefaults.standard.removeObject(forKey: key)
+    }
+
+    /// A new command of the user goes after the last one, or after Show Package Contents.
+    static func customInsertIndex(_ ids: [String]) -> Int {
+        if let last = ids.lastIndex(where: { $0.hasPrefix("u:") }) { return last + 1 }
+        if let p = ids.firstIndex(of: "c:showPackage") { return p + 1 }
+        if let t = ids.firstIndex(of: "f:trash") { return t }
+        return ids.count
+    }
 }
 
 // MARK: Custom commands
@@ -117,43 +204,117 @@ extension SettingsSheet {
     }
 
     @ViewBuilder var contextMenuContent: some View {
-        group("Commands") {
-            ForEach(Array(MenuCommand.allCases.enumerated()), id: \.element.id) { index, command in
-                switchRow(command.title, subtitle: command.subtitle, isOn: commandBinding(command),
-                          last: index == MenuCommand.allCases.count - 1)
+        group("Menu") {
+            ForEach(Array(menuIDs.enumerated()), id: \.element) { index, id in
+                menuRow(id, last: index == menuIDs.count - 1)
+                    .onDrop(of: [.plainText], delegate: MenuRowDrop(id: id, ids: $menuIDs, dragging: $draggingID))
             }
         }
-        Text("Open, Rename… and Move to Trash are always shown.")
+        Text("Drag the handle to change the order. Items that do not apply to the selection are skipped, and separators next to each other are shown once.")
             .font(.system(size: 12 * s))
             .foregroundStyle(.secondary)
             .padding(.leading, 4)
             .padding(.top, -14 * s)
-        group("My commands") {
-            if customCommands.isEmpty {
-                row("No commands yet", "Add one to open files in an app, or to move or copy them to a folder.", last: true) {
-                    EmptyView()
-                }
-            }
-            ForEach(Array(customCommands.enumerated()), id: \.element.id) { index, command in
-                row(command.title, command.detail, last: index == customCommands.count - 1) {
-                    HStack(spacing: 10) {
-                        Button("Edit…") { commandEditor = command }
-                            .buttonStyle(PathsButtonStyle(scale: s))
-                            .help("Edit this command")
-                        Toggle("", isOn: customBinding(command)).labelsHidden().toggleStyle(PillSwitchStyle(scale: s))
-                    }
-                }
-            }
-        }
-        HStack {
+        HStack(spacing: 8) {
             Button("Add Command…") {
                 commandEditor = CustomCommand()
             }
             .buttonStyle(PathsButtonStyle(scale: s))
             .help("Add a command to the right-click menu")
+            Button("Add Separator") {
+                menuIDs.insert("s:" + UUID().uuidString, at: min(1, menuIDs.count))
+                MenuLayout.save(menuIDs)
+            }
+            .buttonStyle(PathsButtonStyle(scale: s))
+            .help("Adds a separator at the top of the list. Drag it where you want it.")
+            Button(confirmReset ? "Reset" : "Reset Menu…") {
+                if confirmReset {
+                    MenuLayout.reset()
+                    menuIDs = MenuLayout.load()
+                    confirmReset = false
+                } else {
+                    confirmReset = true
+                }
+            }
+            .buttonStyle(PathsButtonStyle(scale: s))
+            .help(confirmReset
+                  ? "Click again to restore the default order and separators. Switches and your own commands stay."
+                  : "Restore the default order and separators")
             Spacer()
         }
         .padding(.top, -10 * s)
+    }
+
+    func menuRowTitle(_ id: String) -> String {
+        if id.hasPrefix("s:") { return "Separator" }
+        if id.hasPrefix("f:"), let fixed = FixedCommand(rawValue: String(id.dropFirst(2))) { return fixed.title }
+        if id.hasPrefix("c:"), let command = MenuCommand(rawValue: String(id.dropFirst(2))) { return command.title }
+        if id.hasPrefix("u:"), let command = customCommands.first(where: { "u:" + $0.id.uuidString == id }) { return command.title }
+        return ""
+    }
+
+    @ViewBuilder func menuRow(_ id: String, last: Bool) -> some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                Image(systemName: "line.3.horizontal")
+                    .font(.system(size: 12 * s))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 18 * s, height: 24 * s)
+                    .contentShape(Rectangle())
+                    .onDrag {
+                        draggingID = id
+                        return NSItemProvider(object: id as NSString)
+                    } preview: {
+                        Text(menuRowTitle(id))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(RoundedRectangle(cornerRadius: 6).fill(Color(nsColor: .controlBackgroundColor)))
+                    }
+                    .help("Drag to change the order")
+                menuRowContent(id)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10 * s)
+            if !last { Divider().padding(.horizontal, 14) }
+        }
+    }
+
+    @ViewBuilder func menuRowContent(_ id: String) -> some View {
+        if id.hasPrefix("s:") {
+            Text("Separator").foregroundStyle(.secondary)
+            Spacer(minLength: 12)
+            Button("Remove") {
+                menuIDs.removeAll { $0 == id }
+                MenuLayout.save(menuIDs)
+            }
+            .buttonStyle(PathsButtonStyle(scale: s))
+            .help("Remove this separator")
+        } else if id.hasPrefix("f:"), let fixed = FixedCommand(rawValue: String(id.dropFirst(2))) {
+            Text(fixed.title)
+            Spacer(minLength: 12)
+            Text("Always shown").foregroundStyle(.secondary)
+        } else if id.hasPrefix("c:"), let command = MenuCommand(rawValue: String(id.dropFirst(2))) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(command.title)
+                if let sub = command.subtitle {
+                    Text(sub).font(.system(size: 11 * s)).foregroundStyle(.secondary)
+                }
+            }
+            Spacer(minLength: 12)
+            Toggle("", isOn: commandBinding(command)).labelsHidden().toggleStyle(PillSwitchStyle(scale: s))
+        } else if id.hasPrefix("u:"), let command = customCommands.first(where: { "u:" + $0.id.uuidString == id }) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(command.title)
+                Text(command.detail).font(.system(size: 11 * s)).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 12)
+            HStack(spacing: 10) {
+                Button("Edit…") { commandEditor = command }
+                    .buttonStyle(PathsButtonStyle(scale: s))
+                    .help("Edit this command")
+                Toggle("", isOn: customBinding(command)).labelsHidden().toggleStyle(PillSwitchStyle(scale: s))
+            }
+        }
     }
 
     func saveEditedCommand(_ command: CustomCommand) {
@@ -163,6 +324,8 @@ extension SettingsSheet {
             customCommands[i] = c
         } else {
             customCommands.append(c)
+            menuIDs.insert("u:" + c.id.uuidString, at: MenuLayout.customInsertIndex(menuIDs))
+            MenuLayout.save(menuIDs)
         }
         CustomCommandStore.save(customCommands)
         commandEditor = nil
@@ -171,7 +334,33 @@ extension SettingsSheet {
     func deleteEditedCommand(_ command: CustomCommand) {
         customCommands.removeAll { $0.id == command.id }
         CustomCommandStore.save(customCommands)
+        menuIDs.removeAll { $0 == "u:" + command.id.uuidString }
+        MenuLayout.save(menuIDs)
         commandEditor = nil
+    }
+}
+
+/// Moves the dragged row to the row it is dragged over, so the list reorders while dragging.
+struct MenuRowDrop: DropDelegate {
+    let id: String
+    @Binding var ids: [String]
+    @Binding var dragging: String?
+
+    func dropEntered(info: DropInfo) {
+        guard let d = dragging, d != id,
+              let from = ids.firstIndex(of: d), let to = ids.firstIndex(of: id) else { return }
+        withAnimation(.easeInOut(duration: 0.15)) {
+            ids.move(fromOffsets: IndexSet(integer: from), toOffset: to > from ? to + 1 : to)
+        }
+        MenuLayout.save(ids)
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
+
+    func performDrop(info: DropInfo) -> Bool {
+        dragging = nil
+        MenuLayout.save(ids)
+        return true
     }
 }
 
