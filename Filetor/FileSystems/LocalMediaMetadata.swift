@@ -1,4 +1,5 @@
 import AVFoundation
+import CoreFoundation
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
@@ -25,6 +26,50 @@ nonisolated enum LocalMediaMetadata {
         }
     }
 
+    @concurrent
+    static func readFields(at url: URL, requested: Set<String>?) async -> [String: MetadataValue]? {
+        guard isReadable(url), let source = source(at: url) else { return nil }
+        var fields = RawFields(requested: requested)
+        let needsDerivedValues = source.fields.contains { fields.includes($0.scriptKey) }
+        switch source {
+        case .photo:
+            guard let image = CGImageSourceCreateWithURL(url as CFURL, imageOptions),
+                  let properties = imageProperties(image, at: 0) else { return nil }
+            fields.addProperties(properties)
+            if needsDerivedValues { fields.addDerived(imageMetadata(properties)) }
+            if fields.includes("Container"),
+               let container = CGImageSourceCopyProperties(image, imageOptions) as? [CFString: Any] {
+                fields.addProperties(container, prefix: "Container.")
+            }
+            addImageTags(image, at: 0, prefix: "XMP", to: &fields)
+            let count = CGImageSourceGetCount(image)
+            if fields.includes("Frames"), count > 1 {
+                for index in 0..<count where fields.includes("Frames.\(index)") {
+                    if let frame = imageProperties(image, at: index) {
+                        fields.addProperties(frame, prefix: "Frames.\(index).")
+                    }
+                    addImageTags(image, at: index, prefix: "Frames.\(index).XMP", to: &fields)
+                }
+            }
+        case .audio:
+            let asset = AVURLAsset(url: url)
+            guard let items = try? await asset.load(.metadata) else { return nil }
+            if needsDerivedValues, let metadata = await audioMetadata(asset, items: items) {
+                fields.addDerived(metadata)
+            }
+            if fields.includes("Audio") {
+                fields.addEntries(await audioEntries(items, prefix: "Audio", requested: requested))
+            }
+            if fields.includes("Tracks"), let tracks = try? await asset.load(.tracks) {
+                for (index, track) in tracks.enumerated() where fields.includes("Tracks.\(index)") {
+                    let tags = (try? await track.load(.metadata)) ?? []
+                    fields.addEntries(await audioEntries(tags, prefix: "Tracks.\(index)", requested: requested))
+                }
+            }
+        }
+        return fields.values
+    }
+
     private static var imageOptions: CFDictionary { [kCGImageSourceShouldCache: false] as CFDictionary }
 
     private static func isReadable(_ url: URL) -> Bool {
@@ -36,6 +81,21 @@ nonisolated enum LocalMediaMetadata {
 
     private static func imageProperties(_ image: CGImageSource, at index: Int) -> [CFString: Any]? {
         CGImageSourceCopyPropertiesAtIndex(image, index, imageOptions) as? [CFString: Any]
+    }
+
+    private static func addImageTags(_ image: CGImageSource, at index: Int, prefix: String, to fields: inout RawFields) {
+        guard fields.includes(prefix), let metadata = CGImageSourceCopyMetadataAtIndex(image, index, imageOptions) else { return }
+        let options = [kCGImageMetadataEnumerateRecursively: true] as CFDictionary
+        let requested = fields.requested
+        var entries: [String: MetadataValue] = [:]
+        CGImageMetadataEnumerateTagsUsingBlock(metadata, nil, options) { path, tag in
+            let key = "\(prefix).\(path)"
+            if RawFields.includes(key, in: requested), let value = CGImageMetadataTagCopyValue(tag) {
+                entries[key] = .foundation(value)
+            }
+            return true
+        }
+        fields.addEntries(entries)
     }
 
     private static func imageMetadata(_ properties: [CFString: Any]) -> FileContentMetadata {
@@ -100,6 +160,18 @@ nonisolated enum LocalMediaMetadata {
         return metadata.isEmpty ? nil : metadata
     }
 
+    private static func audioEntries(_ items: [AVMetadataItem], prefix: String, requested: Set<String>?)
+        async -> [String: MetadataValue] {
+        var groups: [String: [MetadataValue]] = [:]
+        for (index, item) in items.enumerated() {
+            let id = item.identifier?.rawValue ?? item.key.map { "\(item.keySpace?.rawValue ?? "tag")/\($0)" } ?? "tag/\(index)"
+            let key = "\(prefix).\(id)"
+            guard RawFields.includes(key, in: requested), let value = try? await item.load(.value) else { continue }
+            groups[key, default: []].append(.foundation(value))
+        }
+        return groups.mapValues { $0.count == 1 ? $0[0] : .list($0) }
+    }
+
     private static func trackNumber(in item: AVMetadataItem) async -> Int? {
         if let text = cleanText(try? await item.load(.stringValue)),
            let track = text.split(separator: "/").first, let number = Int(track) { return number }
@@ -113,5 +185,81 @@ nonisolated enum LocalMediaMetadata {
     private static func cleanText(_ text: String?) -> String? {
         guard let text = text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
         return text
+    }
+
+    private struct RawFields {
+        let requested: Set<String>?
+        private(set) var values: [String: MetadataValue] = [:]
+
+        static func includes(_ key: String, in requested: Set<String>?) -> Bool {
+            requested?.contains { $0 == key || $0.hasPrefix(key + ".") } ?? true
+        }
+
+        func includes(_ key: String) -> Bool { Self.includes(key, in: requested) }
+
+        mutating func addDerived(_ fields: FileContentMetadata) {
+            for (field, value) in fields { add(field.scriptKey, value.value) }
+        }
+
+        mutating func addProperties(_ properties: [CFString: Any], prefix: String = "") {
+            for (key, value) in properties {
+                let path = prefix + MetadataValue.propertyKey(key as String)
+                if includes(path) { add(path, .foundation(value, normalizePropertyKeys: true)) }
+            }
+        }
+
+        mutating func addEntries(_ entries: [String: MetadataValue]) {
+            for (key, value) in entries { add(key, value) }
+        }
+
+        private mutating func add(_ path: String, _ value: MetadataValue) {
+            guard includes(path) else { return }
+            if requested?.contains(path) == true { values[path] = value }
+            switch value {
+            case .object(let children) where !children.isEmpty:
+                for (name, child) in children { add(path + "." + name, child) }
+            case .list(let elements) where requested != nil:
+                for (index, element) in elements.enumerated() { add(path + ".\(index)", element) }
+            case .dimensions(let width, let height) where requested != nil:
+                add(path + ".width", .integer(width))
+                add(path + ".height", .integer(height))
+            default:
+                if requested == nil { values[path] = value }
+            }
+        }
+    }
+}
+
+extension MetadataValue {
+    nonisolated static func propertyKey(_ key: String) -> String {
+        key.hasPrefix("{") && key.hasSuffix("}") ? String(key.dropFirst().dropLast()) : key
+    }
+
+    nonisolated static func foundation(_ value: Any, normalizePropertyKeys: Bool = false) -> Self {
+        switch value {
+        case let text as String: return .text(text)
+        case let number as NSNumber:
+            if CFGetTypeID(number) == CFBooleanGetTypeID() { return .boolean(number.boolValue) }
+            if let integer = Int64(number.stringValue) { return .integer(integer) }
+            if let unsigned = UInt64(number.stringValue) { return .unsignedInteger(unsigned) }
+            return number.doubleValue.isFinite ? .decimal(number.doubleValue) : .text(number.stringValue)
+        case let data as Data: return .text(data.base64EncodedString())
+        case let date as Date: return .dateTime(date.formatted(.iso8601.time(includingFractionalSeconds: true)))
+        case let array as [Any]: return .list(array.map { foundation($0, normalizePropertyKeys: normalizePropertyKeys) })
+        case let dictionary as [String: Any]:
+            let children = dictionary.map { key, child in
+                let name = normalizePropertyKeys ? propertyKey(key) : key
+                return (name, foundation(child, normalizePropertyKeys: normalizePropertyKeys))
+            }
+            return .object(Dictionary(children, uniquingKeysWith: { first, _ in first }))
+        case is NSNull: return .null
+        default:
+            let reference = value as CFTypeRef
+            if CFGetTypeID(reference) == CGImageMetadataTagGetTypeID(),
+               let child = CGImageMetadataTagCopyValue(reference as! CGImageMetadataTag) {
+                return foundation(child, normalizePropertyKeys: normalizePropertyKeys)
+            }
+            return .text(String(describing: value))
+        }
     }
 }

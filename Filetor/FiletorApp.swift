@@ -28,7 +28,21 @@ struct WindowRoot: View {
     }
 }
 
-@main struct FiletorApp: App {
+@main enum FiletorEntryPoint {
+    @MainActor static func main() {
+        let arguments = CommandLine.arguments.dropFirst()
+        if arguments.first == FiletorCLI.launchArgument {
+            Task.detached {
+                let status = await FiletorCLI.run(Array(arguments.dropFirst()))
+                exit(status)
+            }
+            dispatchMain()
+        }
+        FiletorApp.main()
+    }
+}
+
+struct FiletorApp: App {
     @NSApplicationDelegateAdaptor(FiletorApplicationDelegate.self) private var lifecycle
     static let forkCredit = L10n.text("Fork maintained by Anton Argirov")
 

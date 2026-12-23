@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 
 nonisolated enum MetadataSourceValueType: String, CaseIterable, Codable, Identifiable, Sendable {
     case text, integer, decimal, boolean, date, localDateTime, dateTime, duration, byteSize, dimensions
-    case enumeration = "enum"
+    case enumeration = "enum", json
 
     var id: String { rawValue }
     var title: String {
@@ -21,6 +21,7 @@ nonisolated enum MetadataSourceValueType: String, CaseIterable, Codable, Identif
         case .byteSize: L10n.text("Size (bytes)")
         case .dimensions: L10n.text("Dimensions")
         case .enumeration: L10n.text("Choice")
+        case .json: "JSON"
         }
     }
 
@@ -37,12 +38,14 @@ nonisolated enum MetadataSourceValueType: String, CaseIterable, Codable, Identif
         case .byteSize: 1_048_576
         case .dimensions: ["width": 1920, "height": 1080]
         case .enumeration: nil
+        case .json: ["key": "value"]
         }
     }
 
     func accepts(_ value: Any) -> Bool {
         switch self {
         case .text, .enumeration: return value is String
+        case .json: return JSONSerialization.isValidJSONObject([value])
         case .integer: return Self.integer(value) != nil
         case .decimal: return Self.number(value)?.doubleValue.isFinite == true
         case .boolean:
@@ -82,6 +85,7 @@ nonisolated enum MetadataSourceValueType: String, CaseIterable, Codable, Identif
         case .duration: return Self.integer(value).map(MetadataValue.duration)
         case .byteSize: return Self.integer(value).map(MetadataValue.byteSize)
         case .enumeration: return (value as? String).map(MetadataValue.enumeration)
+        case .json: return .foundation(value)
         case .dimensions:
             guard let size = value as? [String: Any],
                   let width = size["width"].flatMap(Self.integer),

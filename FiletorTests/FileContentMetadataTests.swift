@@ -1,5 +1,7 @@
 import Foundation
+import ImageIO
 import Testing
+import UniformTypeIdentifiers
 @testable import Filetor
 
 private final class MediaFixtureBundle {}
@@ -207,6 +209,137 @@ struct FileContentMetadataTests {
         gate.continuation.finish()
         _ = await visibleRead.value
         _ = await backgroundRead.value
+    }
+
+    @Test func filetorCLIReadsPathsWithSpacesAndPreservesPacketIDs() throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let photo = root.appending(path: "Test photo.jpg")
+        let audio = root.appending(path: "Test audio.m4a")
+        try FileManager.default.copyItem(at: fixture("metadata-photo", "jpg"), to: photo)
+        try FileManager.default.copyItem(at: fixture("metadata-tagged", "m4a"), to: audio)
+        let shell = ExternalScript(directory: root, body: #"from_helpers metadata "$@""#,
+                                   arguments: [[.value(photo.lastPathComponent), .value(audio.lastPathComponent)]],
+                                   helpers: #"from_helpers() { filetor_cli "$@"; }"#)
+        let positional = shell.run()
+        #expect(!positional.failed, "\(positional.text)")
+        let records = try cliRecords(positional.standardOutput)
+        try #require(records.count == 2)
+        let photoFields = try #require(records[0]["fields"] as? [String: Any])
+        let audioFields = try #require(records[1]["fields"] as? [String: Any])
+        #expect(photoFields["cameraModel"] as? String == "Test A")
+        #expect(audioFields["artist"] as? String == "Test artist")
+
+        let filtered = ExternalScript(directory: root, body: #"filetor_cli metadata --fields cameraModel,artist "$@""#,
+                                       arguments: [[.value(photo.lastPathComponent), .value(audio.lastPathComponent)]]).run()
+        #expect(!filtered.failed, "\(filtered.text)")
+        let filteredRecords = try cliRecords(filtered.standardOutput)
+        try #require(filteredRecords.count == 2)
+        let filteredPhoto = try #require(filteredRecords[0]["fields"] as? [String: String])
+        let filteredAudio = try #require(filteredRecords[1]["fields"] as? [String: String])
+        #expect(filteredPhoto == ["cameraModel": "Test A"])
+        #expect(filteredAudio == ["artist": "Test artist"])
+
+        let request = try JSONSerialization.data(withJSONObject: [
+            "files": [
+                ["id": "photo original ID", "path": photo.path],
+                ["id": "missing original ID", "path": root.appending(path: "Missing photo.jpg").path],
+                ["id": "audio original ID", "path": audio.path],
+            ],
+        ])
+        let packet = ExternalScript(directory: root, body: "filetor_cli metadata --stdin", arguments: [[]]).run(input: request)
+        #expect(!packet.failed, "\(packet.text)")
+        let packetRecords = try cliRecords(packet.standardOutput)
+        #expect(packetRecords.compactMap { $0["id"] as? String } == ["photo original ID", "missing original ID", "audio original ID"])
+        #expect(packetRecords.first { $0["id"] as? String == "missing original ID" }?["error"] is String)
+    }
+
+    @Test func filetorCLIDispatchesHelpAndRejectsUnknownCommands() {
+        let directory = FileManager.default.temporaryDirectory
+        let help = ExternalScript(directory: directory, body: "filetor_cli help", arguments: [[]]).run()
+        #expect(!help.failed)
+        #expect(help.standardOutput.contains("filetor_cli metadata --stdin"))
+        let unknown = ExternalScript(directory: directory, body: "filetor_cli unknown", arguments: [[]]).run()
+        #expect(unknown.failed)
+        #expect(unknown.standardError.contains("Unknown command"))
+        #expect(unknown.standardOutput.isEmpty)
+    }
+
+    @Test func metadataCLIListsRawPhotoAndAudioFieldsAndSelectsDottedKeys() throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let original = try fixture("metadata-photo", "jpg")
+        let photo = root.appending(path: "Extra fields.jpg")
+        let imageSource = try #require(CGImageSourceCreateWithURL(original as CFURL, nil))
+        let image = try #require(CGImageSourceCreateImageAtIndex(imageSource, 0, nil))
+        let destination = try #require(CGImageDestinationCreateWithURL(photo as CFURL, UTType.jpeg.identifier as CFString, 1, nil))
+        let properties: [CFString: Any] = [
+            kCGImagePropertyExifDictionary: [kCGImagePropertyExifISOSpeedRatings: [320]],
+            kCGImagePropertyGPSDictionary: [kCGImagePropertyGPSLatitude: 48.5, kCGImagePropertyGPSLatitudeRef: "N"],
+        ]
+        CGImageDestinationAddImage(destination, image, properties as CFDictionary)
+        try #require(CGImageDestinationFinalize(destination))
+
+        let audio = try fixture("metadata-tagged", "mp3")
+        let dump = ExternalScript(directory: root, body: #"filetor_cli metadata "$@""#,
+                                  arguments: [[.value(photo.path), .value(audio.path)]]).run()
+        #expect(!dump.failed, "\(dump.text)")
+        let records = try cliRecords(dump.standardOutput)
+        try #require(records.count == 2)
+        let photoFields = try #require(records[0]["fields"] as? [String: Any])
+        let audioFields = try #require(records[1]["fields"] as? [String: Any])
+        #expect(photoFields["Exif.ISOSpeedRatings"] as? [Int] == [320])
+        #expect(photoFields["GPS.Latitude"] as? Double == 48.5)
+        #expect(photoFields["Container.FileSize"] is NSNumber)
+        #expect(audioFields["Audio.id3/TIT2"] as? String == "Test track")
+
+        let filtered = ExternalScript(directory: root,
+                                       body: #"filetor_cli metadata --fields GPS.Latitude,Exif.ISOSpeedRatings.0,missing "$@""#,
+                                       arguments: [[.value(photo.path)]]).run()
+        #expect(!filtered.failed, "\(filtered.text)")
+        let fields = try #require(cliRecords(filtered.standardOutput).first?["fields"] as? [String: Any])
+        #expect(Set(fields.keys) == ["GPS.Latitude", "Exif.ISOSpeedRatings.0"])
+        #expect(fields["Exif.ISOSpeedRatings.0"] as? Int == 320)
+    }
+
+    @Test func metadataSourceCanCallFiletorCLIForTheWholePacket() async throws {
+        let systems = FileSystems()
+        let photo = try await systems.item(at: fixture("metadata-photo", "jpg"))
+        let audio = try await systems.item(at: fixture("metadata-tagged", "mp3"))
+        var source = MetadataSourceDefinition()
+        source.name = "Native CLI fixture"
+        source.extensions = "jpg, mp3"
+        source.script = "filetor_cli metadata --stdin"
+        source.fields = [
+            .init(key: "captureDate", name: "Date", type: .localDateTime),
+            .init(key: "dimensions", name: "Size", type: .dimensions),
+            .init(key: "Exif.DateTimeOriginal", name: "Original EXIF date"),
+            .init(key: "Exif", name: "EXIF group", type: .json),
+            .init(key: "Audio.id3/TPE1", name: "Raw artist"),
+            .init(key: "duration", name: "Duration", type: .duration),
+        ]
+        let results = await systems.fileMetadata(for: [photo, audio], using: source, helpers: "")
+        #expect(results[photo.url]?["captureDate"]?.value == .localDateTime("2026-03-14T09:26:53"))
+        #expect(results[photo.url]?["dimensions"]?.value == .dimensions(width: 24, height: 16))
+        #expect(results[photo.url]?["Exif.DateTimeOriginal"]?.value == .text("2026:03:14 09:26:53"))
+        if case .object(let exif)? = results[photo.url]?["Exif"]?.value {
+            #expect(exif["DateTimeOriginal"] == .text("2026:03:14 09:26:53"))
+        } else {
+            Issue.record("Expected an object for the selected EXIF group.")
+        }
+        #expect(results[photo.url]?["PixelWidth"] == nil)
+        #expect(results[audio.url]?["Audio.id3/TPE1"]?.value == .text("Test artist"))
+        #expect(results[audio.url]?["artist"] == nil)
+        #expect(results[audio.url]?["trackNumber"] == nil)
+        let duration = await systems.fileMetadata(for: audio, requiring: [.duration])[.duration]
+        #expect(duration != nil)
+        #expect(results[audio.url]?["duration"]?.value == duration?.value)
+    }
+
+    private func cliRecords(_ output: String) throws -> [[String: Any]] {
+        try output.split(separator: "\n").map {
+            try #require(JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any])
+        }
     }
 
     private func sampleItem(_ name: String) -> FileItem {

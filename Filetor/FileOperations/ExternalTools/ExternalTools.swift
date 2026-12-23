@@ -424,13 +424,15 @@ nonisolated struct ExternalScript: Sendable {
                 }
                 var environment = ProcessInfo.processInfo.environment
                 environment["FILETOR_TEMP_DIR"] = folder.path
+                environment["FILETOR_CLI_EXECUTABLE"] = Bundle.main.executableURL?.path
                 process.environment = environment
 
-                var command = body
+                var command = #"filetor_cli() { "$FILETOR_CLI_EXECUTABLE" \#(FiletorCLI.launchArgument) "$@"; }"# + "\n"
                 if !helpers.isEmpty {
                     try Data(helpers.utf8).write(to: folder.appending(path: "helpers.zsh"))
-                    command = #"source "$FILETOR_TEMP_DIR/helpers.zsh" || exit $?"# + "\n" + body
+                    command += #"source "$FILETOR_TEMP_DIR/helpers.zsh" || exit $?"# + "\n"
                 }
+                command += body
                 let values = try arguments.enumerated().map { index, argument in
                     switch argument {
                     case .value(let value):

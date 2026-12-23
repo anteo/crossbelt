@@ -1,5 +1,20 @@
 import Foundation
 
+nonisolated struct MetadataScriptInput: Codable {
+    struct File: Codable {
+        let id: String
+        let path: String
+    }
+
+    let files: [File]
+    let fields: [String]?
+
+    init(paths: [String], fields: [String]? = nil) {
+        files = paths.enumerated().map { File(id: "file-\($0.offset + 1)", path: $0.element) }
+        self.fields = fields
+    }
+}
+
 nonisolated enum MetadataSourceScript {
     enum FileResult: Sendable {
         case fields(FileMetadataExtractor.Fields)
@@ -10,15 +25,6 @@ nonisolated enum MetadataSourceScript {
     enum Output: Sendable {
         case file(URL, FileResult)
         case diagnostic(String, isError: Bool)
-    }
-
-    private struct InputFile: Encodable {
-        let id: String
-        let path: String
-    }
-
-    private struct Input: Encodable {
-        let files: [InputFile]
     }
 
     private static let shellHelpers: String = {
@@ -59,10 +65,11 @@ nonisolated enum MetadataSourceScript {
                     continuation.yield(.file(url, .skipped))
                 }
                 guard !matching.isEmpty else { return }
-                let files = matching.enumerated().map { InputFile(id: "file-\($0.offset + 1)", path: $0.element.path) }
+                let request = MetadataScriptInput(paths: matching.map(\.path), fields: source.fields.map(\.key))
+                let files = request.files
                 let byID = Dictionary(uniqueKeysWithValues: zip(files.map(\.id), matching))
                 do {
-                    var input = try JSONEncoder().encode(Input(files: files))
+                    var input = try JSONEncoder().encode(request)
                     input.append(0x0A)
                     let directory = FileManager.default.temporaryDirectory
                     let manifest = Data((files.flatMap { [$0.id, $0.path] }.joined(separator: "\0") + "\0").utf8)
@@ -119,15 +126,17 @@ nonisolated enum MetadataSourceScript {
     }
 
     private static func displayValue(_ value: Any, field: MetadataSourceDefinition.Field) -> String {
-        if let values = value as? [Any] {
-            return values.isEmpty ? "[]" : values.map { displayValue($0, field: field) }.joined(separator: ", ")
-        }
-        if let text = value as? String {
-            return field.enumChoices.first { $0.key == text }?.name ?? text
-        }
-        if field.type == .dimensions, let dimensions = value as? [String: NSNumber],
-           let width = dimensions["width"], let height = dimensions["height"] {
-            return "\(width) × \(height)"
+        if field.type != .json {
+            if let values = value as? [Any] {
+                return values.isEmpty ? "[]" : values.map { displayValue($0, field: field) }.joined(separator: ", ")
+            }
+            if let text = value as? String {
+                return field.enumChoices.first { $0.key == text }?.name ?? text
+            }
+            if field.type == .dimensions, let dimensions = value as? [String: NSNumber],
+               let width = dimensions["width"], let height = dimensions["height"] {
+                return "\(width) × \(height)"
+            }
         }
         guard let data = try? JSONSerialization.data(withJSONObject: value, options: [.fragmentsAllowed, .sortedKeys])
         else { return "—" }

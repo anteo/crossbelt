@@ -17,13 +17,26 @@ nonisolated enum FileMetadataField: String, CaseIterable, Codable, Hashable, Sen
         guard columnID.hasPrefix("metadata.") else { return nil }
         self.init(rawValue: String(columnID.dropFirst("metadata.".count)))
     }
+
+    var scriptKey: String {
+        switch self {
+        case .captureDate: "captureDate"
+        case .dimensions: "dimensions"
+        case .cameraModel: "cameraModel"
+        case .title: "title"
+        case .artist: "artist"
+        case .album: "album"
+        case .trackNumber: "trackNumber"
+        case .duration: "duration"
+        }
+    }
 }
 
 nonisolated enum MetadataValue: Equatable, Sendable {
-    case text(String), integer(Int64), decimal(Double), boolean(Bool)
+    case text(String), integer(Int64), unsignedInteger(UInt64), decimal(Double), boolean(Bool)
     case date(String), localDateTime(String), dateTime(String)
     case duration(Int64), byteSize(Int64), dimensions(width: Int64, height: Int64)
-    case enumeration(String), list([Self])
+    case enumeration(String), list([Self]), object([String: Self]), null
 }
 
 nonisolated struct FileMetadataValue: Equatable, Sendable {

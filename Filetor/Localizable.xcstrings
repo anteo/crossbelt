@@ -12690,6 +12690,28 @@
         }
       }
     },
+    "Could not read photo or audio metadata." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не удалось прочитать метаданные фото или аудио."
+          }
+        }
+      }
+    },
+    "Use filetor_cli metadata --stdin to read the native fields defined in this source." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Команда filetor_cli metadata --stdin прочитает встроенные поля, указанные в настройках источника."
+          }
+        }
+      }
+    },
     "Insert Shell Example" : {
       "extractionState" : "manual",
       "localizations" : {

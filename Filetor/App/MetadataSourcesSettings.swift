@@ -259,6 +259,8 @@ private struct MetadataSourceEditor: View {
         VStack(alignment: .leading, spacing: 8 * scale) {
             Text(L10n.text("Use filetor_meta_each to visit files, filetor_meta_set for one value, and filetor_meta_add for list items."))
                 .font(.system(size: 11 * scale)).foregroundStyle(.secondary)
+            Text(L10n.text("Use filetor_cli metadata --stdin to read the native fields defined in this source."))
+                .font(.system(size: 11 * scale)).foregroundStyle(.secondary)
             ExternalScriptField(text: $source.script, scale: scale, title: L10n.text("Script"), scrolls: true, cancel: cancel)
             HStack {
                 Button(L10n.text("Test on Files…"), action: testScript)
