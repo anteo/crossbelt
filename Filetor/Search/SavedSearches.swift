@@ -220,13 +220,7 @@ nonisolated struct SavedSearch: Codable, Identifiable, Hashable {
         let extensions = extensionList.map { ".\($0)" }
         if !extensions.isEmpty { result.append(extensions.joined(separator: ", ")) }
         if days > 0 { result.append(days == 365 ? L10n.text("Past year") : L10n.format("Last %@ days", "\(days)")) }
-        if let modifiedAfter { result.append(L10n.format("From %@", "\(modifiedAfter.formatted(date: .numeric, time: .omitted))")) }
-        if let modifiedBefore {
-            let lastDay = modifiedBefore.addingTimeInterval(-1)
-            result.append(L10n.format("To %@", "\(lastDay.formatted(date: .numeric, time: .omitted))"))
-        }
-        if let minBytes { result.append(L10n.format("Min %@", "\(ByteCountFormatter.string(fromByteCount: minBytes, countStyle: .file))")) }
-        if let maxBytes { result.append(L10n.format("Max %@", "\(ByteCountFormatter.string(fromByteCount: maxBytes, countStyle: .file))")) }
+        result.append(contentsOf: dateAndSizeBounds)
         result.append(contentsOf: selectedTags.map { L10n.format("Tag: %@", "\($0)") })
         result.append(contentsOf: metadataChips(symbolic: true))
         return result
@@ -240,9 +234,22 @@ nonisolated struct SavedSearch: Codable, Identifiable, Hashable {
         for g in SearchGroup.all where groups.contains(g.key) { bits.append(g.title) }
         bits.append(contentsOf: extensionList)
         if days > 0 { bits.append(days == 365 ? L10n.text("1 year") : L10n.count("%lld days", days)) }
+        bits.append(contentsOf: dateAndSizeBounds)
         bits.append(contentsOf: selectedTags)
         bits.append(contentsOf: metadataChips(symbolic: false))
         return bits.isEmpty ? L10n.text("Saved Search") : bits.joined(separator: ", ")
+    }
+
+    private var dateAndSizeBounds: [String] {
+        var result: [String] = []
+        if let modifiedAfter { result.append(L10n.format("From %@", "\(modifiedAfter.formatted(date: .numeric, time: .omitted))")) }
+        if let modifiedBefore {
+            let lastDay = modifiedBefore.addingTimeInterval(-1)
+            result.append(L10n.format("To %@", "\(lastDay.formatted(date: .numeric, time: .omitted))"))
+        }
+        if let minBytes { result.append(L10n.format("Min %@", "\(ByteCountFormatter.string(fromByteCount: minBytes, countStyle: .file))")) }
+        if let maxBytes { result.append(L10n.format("Max %@", "\(ByteCountFormatter.string(fromByteCount: maxBytes, countStyle: .file))")) }
+        return result
     }
 
     private func metadataChips(symbolic: Bool) -> [String] {
@@ -1421,6 +1428,11 @@ struct SearchOptionsPopover: View {
 
     private func suggestionButton(_ suggestion: SearchHistory.Suggestion) -> some View {
         let isAI = suggestion.kind == .ai
+        let scope = suggestion.query.flatMap { query -> String? in
+            guard !isAI else { return nil }
+            return query.searchesWholeMac ? L10n.text("This Mac") : query.folder
+        }
+        let help = [suggestion.text, scope ?? ""].filter { !$0.isEmpty }.joined(separator: "\n")
         return Button {
             if let query = suggestion.query {
                 apply(query, replaying: suggestion)
@@ -1446,7 +1458,7 @@ struct SearchOptionsPopover: View {
         }
         .buttonStyle(PathsButtonStyle(scale: scale))
         .accessibilityLabel(Text(isAI ? L10n.format("AI Search: %@", "\(suggestion.text)") : suggestion.text))
-        .help(suggestion.text)
+        .help(help)
         .contextMenu {
             if suggestion.isRecent {
                 let command = CommandCatalog["removeSearchSuggestion"]

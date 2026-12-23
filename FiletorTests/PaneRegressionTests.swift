@@ -1097,6 +1097,79 @@ private final class PaneBackgroundRows: NSObject, NSTableViewDataSource, NSTable
     #expect(pane.currentSearch.textTerm == "photo")
 }
 
+@Test @MainActor func conditionOnlySearchHistoryUsesSuggestedNameAndCanReplay() async throws {
+    let suite = "FiletorTests.SearchHistoryReplay.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let root = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let timestamp = Date(timeIntervalSince1970: 1_700_000_000)
+    let day: TimeInterval = 86_400
+    for (name, size, date) in [("match.txt", 8, timestamp), ("small.txt", 1, timestamp),
+                               ("older.txt", 8, timestamp.addingTimeInterval(-2 * day))] {
+        let url = root.appending(path: name)
+        try Data(repeating: 65, count: size).write(to: url)
+        try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: url.path)
+    }
+
+    let query = SavedSearch(folder: root.path, recursive: false,
+                            modifiedAfter: timestamp.addingTimeInterval(-day),
+                            modifiedBefore: timestamp.addingTimeInterval(day), minBytes: 4, maxBytes: 10)
+    #expect(query.suggestedName == query.chips.joined(separator: ", "))
+    SearchHistory.record(query, kind: .files, defaults: defaults)
+    SearchHistory.record(SavedSearch(folder: root.path), kind: .files, defaults: defaults)
+    let entries = SearchHistory.suggestions(includeAI: false, defaults: defaults)
+    #expect(entries.count == 1)
+    let entry = try #require(entries.first)
+    #expect(entry.text == query.suggestedName)
+    let restored = try #require(entry.query)
+    #expect(restored == query)
+
+    let pane = PaneModel(url: root, fileSystems: FileSystems())
+    pane.applySearch(restored)
+    try #require(await waitForPane { !pane.searching })
+    #expect(pane.visibleFiles().map(\.name) == ["match.txt"])
+
+    var named = query
+    named.nameContains = "match"
+    SearchHistory.record(named, kind: .files, defaults: defaults)
+    let textOnly = SavedSearch(folder: root.path, nameContains: "match")
+    SearchHistory.record(textOnly, kind: .files, defaults: defaults)
+    SearchHistory.record(query, kind: .ai, prompt: "Files from November", defaults: defaults)
+    let all = SearchHistory.suggestions(includeAI: true, defaults: defaults)
+    #expect(all.contains { $0.kind == .files && $0.text == named.suggestedName && $0.query == named })
+    #expect(all.contains { $0.kind == .files && $0.text == textOnly.suggestedName && $0.query == textOnly })
+    #expect(all.contains { $0.kind == .ai && $0.text == "Files from November" })
+}
+
+@Test @MainActor func conditionOnlySearchHistoryKeepsAndRemovesDistinctQueriesWithTheSameName() throws {
+    let suite = "FiletorTests.SearchHistoryIdentity.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let sourceID = UUID()
+    let fieldID = UUID()
+    let condition = MetadataSearchCondition(sourceID: sourceID, fieldID: fieldID, part: .value,
+                                           label: "Photo · Camera", comparison: .contains, text: "IXUS")
+    let first = SavedSearch(folder: "/Pictures/First", metadataConditions: [condition])
+    let second = SavedSearch(folder: "/Pictures/Second", metadataConditions: [condition])
+    let anotherCondition = MetadataSearchCondition(sourceID: UUID(), fieldID: fieldID, part: .value,
+                                                  label: condition.label, comparison: .contains, text: "IXUS")
+    let third = SavedSearch(folder: first.folder, metadataConditions: [anotherCondition])
+    for query in [first, second, third] { SearchHistory.record(query, kind: .files, defaults: defaults) }
+
+    var repeated = first
+    repeated.id = UUID()
+    repeated.metadataFilters[0].id = UUID()
+    SearchHistory.record(repeated, kind: .files, defaults: defaults)
+    let entries = SearchHistory.suggestions(includeAI: false, defaults: defaults)
+    #expect(entries.count == 3)
+    #expect(Set(entries.map(\.text)) == [first.suggestedName])
+    let toRemove = try #require(entries.first { $0.query?.id == repeated.id })
+    SearchHistory.remove(toRemove, defaults: defaults)
+    let remaining = SearchHistory.suggestions(includeAI: false, defaults: defaults)
+    #expect(Set(remaining.compactMap(\.query)) == [second, third])
+}
+
 @Test @MainActor func liveAndSavedSearchUseTheSameKindAndScope() async throws {
     let root = try temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: root) }

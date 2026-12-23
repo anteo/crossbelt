@@ -26,20 +26,52 @@ enum SearchHistory {
         var query: SavedSearch?
     }
 
+    private enum Identity: Hashable {
+        case text(String)
+        case query(SavedSearch)
+
+        private static let ignoredID = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
+
+        init(text: String, kind: Kind, query: SavedSearch?) {
+            guard kind == .files, var query else {
+                self = .text(text.lowercased())
+                return
+            }
+            query.id = Self.ignoredID
+            query.name = ""
+            query.nameContains = query.textTerm.lowercased()
+            query.searchContents = query.matchesContents ? true : nil
+            query.groups = Set(query.groups).sorted()
+            query.extensions = Set(query.extensionList).sorted().joined(separator: ",")
+            query.selectedTags = Set(query.selectedTags).sorted()
+            query.recursive = query.includesSubfolders
+            query.usesCurrentFolder = query.usesCurrentFolder == true ? true : nil
+            query.metadataFilters = query.activeMetadataFilters.map {
+                MetadataSearchCondition(id: Self.ignoredID, sourceID: $0.sourceID, fieldID: $0.fieldID,
+                                        part: $0.part, label: "", comparison: $0.comparison, text: $0.text)
+            }.sorted {
+                ($0.sourceID.uuidString, $0.fieldID.uuidString, $0.part.rawValue, $0.comparison.rawValue, $0.text)
+                    < ($1.sourceID.uuidString, $1.fieldID.uuidString, $1.part.rawValue, $1.comparison.rawValue, $1.text)
+            }
+            self = .query(query)
+        }
+    }
+
     private static let visiblePerKind = 4
     private static let historyLimit = 50
     private static let examples = [L10n.text("VectorCraft and Illustrator files from last week"), L10n.text("PDFs from last week"),
                                    L10n.text("Photos from last week"), L10n.text("Zip files from this month")]
 
-    static func suggestions(includeAI: Bool) -> [Suggestion] {
+    static func suggestions(includeAI: Bool, defaults: UserDefaults = .standard) -> [Suggestion] {
         let kinds: [Kind] = includeAI ? [.files, .ai] : [.files]
         let recent = kinds.flatMap { kind -> [(suggestion: Suggestion, last: Date)] in
-            load(kind).prefix(visiblePerKind).map { entry in
-                (Suggestion(text: entry.text, kind: kind, isRecent: true, query: entry.query), entry.last)
+            load(kind, from: defaults).prefix(visiblePerKind).map { entry in
+                let title = kind == .files ? entry.query?.suggestedName ?? entry.text : entry.text
+                return (Suggestion(text: title, kind: kind, isRecent: true, query: entry.query), entry.last)
             }
         }
         var result = recent.sorted { $0.last > $1.last }.map { $0.suggestion }
-        if includeAI, result.isEmpty, UserDefaults.standard.data(forKey: Kind.ai.storageKey) == nil {
+        if includeAI, result.isEmpty, defaults.data(forKey: Kind.ai.storageKey) == nil {
             result = examples.prefix(visiblePerKind).map {
                 Suggestion(text: $0, kind: .ai, isRecent: false, query: nil)
             }
@@ -47,35 +79,43 @@ enum SearchHistory {
         return result
     }
 
-    private static func load(_ kind: Kind) -> [Entry] {
-        guard let data = UserDefaults.standard.data(forKey: kind.storageKey),
+    private static func load(_ kind: Kind, from defaults: UserDefaults) -> [Entry] {
+        guard let data = defaults.data(forKey: kind.storageKey),
               let entries = try? JSONDecoder().decode([Entry].self, from: data) else { return [] }
-        var seen = Set<String>()
+        var seen = Set<Identity>()
         return entries.sorted { $0.last > $1.last }.filter { entry in
-            guard kind == .ai || entry.query?.textTerm.isEmpty != true else { return false }
-            return seen.insert(entry.text.lowercased()).inserted
+            guard kind == .ai || entry.query?.isEmpty != true else { return false }
+            return seen.insert(Identity(text: entry.text, kind: kind, query: entry.query)).inserted
         }
     }
 
-    private static func save(_ entries: [Entry], kind: Kind) {
+    private static func save(_ entries: [Entry], kind: Kind, in defaults: UserDefaults) {
         if let data = try? JSONEncoder().encode(entries) {
-            UserDefaults.standard.set(data, forKey: kind.storageKey)
+            defaults.set(data, forKey: kind.storageKey)
         }
     }
 
-    static func record(_ query: SavedSearch, kind: Kind, prompt: String? = nil) {
-        let text = (kind == .ai ? prompt ?? "" : query.textTerm).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, !query.isEmpty else { return }
-        var entries = load(kind).filter { $0.text.caseInsensitiveCompare(text) != .orderedSame }
+    static func record(_ query: SavedSearch, kind: Kind, prompt: String? = nil, defaults: UserDefaults = .standard) {
+        guard !query.isEmpty else { return }
+        let text: String
+        if kind == .ai { text = (prompt ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
+        else { text = query.suggestedName }
+        guard !text.isEmpty else { return }
+        let identity = Identity(text: text, kind: kind, query: query)
+        var entries = load(kind, from: defaults).filter {
+            Identity(text: $0.text, kind: kind, query: $0.query) != identity
+        }
         entries.insert(Entry(text: text, last: .now, query: query), at: 0)
-        save(Array(entries.prefix(historyLimit)), kind: kind)
+        save(Array(entries.prefix(historyLimit)), kind: kind, in: defaults)
     }
 
-    static func remove(_ suggestion: Suggestion) {
-        let entries = load(suggestion.kind).filter {
-            $0.text.caseInsensitiveCompare(suggestion.text) != .orderedSame
+    static func remove(_ suggestion: Suggestion, defaults: UserDefaults = .standard) {
+        let kind = suggestion.kind
+        let identity = Identity(text: suggestion.text, kind: kind, query: suggestion.query)
+        let entries = load(kind, from: defaults).filter {
+            Identity(text: $0.text, kind: kind, query: $0.query) != identity
         }
-        save(entries, kind: suggestion.kind)
+        save(entries, kind: kind, in: defaults)
     }
 }
 
