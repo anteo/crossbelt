@@ -5,10 +5,19 @@
 ### Features
 
 - In icon view, adjust icon size with the slider or its − and + buttons in the status row beneath the folder path. Filetor+ remembers this size independently of list row height.
+- Create scripted **Metadata Sources** and preview the extracted values on selected files. The included **Photo** and **Audio** sources are editable and use the same editor and column settings as custom sources.
+- Use `filetor_cli metadata` in External Tools and metadata scripts to stream photo and audio metadata as one JSON result per file. Pass `--fields` to select native fields, or use the fields declared by the source with `--stdin`.
+- Add fields from metadata sources as file list columns. Sort by a metadata column as values arrive, and stop reading from the status line below the folder path. Metadata columns and sorting are available for local folders and mounted shares.
+- Add metadata conditions in **Search Options** for text, numbers, dates and whether a field has a value. Filter and sort results on local disks and mounted shares, and save the conditions with the search.
+- In **Batch Rename**, insert values from configured metadata sources, including custom fields. Existing templates using photo or audio metadata are linked to the included sources.
 
 ### Improvements
 
-- Photo thumbnails preserve their proportions and orientation in icon view, with rounded corners and a subtle shadow.
+- Photo and video thumbnails preserve their proportions in icon view. Photo thumbnails also preserve orientation and have rounded corners and a subtle shadow.
+- Metadata columns, search and Batch Rename share a background cache. Rows show cached values immediately during scrolling, and new values appear as each file finishes. The pane’s status line shows **Reading metadata…** when column extraction takes longer than 150 ms.
+- Keyboard navigation reuses the current row order, keeping arrow keys and Fn-arrow shortcuts responsive in large folders.
+- **Search Options** keeps common controls visible and adds other filters through **Add Condition**. Recent searches include searches that contain only conditions and use the same name generator as saved searches. Long labels are shortened in the middle.
+- Dropdowns in settings and search use a consistent neutral style.
 
 ### Bug fixes
 
