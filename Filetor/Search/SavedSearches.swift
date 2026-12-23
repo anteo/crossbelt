@@ -1378,11 +1378,12 @@ struct SearchOptionsPopover: View {
                 .id(draft.id)
             if let firstSuggestion = suggestions.first {
                 Divider()
-                VStack(alignment: .leading, spacing: 6 * scale) {
+                let spacing = 6 * scale
+                VStack(alignment: .leading, spacing: spacing) {
                     Text(L10n.text(firstSuggestion.isRecent ? "Recent Searches" : "Suggested Searches"))
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.secondary)
-                    SuggestionFlow(spacing: 6 * scale) {
+                    SuggestionFlow(spacing: spacing, minimumItemsPerRow: 2) {
                         ForEach(suggestions, id: \.self) { suggestion in
                             suggestionButton(suggestion)
                         }
@@ -1453,7 +1454,7 @@ struct SearchOptionsPopover: View {
                 }
                 Text(suggestion.text)
                     .lineLimit(1)
-                    .frame(maxWidth: 250 * scale, alignment: .leading)
+                    .truncationMode(.middle)
             }
         }
         .buttonStyle(PathsButtonStyle(scale: scale))

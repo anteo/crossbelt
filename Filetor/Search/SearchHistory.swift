@@ -122,19 +122,30 @@ enum SearchHistory {
 /// Places items left to right and wraps them to the next row when the width runs out.
 struct SuggestionFlow: Layout {
     var spacing: CGFloat
+    var minimumItemsPerRow: Int? = nil
 
-    private func place(_ subviews: Subviews, width: CGFloat) -> (points: [CGPoint], size: CGSize) {
+    private func place(_ subviews: Subviews, width: CGFloat)
+        -> (points: [CGPoint], proposals: [ProposedViewSize], size: CGSize) {
         var x: CGFloat = 0, y: CGFloat = 0, rowHeight: CGFloat = 0, maxX: CGFloat = 0
-        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        let itemLimit = minimumItemsPerRow.flatMap { count -> CGFloat? in
+            guard width.isFinite, count > 0 else { return nil }
+            return max(0, ((width - CGFloat(count - 1) * spacing) / CGFloat(count)).rounded(.down))
+        }
+        let measurements = subviews.map { view -> (size: CGSize, proposal: ProposedViewSize) in
+            let ideal = view.sizeThatFits(.unspecified)
+            guard let itemLimit, ideal.width > itemLimit else { return (ideal, .unspecified) }
+            let proposal = ProposedViewSize(width: itemLimit, height: nil)
+            return (view.sizeThatFits(proposal), proposal)
+        }
         var points: [CGPoint] = []
         var rowStart = 0
         func centerRow() {
             for index in rowStart..<points.count {
-                points[index].y += (rowHeight - sizes[index].height) / 2
+                points[index].y += (rowHeight - measurements[index].size.height) / 2
             }
         }
 
-        for size in sizes {
+        for (size, _) in measurements {
             if x > 0, x + size.width > width {
                 centerRow()
                 rowStart = points.count
@@ -148,7 +159,8 @@ struct SuggestionFlow: Layout {
             rowHeight = max(rowHeight, size.height)
         }
         centerRow()
-        return (points, CGSize(width: maxX, height: y + rowHeight))
+        let layoutWidth = itemLimit == nil ? maxX : width
+        return (points, measurements.map { $0.proposal }, CGSize(width: layoutWidth, height: y + rowHeight))
     }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
@@ -157,8 +169,9 @@ struct SuggestionFlow: Layout {
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         let result = place(subviews, width: bounds.width)
-        for (view, point) in zip(subviews, result.points) {
-            view.place(at: CGPoint(x: bounds.minX + point.x, y: bounds.minY + point.y), anchor: .topLeading, proposal: .unspecified)
+        for ((view, point), itemProposal) in zip(zip(subviews, result.points), result.proposals) {
+            view.place(at: CGPoint(x: bounds.minX + point.x, y: bounds.minY + point.y),
+                       anchor: .topLeading, proposal: itemProposal)
         }
     }
 }
