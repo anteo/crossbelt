@@ -9372,6 +9372,17 @@
         }
       }
     },
+    "Choose a metadata field." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Выберите поле метаданных."
+          }
+        }
+      }
+    },
     "Unavailable field" : {
       "extractionState" : "manual",
       "localizations" : {

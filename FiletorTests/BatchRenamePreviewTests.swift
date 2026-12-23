@@ -60,6 +60,92 @@ import Testing
     #expect(afterDeletion.draft == .init(rules: [changedRule]))
 }
 
+@Test @MainActor func batchRenameMigratesLegacyMetadataRulesInDraftAndTemplates() throws {
+    let suite = "BatchRenameTests.LegacyMetadata.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let sources = MetadataSourceStore(defaults: defaults)
+    let photo = try #require(sources.sources.first { $0.mimeTypes == "image/*" })
+    let audio = try #require(sources.sources.first { $0.mimeTypes == "audio/*" })
+    let date = try #require(photo.fields.first { $0.key == "captureDate" })
+    let artist = try #require(audio.fields.first { $0.key == "artist" })
+    let dateRule = BatchRenameRule(operation: .metadata, position: .beginning, dateSuffix: "_")
+    let artistRule = BatchRenameRule(operation: .metadata, datePrefix: "_")
+    let templateID = UUID()
+    let encoder = JSONEncoder()
+    let oldDraft = BatchRenameTemplateStore.Draft(rules: [dateRule], templateID: templateID)
+    defaults.set(try encoder.encode(oldDraft), forKey: "batchRename.lastDraft")
+
+    let saved = BatchRenameTemplateStore.Template(id: templateID, name: "Artist", rules: [artistRule])
+    let raw = try JSONSerialization.jsonObject(with: encoder.encode([saved]))
+    var templates = try #require(raw as? [[String: Any]])
+    var rules = try #require(templates[0]["rules"] as? [[String: Any]])
+    rules[0]["contentField"] = "Artist"
+    templates[0]["rules"] = rules
+    defaults.set(try JSONSerialization.data(withJSONObject: templates), forKey: "batchRename.templates")
+
+    let migrated = BatchRenameTemplateStore(defaults: defaults, metadataSources: sources)
+    var expectedDate = dateRule
+    expectedDate.metadataField = .init(sourceID: photo.id, fieldID: date.id)
+    var expectedArtist = artistRule
+    expectedArtist.metadataField = .init(sourceID: audio.id, fieldID: artist.id)
+    #expect(migrated.draft == .init(rules: [expectedDate], templateID: templateID))
+    #expect(migrated.templates.first?.id == templateID)
+    #expect(migrated.templates.first?.name == "Artist")
+    #expect(migrated.templates.first?.rules == [expectedArtist])
+
+    sources.delete(photo.id)
+    let reopened = BatchRenameTemplateStore(defaults: defaults, metadataSources: sources)
+    #expect(reopened.draft == migrated.draft)
+    reopened.remember(.init(rules: [dateRule]))
+    #expect(BatchRenameTemplateStore(defaults: defaults, metadataSources: sources).draft.rules == [dateRule])
+}
+
+@Test func batchRenameReadsCustomMetadataInBatchesAndReusesTheSourceCache() async throws {
+    let root = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let urls = ["warm.txt", "cold.txt", "plain.txt"].map { root.appending(path: $0) }
+    for url in urls { try Data().write(to: url) }
+    let systems = FileSystems()
+    let project = MetadataSourceDefinition.Field(key: "project", name: "Project")
+    let take = MetadataSourceDefinition.Field(key: "take", name: "Take", type: .integer)
+    var source = MetadataSourceDefinition()
+    source.name = "Production tags"
+    source.extensions = "txt"
+    source.fields = [project, take]
+    source.script = #"""
+    read_project() {
+        print -r -- "$$:${1:t}" >> "${1:h}/reads.log"
+        [[ "${1:t}" != "plain.txt" ]] || return 0
+        filetor_meta_set project "$(project_name)"
+        filetor_meta_set take 7
+    }
+    filetor_meta_each read_project
+    """#
+    let helpers = "project_name() { print -r -- Studio; }"
+    let item = try await systems.item(at: urls[0])
+    let warm = await systems.fileMetadata(for: [item], using: source, helpers: helpers)
+    #expect(warm[item.url]?["project"]?.display == "Studio")
+
+    let rules = [
+        BatchRenameRule(operation: .metadata, position: .beginning, dateSuffix: "_",
+                        metadataField: .init(sourceID: source.id, fieldID: project.id)),
+        BatchRenameRule(operation: .metadata, datePrefix: "-",
+                        metadataField: .init(sourceID: source.id, fieldID: take.id)),
+        BatchRenameRule(operation: .add, text: "-final"),
+    ]
+    let preview = try await BatchRenamePreview.load(urls: urls, nativeURLs: urls, using: systems)
+    let request = BatchRenamePreview.Request(rules: rules, metadataSources: [source], scriptHelpers: helpers)
+    for _ in 0..<2 {
+        let result = try await request.evaluate(in: preview)
+        #expect(result.rows.map(\.name) == ["Studio_warm-7-final.txt", "Studio_cold-7-final.txt", "plain-final.txt"])
+        #expect(result.conflictCount == 0)
+    }
+    let reads = try String(contentsOf: root.appending(path: "reads.log"), encoding: .utf8).split(separator: "\n")
+    #expect(reads.map { $0.split(separator: ":").last } == ["warm.txt", "cold.txt", "plain.txt"])
+    #expect(Set(reads.dropFirst().map { $0.split(separator: ":").first }).count == 1)
+}
+
 @Test func batchRenamePreviewAppliesRulesInOrderAndNumbersInPreviewOrder() async throws {
     let root = try temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: root) }

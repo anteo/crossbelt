@@ -8,7 +8,7 @@ import os
 private final class MediaFixtureBundle {}
 
 struct FileContentMetadataTests {
-    @Test func photoMetadataIsSharedWithBatchRenameAndMissingValuesSkipOneRule() async throws {
+    @Test @MainActor func photoMetadataIsSharedWithBatchRenameAndMissingValuesSkipOneRule() async throws {
         let root = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         let tagged = root.appending(path: "tagged.jpg")
@@ -30,18 +30,24 @@ struct FileContentMetadataTests {
         #expect(missing[.captureDate] == nil)
         #expect(missing[.dimensions]?.display == "24×16")
 
+        let suite = "FiletorTests.PhotoRename.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let source = try #require(MetadataSourceStore(defaults: defaults).sources.first { $0.mimeTypes == "image/*" })
+        let date = try #require(source.fields.first { $0.key == "captureDate" })
         let urls = [tagged, untagged]
         let preview = try await BatchRenamePreview.load(urls: urls, nativeURLs: urls, using: systems)
         let rules = [
-            BatchRenameRule(operation: .metadata, position: .beginning, dateSuffix: "_", contentField: .captureDate),
+            BatchRenameRule(operation: .metadata, position: .beginning, dateSuffix: "_",
+                            metadataField: .init(sourceID: source.id, fieldID: date.id)),
             BatchRenameRule(operation: .add, text: "-done"),
         ]
-        let rows = try await preview.rows(for: rules)
+        let rows = try await preview.rows(for: rules, sources: [source])
         #expect(rows.map(\.name) == ["2026-03-14_09-26-53_tagged-done.jpg", "untagged-done.jpg"])
         #expect(rows.allSatisfy { $0.problem == nil })
     }
 
-    @Test(arguments: ["m4a", "mp3"])
+    @Test(arguments: ["m4a", "mp3"]) @MainActor
     func audioMetadataReadsTagsTrackAndDuration(_ fileExtension: String) async throws {
         let url = try fixture("metadata-tagged", fileExtension)
         let systems = FileSystems()
@@ -55,6 +61,17 @@ struct FileContentMetadataTests {
         #expect(tags[.duration]?.display == "0:01")
         #expect(tags[.duration]?.filename == "0-01")
         #expect(tags[.dimensions] == nil)
+
+        let suite = "FiletorTests.AudioRename.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let source = try #require(MetadataSourceStore(defaults: defaults).sources.first { $0.mimeTypes == "audio/*" })
+        let duration = try #require(source.fields.first { $0.key == "duration" })
+        let rule = BatchRenameRule(operation: .metadata, datePrefix: "_",
+                                   metadataField: .init(sourceID: source.id, fieldID: duration.id))
+        let preview = try await BatchRenamePreview.load(urls: [url], nativeURLs: [url], using: systems)
+        let rows = try await preview.rows(for: [rule], sources: [source])
+        #expect(rows.map(\.name) == ["metadata-tagged_0-01.\(fileExtension)"])
     }
 
     @Test func untaggedAudioHasDurationAndNoDescriptiveTags() async throws {

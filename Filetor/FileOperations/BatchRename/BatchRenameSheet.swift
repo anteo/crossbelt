@@ -17,7 +17,8 @@ struct BatchRenameSheet: View {
     @Environment(\.closePanel) private var dismiss
     @AppStorage("textSize") private var textSize = 1
 
-    @State private var request = BatchRenamePreview.Request(rules: BatchRenameTemplateStore.shared.draft.rules)
+    @State private var rules = BatchRenameTemplateStore.shared.draft.rules
+    @State private var waitsForTyping = false
     @State private var selectedTemplateID = BatchRenameTemplateStore.shared.draft.templateID
     @State private var templateDialog: TemplateDialog?
     @State private var templateName = ""
@@ -31,7 +32,13 @@ struct BatchRenameSheet: View {
     @State private var invalidPattern: BatchRenameRule.InvalidPattern?
     @State private var loadFailed = false
 
-    private var rules: [BatchRenameRule] { request.rules }
+    private var metadataSources: [MetadataSourceDefinition] { app.active.metadataSources.sources }
+    private var request: BatchRenamePreview.Request {
+        let sourceIDs = Set(rules.filter { $0.operation == .metadata }.compactMap { $0.metadataField?.sourceID })
+        return .init(rules: rules, waitsForTyping: waitsForTyping,
+                     metadataSources: metadataSources.filter { sourceIDs.contains($0.id) },
+                     scriptHelpers: sourceIDs.isEmpty ? "" : app.active.externalTools.scriptHelpers)
+    }
     private var scale: CGFloat { UIScale.value(textSize) }
     private var ruleRowHeight: CGFloat { 28 * scale }
     private var ruleRowSpacing: CGFloat { 2 * scale }
@@ -277,7 +284,8 @@ struct BatchRenameSheet: View {
     }
 
     private func setRules(_ rules: [BatchRenameRule], waitsForTyping: Bool = false) {
-        request = .init(rules: rules, waitsForTyping: waitsForTyping)
+        self.rules = rules
+        self.waitsForTyping = waitsForTyping
         rememberDraft()
     }
 
@@ -398,10 +406,35 @@ struct BatchRenameSheet: View {
                 }
                 insertionAffixes(rule)
             case .metadata:
-                picker("Metadata", rule.metadataField)
+                metadataPicker(rule)
                 picker("Position", rule.position)
                 insertionAffixes(rule)
             }
+        }
+    }
+
+    private func metadataPicker(_ rule: Binding<BatchRenameRule>) -> some View {
+        let selected = rule.wrappedValue.metadataField
+        let isAvailable = metadataSources.contains { source in
+            source.id == selected?.sourceID && source.fields.contains { $0.id == selected?.fieldID }
+        }
+        return labeledControl("Metadata") {
+            Picker(L10n.text("Metadata"), selection: rule.metadataField) {
+                Text(L10n.text("Choose a metadata field.")).tag(nil as BatchRenameRule.MetadataField?)
+                if let selected, !isAvailable {
+                    Text(L10n.text("Unavailable field")).tag(Optional(selected))
+                }
+                ForEach(metadataSources) { source in
+                    Section(source.name) {
+                        ForEach(source.fields) { field in
+                            Text(field.name).tag(Optional(BatchRenameRule.MetadataField(sourceID: source.id, fieldID: field.id)))
+                        }
+                    }
+                }
+            }
+            .neutralMenuStyle()
+            .labelsHidden()
+            .disabled(metadataSources.isEmpty)
         }
     }
 

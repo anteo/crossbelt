@@ -42,6 +42,11 @@ nonisolated struct BatchRenameRule: Codable, Identifiable, Equatable, Sendable {
         var errorDescription: String? { message }
     }
 
+    struct MetadataField: Codable, Hashable, Sendable {
+        let sourceID: UUID
+        let fieldID: UUID
+    }
+
     var id = UUID()
     var operation: Operation = .replace
     var target: Target = .name
@@ -58,12 +63,7 @@ nonisolated struct BatchRenameRule: Codable, Identifiable, Equatable, Sendable {
     var start = "1"
     var step = "1"
     var digits = "1"
-    var contentField: FileMetadataField?
-
-    var metadataField: FileMetadataField {
-        get { contentField ?? .captureDate }
-        set { contentField = newValue }
-    }
+    var metadataField: MetadataField?
 
     func isTextEdit(of previous: Self) -> Bool {
         var comparison = self
@@ -107,7 +107,7 @@ nonisolated struct BatchRenameRule: Codable, Identifiable, Equatable, Sendable {
         return formatter
     }
 
-    func apply(to name: String, at index: Int, item: FileItem, metadata: FileContentMetadata, dateFormatter: DateFormatter?,
+    func apply(to name: String, at index: Int, item: FileItem, metadataToken: String?, dateFormatter: DateFormatter?,
                regex: NSRegularExpression?) -> String? {
         let isFolder = item.expandable
         let ext = isFolder ? "" : (name as NSString).pathExtension
@@ -155,7 +155,7 @@ nonisolated struct BatchRenameRule: Codable, Identifiable, Equatable, Sendable {
             guard !formattedDate.isEmpty else { return nil }
             result = inserting(datePrefix + formattedDate + dateSuffix, into: value)
         case .metadata:
-            guard let token = metadata[metadataField]?.filename else { return name }
+            guard let token = metadataToken else { return name }
             result = inserting(datePrefix + token + dateSuffix, into: value)
         }
 
@@ -170,6 +170,22 @@ nonisolated struct BatchRenameRule: Codable, Identifiable, Equatable, Sendable {
     private func inserting(_ text: String, into value: String, separated: Bool = false) -> String {
         let separator = separated && !value.isEmpty ? " " : ""
         return position == .beginning ? text + separator + value : value + separator + text
+    }
+
+    static func filenameToken(_ metadata: FileMetadataValue) -> String? {
+        let text: String
+        switch metadata.value {
+        case .null: return nil
+        case .localDateTime(let date), .dateTime(let date):
+            text = date.replacingOccurrences(of: "T", with: "_").replacingOccurrences(of: ":", with: "-")
+        case .duration(let milliseconds):
+            let seconds = milliseconds / 1_000
+            text = "\(seconds / 60)-" + String(format: "%02lld", seconds % 60)
+        case .dimensions(let width, let height):
+            text = "\(width)×\(height)"
+        default: text = metadata.filename
+        }
+        return text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : text
     }
 }
 
@@ -195,11 +211,13 @@ nonisolated struct BatchRenamePreview: Sendable {
         static let typingDelay: Duration = .milliseconds(200)
         let rules: [BatchRenameRule]
         var waitsForTyping = false
+        var metadataSources: [MetadataSourceDefinition] = []
+        var scriptHelpers = ""
 
         @concurrent
         func evaluate(in preview: BatchRenamePreview) async throws -> Result {
             if waitsForTyping { try await Task.sleep(for: Self.typingDelay) }
-            let rows = try await preview.rows(for: rules)
+            let rows = try await preview.rows(for: rules, sources: metadataSources, helpers: scriptHelpers)
             var changedOrConflictingRows: [Row] = []
             var changedCount = 0
             var conflictCount = 0
@@ -278,25 +296,45 @@ nonisolated struct BatchRenamePreview: Sendable {
     }
 
     @concurrent
-    func rows(for rules: [BatchRenameRule]) async throws -> [Row] {
+    func rows(for rules: [BatchRenameRule], sources: [MetadataSourceDefinition] = [], helpers: String = "") async throws -> [Row] {
         try Task.checkCancellation()
+        let sourcesByID = Dictionary(uniqueKeysWithValues: sources.map { ($0.id, $0) })
         let preparedRules = try rules.map {
             try Task.checkCancellation()
-            return ($0, try $0.compileRegex(), try $0.makeDateFormatter())
+            var metadataField: (sourceID: UUID, key: String)?
+            if $0.operation == .metadata {
+                guard let selection = $0.metadataField else {
+                    throw BatchRenameRule.InvalidPattern(ruleID: $0.id, message: L10n.text("Choose a metadata field."))
+                }
+                guard let field = sourcesByID[selection.sourceID]?.fields.first(where: { $0.id == selection.fieldID }) else {
+                    throw BatchRenameRule.InvalidPattern(ruleID: $0.id, message: L10n.text("Unavailable field"))
+                }
+                metadataField = (selection.sourceID, field.key)
+            }
+            return (rule: $0, regex: try $0.compileRegex(), dateFormatter: try $0.makeDateFormatter(), metadataField: metadataField)
         }
-        let fields = Set(rules.lazy.filter { $0.operation == .metadata }.map(\.metadataField))
+        let sourceIDs = Set(preparedRules.compactMap { $0.metadataField?.sourceID })
+        var metadataBySource: [UUID: FileMetadataExtractor.Results] = [:]
+        if !sourceIDs.isEmpty {
+            let items = entries.map(\.item)
+            for source in sources where sourceIDs.contains(source.id) {
+                try Task.checkCancellation()
+                metadataBySource[source.id] = await fileSystems.fileMetadata(for: items, using: source, helpers: helpers)
+            }
+        }
         var changingSources: [URL: Set<String>] = [:]
         var destinations: [URL: [String: Int]] = [:]
         var rows: [Row] = []
         for (index, entry) in entries.enumerated() {
             try Task.checkCancellation()
-            let metadata = fields.isEmpty ? [:] : await fileSystems.fileMetadata(for: entry.item, requiring: fields)
-            try Task.checkCancellation()
             let original = entry.url.lastPathComponent
             var name = original
             var problem: String?
-            for (rule, regex, dateFormatter) in preparedRules {
-                guard let next = rule.apply(to: name, at: index, item: entry.item, metadata: metadata, dateFormatter: dateFormatter,
+            for (rule, regex, dateFormatter, metadataField) in preparedRules {
+                let token = metadataField.flatMap {
+                    metadataBySource[$0.sourceID]?[entry.url]?[$0.key]
+                }.flatMap(BatchRenameRule.filenameToken)
+                guard let next = rule.apply(to: name, at: index, item: entry.item, metadataToken: token, dateFormatter: dateFormatter,
                                             regex: regex) else {
                     problem = rule.operation == .date ? L10n.text("The selected date is unavailable.")
                         : L10n.text("Enter a valid start, nonzero step and 1–12 digits.")
