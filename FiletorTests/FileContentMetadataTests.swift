@@ -3,6 +3,7 @@ import ImageIO
 import Testing
 import UniformTypeIdentifiers
 @testable import Filetor
+import os
 
 private final class MediaFixtureBundle {}
 
@@ -245,6 +246,36 @@ struct FileContentMetadataTests {
 
         await cache.invalidate([warm.url])
         #expect(cache.readyFields(for: warm, source: extractor.id) == nil)
+    }
+
+    @Test func fullMetadataCacheKeepsItemsRecentlyReadByTheTable() async throws {
+        let cache = FileMetadataCache()
+        let painted = sampleItem("painted")
+        let streamed = sampleItem("streamed")
+        let oldest = sampleItem("oldest")
+        let newcomers = [sampleItem("new-1"), sampleItem("new-2")]
+        let extracted = OSAllocatedUnfairLock(initialState: [URL]())
+        let extractor = FileMetadataExtractor(id: .script(UUID(), revision: 1, helpers: "")) { items, emit in
+            extracted.withLock { $0.append(contentsOf: items.map(\.url)) }
+            for item in items { await emit((item.url, ["name": FileMetadataValue(item.name)])) }
+        }
+
+        _ = await cache.metadata(for: [painted, streamed, oldest], using: extractor, priority: .background)
+        let filler = (0..<2_045).map { sampleItem("filler-\($0)") }
+        _ = await cache.metadata(for: filler, using: extractor, priority: .background)
+        #expect(cache.readyFields(for: painted, source: extractor.id)?["name"]?.display == "painted")
+        #expect(await cache.metadata(for: [streamed], using: extractor, priority: .visible)[streamed.url] != nil)
+        _ = await cache.metadata(for: newcomers, using: extractor, priority: .background)
+        #expect(cache.readyFields(for: oldest, source: extractor.id) == nil)
+
+        extracted.withLock { $0.removeAll() }
+        for item in [painted, streamed, painted] {
+            let updates = await cache.updates(for: [item], using: extractor, priority: .visible, debounceMisses: true)
+            var iterator = updates.makeAsyncIterator()
+            #expect(await iterator.next()?.fields["name"]?.display == item.name)
+            #expect(await iterator.next() == nil)
+        }
+        #expect(extracted.withLock { $0.isEmpty })
     }
 
     @Test @MainActor func stoppingMetadataSortCancelsOnlyReadsWithoutOtherConsumers() async throws {

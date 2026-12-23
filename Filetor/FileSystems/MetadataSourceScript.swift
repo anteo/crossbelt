@@ -39,8 +39,12 @@ nonisolated enum MetadataSourceScript {
     static func extractor(for source: MetadataSourceDefinition, helpers: String) -> FileMetadataExtractor {
         FileMetadataExtractor(id: cacheID(for: source, helpers: helpers)) { items, emit in
             for await output in run(source, urls: items.map(\.url), helpers: helpers, priority: .utility) {
-                if case .file(let url, .fields(let fields)) = output {
-                    await emit((url, fields))
+                if case .file(let url, let result) = output {
+                    switch result {
+                    case .fields(let fields): await emit((url, fields))
+                    case .skipped: await emit((url, nil))
+                    case .failed: break
+                    }
                 }
             }
         }
@@ -63,10 +67,12 @@ nonisolated enum MetadataSourceScript {
                     diagnose(problem)
                     return
                 }
-                let matching = source.matchingFiles(in: urls)
-                let matches = Set(matching)
-                for url in urls where !matches.contains(url) {
+                let (matching, skipped, failed) = source.classifyFiles(in: urls)
+                for url in skipped {
                     continuation.yield(.file(url, .skipped))
+                }
+                for (url, message) in failed {
+                    continuation.yield(.file(url, .failed(message)))
                 }
                 guard !matching.isEmpty else { return }
                 let request = MetadataScriptInput(paths: matching.map(\.path), fields: source.fields.map(\.key))

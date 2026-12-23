@@ -284,13 +284,14 @@ nonisolated struct MetadataSourceDefinition: Codable, Equatable, Identifiable, S
         return lines.count == response.count ? lines.joined(separator: "\n") + "\n" : nil
     }
 
-    func matchingFiles(in urls: [URL]) -> [URL] {
+    func classifyFiles(in urls: [URL]) -> (matching: [URL], skipped: [URL], failed: [(url: URL, message: String)]) {
         let extensions = Set(Self.tokens(extensions))
         let mimeTypes = Set(Self.tokens(mimeTypes))
-        return urls.filter { url in
-            guard url.isFileURL,
-                  let resources = try? url.resourceValues(forKeys: [.isRegularFileKey, .contentTypeKey]),
-                  resources.isRegularFile == true else { return false }
+        func matches(_ url: URL) throws -> Bool {
+            guard url.isFileURL else { return false }
+            let resources = try url.resourceValues(forKeys: [.isRegularFileKey, .contentTypeKey])
+            guard let isRegular = resources.isRegularFile else { throw CocoaError(.fileReadUnknown) }
+            guard isRegular else { return false }
             if extensions.contains(url.pathExtension.lowercased()) || mimeTypes.contains("*/*") { return true }
             guard let type = resources.contentType ?? UTType(filenameExtension: url.pathExtension) else { return false }
             if mimeTypes.contains("image/*"), type.conforms(to: .image) { return true }
@@ -301,6 +302,19 @@ nonisolated struct MetadataSourceDefinition: Codable, Equatable, Identifiable, S
                 return mimeTypes.contains(mime) || mimeTypes.contains("\(group)/*")
             }
         }
+
+        var matching: [URL] = []
+        var skipped: [URL] = []
+        var failed: [(URL, String)] = []
+        for url in urls {
+            do {
+                if try matches(url) { matching.append(url) }
+                else { skipped.append(url) }
+            } catch {
+                failed.append((url, error.localizedDescription))
+            }
+        }
+        return (matching, skipped, failed)
     }
 
     func responseProblems(_ json: String) -> [String] {

@@ -124,6 +124,7 @@ nonisolated struct FileMetadataExtractor: Sendable {
     typealias Fields = [String: FileMetadataValue]
     typealias Results = [URL: Fields]
     typealias Update = (url: URL, fields: Fields)
+    typealias ReadResult = (url: URL, fields: Fields?)
 
     enum ID: Hashable, Sendable {
         case native(root: URL, source: BuiltInMetadataSource)
@@ -131,8 +132,8 @@ nonisolated struct FileMetadataExtractor: Sendable {
     }
 
     let id: ID
-    // Omit failed reads. An empty set of fields represents a successful read with no values.
-    let read: @Sendable ([FileItem], @Sendable (Update) async -> Void) async -> Void
+    // Omit failed reads. Nil fields mark a file outside the source's scope.
+    let read: @Sendable ([FileItem], @Sendable (ReadResult) async -> Void) async -> Void
 }
 
 nonisolated enum FileMetadataPriority: Sendable {
@@ -185,7 +186,63 @@ actor FileMetadataCache {
         let task: Task<Void, Never>
     }
 
-    private let cached = OSAllocatedUnfairLock(initialState: [Key: FileMetadataExtractor.Fields]())
+    nonisolated private enum CachedResult: Sendable {
+        case fields(FileMetadataExtractor.Fields)
+        case skipped
+
+        var fields: FileMetadataExtractor.Fields? {
+            if case .fields(let fields) = self { return fields }
+            return nil
+        }
+    }
+
+    nonisolated private struct Storage: Sendable {
+        private struct Entry: Sendable {
+            let result: CachedResult
+            var older: Key?
+            var newer: Key?
+        }
+
+        private var entries: [Key: Entry] = [:]
+        private var oldest: Key?
+        private var newest: Key?
+
+        mutating func access(_ key: Key) -> CachedResult? {
+            guard let entry = entries[key] else { return nil }
+            if key != newest {
+                remove(key)
+                append(key, result: entry.result)
+            }
+            return entry.result
+        }
+
+        mutating func insert(_ result: CachedResult, for key: Key) {
+            remove(key)
+            if entries.count >= 2_048, let oldest { remove(oldest) }
+            append(key, result: result)
+        }
+
+        mutating func invalidate(paths: Set<URL>) {
+            for key in entries.keys.filter({ paths.contains($0.url) }) { remove(key) }
+        }
+
+        private mutating func append(_ key: Key, result: CachedResult) {
+            entries[key] = Entry(result: result, older: newest)
+            if let newest { entries[newest]?.newer = key }
+            else { oldest = key }
+            newest = key
+        }
+
+        private mutating func remove(_ key: Key) {
+            guard let entry = entries.removeValue(forKey: key) else { return }
+            if let older = entry.older { entries[older]?.newer = entry.newer }
+            else { oldest = entry.newer }
+            if let newer = entry.newer { entries[newer]?.older = entry.older }
+            else { newest = entry.older }
+        }
+    }
+
+    private let cached = OSAllocatedUnfairLock(initialState: Storage())
     private var inFlight: [Key: InFlight] = [:]
     private var requests: [UUID: Request] = [:]
     private var pending: [PendingBatch] = []
@@ -193,12 +250,12 @@ actor FileMetadataCache {
 
     nonisolated func readyFields(for item: FileItem, source: FileMetadataExtractor.ID) -> FileMetadataExtractor.Fields? {
         let key = Key(item, source: source)
-        return cached.withLock { $0[key] }
+        return cached.withLock { $0.access(key).map { $0.fields ?? [:] } }
     }
 
     func invalidate(_ urls: Set<URL>) {
         let paths = Set(urls.map(Key.standardURL))
-        cached.withLock { $0 = $0.filter { !paths.contains($0.key.url) } }
+        cached.withLock { $0.invalidate(paths: paths) }
         for key in inFlight.keys.filter({ paths.contains($0.url) }) {
             if let flight = inFlight.removeValue(forKey: key) { deliver(nil, for: key, to: flight.requests) }
         }
@@ -234,8 +291,8 @@ actor FileMetadataCache {
         var seen = Set<URL>()
         for item in items where seen.insert(item.url).inserted {
             let key = Key(item, source: extractor.id)
-            if let fields = cached.withLock({ $0[key] }) {
-                output.yield((item.url, fields))
+            if let result = cached.withLock({ $0.access(key) }) {
+                if let fields = result.fields { output.yield((item.url, fields)) }
                 continue
             }
             if waiting[key] == nil {
@@ -281,8 +338,8 @@ actor FileMetadataCache {
         requests[requestID]?.deferredStart = nil
         let missing = candidates.filter { key, _ in
             guard requests[requestID]?.waiting[key] != nil else { return false }
-            if let fields = cached.withLock({ $0[key] }) {
-                deliver(fields, for: key, to: [requestID])
+            if let result = cached.withLock({ $0.access(key) }) {
+                deliver(result.fields, for: key, to: [requestID])
                 return false
             }
             if let flight = inFlight[key] {
@@ -364,14 +421,12 @@ actor FileMetadataCache {
         activity.yield(())
     }
 
-    private func publish(_ fields: FileMetadataExtractor.Fields, for keys: [Key], batchID: UUID) {
+    private func publish(_ fields: FileMetadataExtractor.Fields?, for keys: [Key], batchID: UUID) {
+        let result = fields.map(CachedResult.fields) ?? .skipped
         for key in keys {
             guard let flight = inFlight[key], flight.batchID == batchID else { continue }
             inFlight[key] = nil
-            cached.withLock { storage in
-                if storage.count >= 2_048, let old = storage.keys.first { storage[old] = nil }
-                storage[key] = fields
-            }
+            cached.withLock { $0.insert(result, for: key) }
             deliver(fields, for: key, to: flight.requests)
         }
     }
