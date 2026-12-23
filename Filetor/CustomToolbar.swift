@@ -215,6 +215,7 @@ struct CustomToolbar: View {
                             }
                             .contentShape(Rectangle())
                             .onTapGesture { pane.viewMode = i }
+                            .help(["As List", "As Icons", "As Columns"][i])
                     }
                 }
                 .padding(2)

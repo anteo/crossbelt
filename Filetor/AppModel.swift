@@ -225,6 +225,7 @@ final class AppModel {
         guard Self.sessionOwner === self else { return }
         let data: [String: Any] = [
             "tabs": groups.map { $0.tabs.map { $0.currentURL.path } },
+            "columns": groups.map { $0.tabs.map { $0.columnChain.map(\.path) } },
             "selected": groups.map(\.selected),
             "active": activeIndex
         ]
@@ -237,15 +238,31 @@ final class AppModel {
               let tabs = data["tabs"] as? [[String]],
               tabs.count == groups.count else { return }
         let selected = data["selected"] as? [Int] ?? []
+        let columns = data["columns"] as? [[[String]]] ?? []
+        func isFolder(_ url: URL) -> Bool {
+            var isDir: ObjCBool = false
+            return FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir) && isDir.boolValue
+        }
         for (i, paths) in tabs.enumerated() {
-            let urls = paths.map { URL(fileURLWithPath: $0, isDirectory: true) }.filter {
-                var isDir: ObjCBool = false
-                return FileManager.default.fileExists(atPath: $0.path, isDirectory: &isDir) && isDir.boolValue
+            var panes: [PaneModel] = []
+            for (j, path) in paths.enumerated() {
+                let url = URL(fileURLWithPath: path, isDirectory: true)
+                guard isFolder(url) else { continue }
+                let pane = PaneModel(url: url)
+                // The folders that were open in column view come back too, up to the first one that is gone.
+                if i < columns.count, j < columns[i].count {
+                    for chainPath in columns[i][j] {
+                        let chainURL = URL(fileURLWithPath: chainPath, isDirectory: true)
+                        guard isFolder(chainURL) else { break }
+                        pane.columnChain.append(chainURL)
+                    }
+                }
+                panes.append(pane)
             }
-            guard !urls.isEmpty else { continue }
-            groups[i].tabs = urls.map { PaneModel(url: $0) }
+            guard !panes.isEmpty else { continue }
+            groups[i].tabs = panes
             let sel = i < selected.count ? selected[i] : 0
-            groups[i].selected = min(max(sel, 0), urls.count - 1)
+            groups[i].selected = min(max(sel, 0), panes.count - 1)
         }
         if let a = data["active"] as? Int, groups.indices.contains(a) { activeIndex = a }
     }

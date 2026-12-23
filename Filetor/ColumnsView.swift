@@ -4,18 +4,21 @@ import SwiftUI
 struct ColumnsView: View {
     let pane: PaneModel
     let scale: CGFloat
-    /// Folders opened to the right of the first column (the first column is the pane's current folder).
-    @State private var chain: [URL] = []
-    @State private var picked: [Int: URL] = [:]
+    private var roots: [URL] { [pane.currentURL] + pane.columnChain }
 
-    private var roots: [URL] { [pane.currentURL] + chain }
+    /// The row to highlight in a column: the folder that opens the next column, or the selected file in the last one.
+    private func picked(_ i: Int) -> URL? {
+        if i < pane.columnChain.count { return pane.columnChain[i] }
+        guard let sel = pane.selection.first, sel.deletingLastPathComponent().standardizedFileURL == roots[i].standardizedFileURL else { return nil }
+        return sel
+    }
 
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal) {
                 HStack(spacing: 0) {
                     ForEach(Array(roots.enumerated()), id: \.offset) { i, url in
-                        ColumnList(url: url, scale: scale, showHidden: pane.showHidden, selected: picked[i]) { item in
+                        ColumnList(url: url, scale: scale, showHidden: pane.showHidden, selected: picked(i)) { item in
                             choose(item, in: i)
                         } open: { item in
                             pane.open([item.url])
@@ -31,14 +34,11 @@ struct ColumnsView: View {
             }
         }
         .background(Color(nsColor: .textBackgroundColor))
-        .onChange(of: pane.currentURL) { _, _ in chain = []; picked = [:] }
     }
 
     private func choose(_ item: FileItem, in column: Int) {
-        chain = Array(chain.prefix(column))
-        picked = picked.filter { $0.key < column }
-        picked[column] = item.url
-        if item.isDirectory { chain.append(item.url) }
+        pane.columnChain = Array(pane.columnChain.prefix(column))
+        if item.isDirectory { pane.columnChain.append(item.url) }
         pane.selection = [item.url]
     }
 }

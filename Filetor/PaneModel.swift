@@ -4,21 +4,31 @@ import Observation
 @Observable
 final class PaneModel: Identifiable {
     let id = UUID()
-    var currentURL: URL = FileManager.default.homeDirectoryForCurrentUser
+    var currentURL: URL = FileManager.default.homeDirectoryForCurrentUser {
+        didSet { if oldValue != currentURL { columnChain = [] } }
+    }
+    /// Column view: the folders opened to the right of the first column (the first column is the current folder). Kept in the saved session.
+    var columnChain: [URL] = []
     var items: [FileItem] = []
     var selection = Set<URL>()
     /// Kept between launches: the sort stays as the user last set it, in every pane and tab.
     var sortOrder: [KeyPathComparator<FileItem>] = PaneModel.savedSortOrder() {
         didSet {
-            guard let first = sortOrder.first else { return }
+            guard !applyingFolderView, let first = sortOrder.first else { return }
             UserDefaults.standard.set(FileTableView.Coordinator.key(for: first), forKey: "sortKey")
             UserDefaults.standard.set(first.order == .forward, forKey: "sortAscending")
+            saveFolderView()
         }
     }
 
     private static func savedSortOrder() -> [KeyPathComparator<FileItem>] {
         let key = UserDefaults.standard.string(forKey: "sortKey") ?? "name"
-        let order: SortOrder = (UserDefaults.standard.object(forKey: "sortAscending") as? Bool ?? true) ? .forward : .reverse
+        let ascending = UserDefaults.standard.object(forKey: "sortAscending") as? Bool ?? true
+        return makeSortOrder(key: key, ascending: ascending)
+    }
+
+    private static func makeSortOrder(key: String, ascending: Bool) -> [KeyPathComparator<FileItem>] {
+        let order: SortOrder = ascending ? .forward : .reverse
         switch key {
         case "modified": return [KeyPathComparator(\FileItem.modified, order: order)]
         case "created": return [KeyPathComparator(\FileItem.created, order: order)]
@@ -116,7 +126,7 @@ final class PaneModel: Identifiable {
         filter = ""
     }
     /// 0 = list, 1 = icons, 2 = columns (columns not built yet, shows the list)
-    var viewMode = 0
+    var viewMode = 0 { didSet { saveFolderView() } }
     var showHidden = UserDefaults.standard.bool(forKey: "showHidden")
 
     private var backStack: [URL] = []
@@ -221,8 +231,27 @@ final class PaneModel: Identifiable {
         }
     }
 
+    /// Set while a folder's remembered view is put on, so it is not taken for a change made by the user.
+    private var applyingFolderView = false
+
+    /// Remembers the view and the sort for the folder shown now.
+    private func saveFolderView() {
+        guard !applyingFolderView, !showsNetwork, tagFilter == nil, let first = sortOrder.first else { return }
+        FolderViewStore.save(currentURL, mode: viewMode, sortKey: FileTableView.Coordinator.key(for: first), ascending: first.order == .forward)
+    }
+
+    /// Puts on the view and the sort this folder had the last time the user changed them. A folder with none keeps what the pane has.
+    private func applyFolderView() {
+        guard let saved = FolderViewStore.saved(for: currentURL) else { return }
+        applyingFolderView = true
+        viewMode = saved.mode
+        sortOrder = Self.makeSortOrder(key: saved.sortKey, ascending: saved.ascending)
+        applyingFolderView = false
+    }
+
     init(url: URL? = nil) {
         if let url { currentURL = url }
+        applyFolderView()
         load()
     }
 
@@ -237,6 +266,7 @@ final class PaneModel: Identifiable {
         backStack.append(currentURL)
         forwardStack.removeAll()
         currentURL = target
+        applyFolderView()
         filter = ""
         aiQuery = nil
         aiMessage = nil
@@ -249,6 +279,7 @@ final class PaneModel: Identifiable {
         clearTag()
         forwardStack.append(currentURL)
         currentURL = prev
+        applyFolderView()
         loadInBackground()
     }
 
@@ -258,6 +289,7 @@ final class PaneModel: Identifiable {
         clearTag()
         backStack.append(currentURL)
         currentURL = next
+        applyFolderView()
         loadInBackground()
     }
 
@@ -710,4 +742,32 @@ nonisolated struct FolderListing: Sendable {
 nonisolated struct SearchBatch: Sendable {
     var urls: [URL]
     var folders: Int
+}
+
+/// The view mode and the sort order each folder had the last time the user changed them, kept between launches.
+enum FolderViewStore {
+    private static let valuesKey = "folderViews"
+    private static let orderKey = "folderViewsOrder"
+    private static let limit = 500
+
+    static func saved(for url: URL) -> (mode: Int, sortKey: String, ascending: Bool)? {
+        let values = UserDefaults.standard.dictionary(forKey: valuesKey) as? [String: String]
+        guard let text = values?[url.standardizedFileURL.path] else { return nil }
+        let parts = text.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
+        guard parts.count == 3, let mode = Int(parts[0]) else { return nil }
+        return (mode, parts[1], parts[2] == "1")
+    }
+
+    static func save(_ url: URL, mode: Int, sortKey: String, ascending: Bool) {
+        let defaults = UserDefaults.standard
+        let path = url.standardizedFileURL.path
+        var values = defaults.dictionary(forKey: valuesKey) as? [String: String] ?? [:]
+        var order = defaults.stringArray(forKey: orderKey) ?? []
+        values[path] = "\(mode)|\(sortKey)|\(ascending ? 1 : 0)"
+        order.removeAll { $0 == path }
+        order.append(path)
+        while order.count > limit { values[order.removeFirst()] = nil }
+        defaults.set(values, forKey: valuesKey)
+        defaults.set(order, forKey: orderKey)
+    }
 }
