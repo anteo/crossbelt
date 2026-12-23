@@ -581,14 +581,63 @@ private final class PaneBackgroundRows: NSObject, NSTableViewDataSource, NSTable
     coordinator.updateVisibleMetadata()
     try #require(try await waitForPane { first.textField?.stringValue == "first ready" })
     #expect(second.textField?.stringValue == "—")
+    try #require(try await waitForPane { pane.showsMetadataReading })
+    #expect(!pane.readingMetadataSort)
 
     // Let the old request complete before SwiftUI replaces the visible rows.
     pane.navigate(to: destination)
+    #expect(!pane.showsMetadataReading)
     try Data().write(to: resume)
     let results = await pane.fileSystems.fileMetadata(for: items, using: source, helpers: "")
     #expect(results[items[1].url]?["label"]?.display == "second ready")
     try await Task.sleep(for: .milliseconds(100))
     #expect(second.textField?.stringValue == "—")
+}
+
+@Test @MainActor func metadataStatusWaitsAndStaysVisibleUntilBothReadsFinish() async throws {
+    let root = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let systems = FileSystems()
+    let pane = PaneModel(url: root, fileSystems: systems)
+    var source = MetadataSourceDefinition()
+    source.name = "Metadata status fixture"
+    source.extensions = "txt"
+    source.fields = [.init(key: "label", name: "Label")]
+    source.script = #"""
+    extract_status_fixture() {
+        local gate="${1:r}.resume"
+        : > "${1:r}.started"
+        for attempt in {1..300}; do
+            [[ -f "$gate" ]] && break
+            /bin/sleep 0.02
+        done
+        [[ -f "$gate" ]] || return 1
+        filetor_meta_set label ready
+    }
+    filetor_meta_each extract_status_fixture
+    """#
+    let firstURL = root.appending(path: "first.txt")
+    let secondURL = root.appending(path: "second.txt")
+    for url in [firstURL, secondURL] { try Data().write(to: url) }
+    let first = try await systems.item(at: firstURL)
+    let second = try await systems.item(at: secondURL)
+    let requestedAt = ContinuousClock.now
+    let firstRead = Task { await pane.readFileMetadata(for: [first], using: source, helpers: "", priority: .visible) { _ in } }
+    let secondRead = Task { await pane.readFileMetadata(for: [second], using: source, helpers: "", priority: .visible) { _ in } }
+    defer { firstRead.cancel(); secondRead.cancel() }
+
+    try #require(try await waitForPane {
+        ["first.started", "second.started"].allSatisfy { FileManager.default.fileExists(atPath: root.appending(path: $0).path) }
+    })
+    try #require(try await waitForPane { pane.showsMetadataReading })
+    #expect(ContinuousClock.now - requestedAt >= .milliseconds(150))
+
+    try Data().write(to: root.appending(path: "first.resume"))
+    await firstRead.value
+    #expect(pane.showsMetadataReading)
+    try Data().write(to: root.appending(path: "second.resume"))
+    await secondRead.value
+    #expect(!pane.showsMetadataReading)
 }
 
 @Test @MainActor func metadataSortReordersWhileReadingAndCanBeStoppedAndResumed() async throws {

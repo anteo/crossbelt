@@ -163,8 +163,10 @@ actor FileMetadataCache {
     private struct Request {
         let priority: FileMetadataPriority
         let output: AsyncStream<FileMetadataExtractor.Update>.Continuation
+        let activity: AsyncStream<Void>.Continuation?
         var waiting: [Key: [URL]]
         var deferredStart: Task<Void, Never>?
+        var reading = false
     }
 
     private struct InFlight {
@@ -215,12 +217,15 @@ actor FileMetadataCache {
         return Task.isCancelled ? [:] : results
     }
 
+    /// Activity yields once when the request starts or joins a running batch, then finishes with the request.
     func updates(for items: [FileItem], using extractor: FileMetadataExtractor,
                  priority: FileMetadataPriority, debounceMisses: Bool = false,
-                 cancelUnsharedReads: Bool = false) -> AsyncStream<FileMetadataExtractor.Update> {
+                 cancelUnsharedReads: Bool = false,
+                 activity: AsyncStream<Void>.Continuation? = nil) -> AsyncStream<FileMetadataExtractor.Update> {
         let (stream, output) = AsyncStream<FileMetadataExtractor.Update>.makeStream()
         guard !Task.isCancelled else {
             output.finish()
+            activity?.finish()
             return stream
         }
         let requestID = UUID()
@@ -244,12 +249,19 @@ actor FileMetadataCache {
         }
         guard !waiting.isEmpty else {
             output.finish()
+            activity?.finish()
             return stream
         }
         output.onTermination = { [weak self] termination in
             if case .cancelled = termination { Task { await self?.cancel(requestID, cancelUnsharedReads: cancelUnsharedReads) } }
         }
-        requests[requestID] = Request(priority: priority, output: output, waiting: waiting)
+        requests[requestID] = Request(priority: priority, output: output, activity: activity, waiting: waiting)
+        if activity != nil, waiting.keys.contains(where: { key in
+            guard let flight = inFlight[key] else { return false }
+            return active[flight.batchID] != nil
+        }) {
+            announceReading(to: requestID)
+        }
         if debounceMisses, !missing.isEmpty {
             let candidates = missing
             requests[requestID]?.deferredStart = Task {
@@ -273,8 +285,9 @@ actor FileMetadataCache {
                 deliver(fields, for: key, to: [requestID])
                 return false
             }
-            if inFlight[key] != nil {
+            if let flight = inFlight[key] {
                 inFlight[key]?.requests.insert(requestID)
+                if active[flight.batchID] != nil { announceReading(to: requestID) }
                 return false
             }
             return true
@@ -295,6 +308,7 @@ actor FileMetadataCache {
 
     private func cancel(_ requestID: UUID, cancelUnsharedReads: Bool) {
         guard let request = requests.removeValue(forKey: requestID) else { return }
+        request.activity?.finish()
         request.deferredStart?.cancel()
         let batches = cancelUnsharedReads ? Set(request.waiting.keys.compactMap { inFlight[$0]?.batchID }) : []
         for key in request.waiting.keys { inFlight[key]?.requests.remove(requestID) }
@@ -340,7 +354,14 @@ actor FileMetadataCache {
                 await self.finish(keys, batchID: batch.id)
             }
             active[batch.id] = ActiveBatch(keys: keys, task: task)
+            for id in Set(keys.flatMap { inFlight[$0]?.requests ?? [] }) { announceReading(to: id) }
         }
+    }
+
+    private func announceReading(to id: UUID) {
+        guard let request = requests[id], let activity = request.activity, !request.reading else { return }
+        requests[id]?.reading = true
+        activity.yield(())
     }
 
     private func publish(_ fields: FileMetadataExtractor.Fields, for keys: [Key], batchID: UUID) {
@@ -373,6 +394,7 @@ actor FileMetadataCache {
             }
             if requests[id]?.waiting.isEmpty == true, let request = requests.removeValue(forKey: id) {
                 request.deferredStart?.cancel()
+                request.activity?.finish()
                 request.output.finish()
             }
         }

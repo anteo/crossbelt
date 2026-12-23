@@ -25,6 +25,7 @@ final class PaneModel: Identifiable {
         didSet {
             quickFileFind = nil
             selectFirstResultWhenAvailable = false
+            clearMetadataReading()
         }
     }
     private(set) var fileMetadataRevision = 0
@@ -125,6 +126,49 @@ final class PaneModel: Identifiable {
     private(set) var readingMetadataSort = false
     @ObservationIgnored private var metadataSortTask: Task<Void, Never>?
     @ObservationIgnored private var metadataSortRun: UUID?
+    private(set) var showsMetadataReading = false
+    @ObservationIgnored private var metadataReaders = Set<UUID>()
+    @ObservationIgnored private var metadataReadingDelay: Task<Void, Never>?
+
+    func readFileMetadata(for files: [FileItem], using source: MetadataSourceDefinition, helpers: String,
+                          priority: FileMetadataPriority, debounceMisses: Bool = false, cancelUnsharedReads: Bool = false,
+                          receive: @MainActor (FileMetadataExtractor.Update) -> Void) async {
+        let activity = AsyncStream<Void>.makeStream()
+        let generation = navigationGeneration
+        async let progress: Void = trackMetadataReading(activity.stream, generation: generation)
+        let updates = await fileSystems.fileMetadataUpdates(for: files, using: source, helpers: helpers, priority: priority,
+                                                            debounceMisses: debounceMisses, cancelUnsharedReads: cancelUnsharedReads,
+                                                            activity: activity.continuation)
+        for await update in updates {
+            guard !Task.isCancelled else { break }
+            receive(update)
+        }
+        activity.continuation.finish()
+        await progress
+    }
+
+    private func trackMetadataReading(_ activity: AsyncStream<Void>, generation: Int) async {
+        var events = activity.makeAsyncIterator()
+        guard await events.next() != nil, !Task.isCancelled, navigationGeneration == generation else { return }
+        let id = UUID()
+        metadataReaders.insert(id)
+        if metadataReaders.count == 1 {
+            metadataReadingDelay = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(150))
+                guard !Task.isCancelled else { return }
+                self?.showsMetadataReading = true
+            }
+        }
+        while await events.next() != nil {}
+        if metadataReaders.remove(id) != nil, metadataReaders.isEmpty { clearMetadataReading() }
+    }
+
+    private func clearMetadataReading() {
+        metadataReaders.removeAll()
+        metadataReadingDelay?.cancel()
+        metadataReadingDelay = nil
+        showsMetadataReading = false
+    }
 
     var supportsMetadataSort: Bool { viewMode == 0 && fileDirectory?.isFileURL == true }
 
@@ -194,12 +238,10 @@ final class PaneModel: Identifiable {
             pending.removeAll(keepingCapacity: true)
         }
 
-        let updates = await fileSystems.fileMetadataUpdates(for: request.files, using: scope.source, helpers: scope.helpers,
-                                                            priority: .background, cancelUnsharedReads: true)
-        for await update in updates {
-            guard !Task.isCancelled else { return }
+        await readFileMetadata(for: request.files, using: scope.source, helpers: scope.helpers,
+                               priority: .background, cancelUnsharedReads: true) { update in
             guard let item = items[update.url], let value = update.fields[scope.field.key],
-                  let key = FileMetadataSortKey(value, type: scope.field.type) else { continue }
+                  let key = FileMetadataSortKey(value, type: scope.field.type) else { return }
             pending[item] = key
             if flushTask == nil {
                 flushTask = Task {

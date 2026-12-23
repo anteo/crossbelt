@@ -204,7 +204,7 @@ struct FolderPaneHeader: View {
 
     var body: some View {
         let location = pane.pathRoot
-        let readingMetadata = pane.readingMetadataSort
+        let readingMetadata = pane.showsMetadataReading
         let status = readingMetadata ? L10n.text("Reading metadata…") : self.status
         PaneHeaderBar(scale: scale, gridIconSize: pane.viewMode == 1 ? $gridIconSize : nil) {
             Button { pane.navigate(to: location.url) } label: {
@@ -243,20 +243,23 @@ struct FolderPaneHeader: View {
         let command = CommandCatalog["stopSearch"]
         let context = CommandContext(app: app, sourcePane: pane)
         let running = readingMetadata || pane.canStopSearch
+        let canStopMetadataSort = readingMetadata && pane.readingMetadataSort
         return HStack(spacing: 6 * s) {
             Color.clear.frame(width: 14 * s, height: 14 * s)
                 .overlay {
                     if readingMetadata || (running && !pane.aiAsking) { ProgressView().controlSize(.mini) }
                 }
                 .accessibilityHidden(true)
-            Button(L10n.text("Stop")) {
-                if readingMetadata { pane.stopMetadataSort() }
-                else { command.perform(in: context) }
+            if !readingMetadata || canStopMetadataSort || pane.canStopSearch {
+                Button(L10n.text("Stop")) {
+                    if canStopMetadataSort { pane.stopMetadataSort() }
+                    else { command.perform(in: context) }
+                }
+                .controlSize(.mini)
+                .tint(Color.primary)
+                .accessibilityLabel(Text(canStopMetadataSort ? L10n.text("Stop") : command.title))
+                .disabled(!canStopMetadataSort && !command.canRun(in: context))
             }
-            .controlSize(.mini)
-            .tint(Color.primary)
-            .accessibilityLabel(Text(readingMetadata ? L10n.text("Stop") : command.title))
-            .disabled(!readingMetadata && !command.canRun(in: context))
         }
         .fixedSize()
         .opacity(running ? 1 : 0)

@@ -322,18 +322,16 @@ struct FileTableView: NSViewRepresentable {
                 (source: source, cacheID: cacheID, items: viewport.items.filter { metadataValues[cacheID]?[$0] == nil })
             }.filter { !$0.items.isEmpty }
             guard !pending.isEmpty else { return }
-            let systems = pane.fileSystems
+            let pane = pane
             metadataTask = Task { [weak self] in
                 let visibleItemsByURL = Dictionary(viewport.items.map { ($0.url, $0) }, uniquingKeysWith: { first, _ in first })
                 await withTaskGroup(of: Void.self) { tasks in
                     for request in pending {
                         tasks.addTask { [weak self] in
-                            let values = await systems.fileMetadataUpdates(for: request.items, using: request.source,
-                                                                          helpers: viewport.helpers, priority: .visible,
-                                                                          debounceMisses: true)
-                            for await update in values {
-                                guard !Task.isCancelled, let item = visibleItemsByURL[update.url] else { continue }
-                                await self?.showMetadata(update.fields, for: item, cacheID: request.cacheID, viewport: viewport)
+                            await pane.readFileMetadata(for: request.items, using: request.source, helpers: viewport.helpers,
+                                                        priority: .visible, debounceMisses: true) { [weak self] update in
+                                guard let item = visibleItemsByURL[update.url] else { return }
+                                self?.showMetadata(update.fields, for: item, cacheID: request.cacheID, viewport: viewport)
                             }
                         }
                     }

@@ -227,6 +227,13 @@ struct FileContentMetadataTests {
         #expect(cache.readyFields(for: warm, source: extractor.id)?["name"]?.display == "warm")
         #expect(cache.readyFields(for: cold, source: extractor.id) == nil)
 
+        let warmActivity = AsyncStream<Void>.makeStream()
+        let cached = await cache.updates(for: [warm], using: extractor, priority: .visible, activity: warmActivity.continuation)
+        var cachedResults = cached.makeAsyncIterator()
+        var warmEvents = warmActivity.stream.makeAsyncIterator()
+        #expect(await cachedResults.next()?.url == warm.url)
+        #expect(await warmEvents.next() == nil)
+
         let requestedAt = ContinuousClock.now
         let stream = await cache.updates(for: [cold, warm], using: extractor, priority: .visible, debounceMisses: true)
         var results = stream.makeAsyncIterator()

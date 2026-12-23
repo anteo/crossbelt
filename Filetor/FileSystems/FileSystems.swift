@@ -416,11 +416,12 @@ nonisolated final class FileSystems: @unchecked Sendable {
 
     func fileMetadataUpdates(for items: [FileItem], using source: MetadataSourceDefinition, helpers: String,
                              priority: FileMetadataPriority, debounceMisses: Bool = false,
-                             cancelUnsharedReads: Bool = false) async -> AsyncStream<FileMetadataExtractor.Update> {
+                             cancelUnsharedReads: Bool = false,
+                             activity: AsyncStream<Void>.Continuation? = nil) async -> AsyncStream<FileMetadataExtractor.Update> {
         let localFiles = items.filter { $0.url.isFileURL && !$0.isDirectory && !$0.isLink }
         return await fileMetadataCache.updates(for: localFiles, using: MetadataSourceScript.extractor(for: source, helpers: helpers),
                                                priority: priority, debounceMisses: debounceMisses,
-                                               cancelUnsharedReads: cancelUnsharedReads)
+                                               cancelUnsharedReads: cancelUnsharedReads, activity: activity)
     }
 
     func invalidateFileMetadata(at urls: Set<URL>) async {
