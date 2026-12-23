@@ -211,6 +211,35 @@ struct FileContentMetadataTests {
         _ = await backgroundRead.value
     }
 
+    @Test func scrollMetadataRequestsDelayOnlyNewReads() async throws {
+        let cache = FileMetadataCache()
+        let warm = sampleItem("warm")
+        let cold = sampleItem("cold")
+        let reads = AsyncStream<ContinuousClock.Instant>.makeStream()
+        defer { reads.continuation.finish() }
+        var starts = reads.stream.makeAsyncIterator()
+        let extractor = FileMetadataExtractor(id: .script(UUID(), revision: 1, helpers: "")) { items, emit in
+            reads.continuation.yield(ContinuousClock.now)
+            for item in items { await emit((item.url, ["name": FileMetadataValue(item.name)])) }
+        }
+        _ = await cache.metadata(for: [warm], using: extractor, priority: .background)
+        _ = await starts.next()
+        #expect(cache.readyFields(for: warm, source: extractor.id)?["name"]?.display == "warm")
+        #expect(cache.readyFields(for: cold, source: extractor.id) == nil)
+
+        let requestedAt = ContinuousClock.now
+        let stream = await cache.updates(for: [cold, warm], using: extractor, priority: .visible, debounceMisses: true)
+        var results = stream.makeAsyncIterator()
+        #expect(await results.next()?.url == warm.url)
+        #expect(await results.next()?.url == cold.url)
+        let startedAt = try #require(await starts.next())
+        #expect(startedAt - requestedAt >= .milliseconds(50))
+        #expect(await results.next() == nil)
+
+        await cache.invalidate([warm.url])
+        #expect(cache.readyFields(for: warm, source: extractor.id) == nil)
+    }
+
     @Test @MainActor func stoppingMetadataSortCancelsOnlyReadsWithoutOtherConsumers() async throws {
         let cache = FileMetadataCache()
         let exclusive = sampleItem("exclusive")
@@ -240,7 +269,7 @@ struct FileContentMetadataTests {
         }
         let exclusiveSort = await cache.updates(for: [exclusive], using: extractor, priority: .background, cancelUnsharedReads: true)
         let sharedSort = await cache.updates(for: [shared], using: extractor, priority: .background, cancelUnsharedReads: true)
-        let visible = await cache.updates(for: [shared], using: extractor, priority: .visible)
+        let visible = await cache.updates(for: [shared], using: extractor, priority: .visible, debounceMisses: true)
         let exclusiveRead = Task { for await _ in exclusiveSort {} }
         let sharedRead = Task { for await _ in sharedSort {} }
         exclusiveRead.cancel()

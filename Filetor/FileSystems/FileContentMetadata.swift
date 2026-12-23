@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 nonisolated enum FileMetadataField: String, CaseIterable, Codable, Hashable, Sendable {
     case captureDate = "Capture Date"
@@ -139,7 +140,7 @@ nonisolated enum FileMetadataPriority: Sendable {
 }
 
 actor FileMetadataCache {
-    nonisolated private struct Key: Hashable {
+    nonisolated private struct Key: Hashable, Sendable {
         let source: FileMetadataExtractor.ID
         let url: URL
         let created: Date
@@ -163,6 +164,7 @@ actor FileMetadataCache {
         let priority: FileMetadataPriority
         let output: AsyncStream<FileMetadataExtractor.Update>.Continuation
         var waiting: [Key: [URL]]
+        var deferredStart: Task<Void, Never>?
     }
 
     private struct InFlight {
@@ -181,17 +183,26 @@ actor FileMetadataCache {
         let task: Task<Void, Never>
     }
 
-    private var cached: [Key: FileMetadataExtractor.Fields] = [:]
+    private let cached = OSAllocatedUnfairLock(initialState: [Key: FileMetadataExtractor.Fields]())
     private var inFlight: [Key: InFlight] = [:]
     private var requests: [UUID: Request] = [:]
     private var pending: [PendingBatch] = []
     private var active: [UUID: ActiveBatch] = [:]
 
+    nonisolated func readyFields(for item: FileItem, source: FileMetadataExtractor.ID) -> FileMetadataExtractor.Fields? {
+        let key = Key(item, source: source)
+        return cached.withLock { $0[key] }
+    }
+
     func invalidate(_ urls: Set<URL>) {
         let paths = Set(urls.map(Key.standardURL))
-        cached = cached.filter { !paths.contains($0.key.url) }
+        cached.withLock { $0 = $0.filter { !paths.contains($0.key.url) } }
         for key in inFlight.keys.filter({ paths.contains($0.url) }) {
             if let flight = inFlight.removeValue(forKey: key) { deliver(nil, for: key, to: flight.requests) }
+        }
+        for id in requests.keys.filter({ requests[$0]?.deferredStart != nil }) {
+            let keys = requests[id]?.waiting.keys.filter { paths.contains($0.url) } ?? []
+            for key in keys { deliver(nil, for: key, to: [id]) }
         }
     }
 
@@ -205,7 +216,8 @@ actor FileMetadataCache {
     }
 
     func updates(for items: [FileItem], using extractor: FileMetadataExtractor,
-                 priority: FileMetadataPriority, cancelUnsharedReads: Bool = false) -> AsyncStream<FileMetadataExtractor.Update> {
+                 priority: FileMetadataPriority, debounceMisses: Bool = false,
+                 cancelUnsharedReads: Bool = false) -> AsyncStream<FileMetadataExtractor.Update> {
         let (stream, output) = AsyncStream<FileMetadataExtractor.Update>.makeStream()
         guard !Task.isCancelled else {
             output.finish()
@@ -217,7 +229,7 @@ actor FileMetadataCache {
         var seen = Set<URL>()
         for item in items where seen.insert(item.url).inserted {
             let key = Key(item, source: extractor.id)
-            if let fields = cached[key] {
+            if let fields = cached.withLock({ $0[key] }) {
                 output.yield((item.url, fields))
                 continue
             }
@@ -238,7 +250,40 @@ actor FileMetadataCache {
             if case .cancelled = termination { Task { await self?.cancel(requestID, cancelUnsharedReads: cancelUnsharedReads) } }
         }
         requests[requestID] = Request(priority: priority, output: output, waiting: waiting)
+        if debounceMisses, !missing.isEmpty {
+            let candidates = missing
+            requests[requestID]?.deferredStart = Task {
+                try? await Task.sleep(for: .milliseconds(50))
+                guard !Task.isCancelled else { return }
+                startDeferredReads(candidates, using: extractor, requestID: requestID)
+            }
+        } else {
+            enqueue(missing, using: extractor, requestID: requestID)
+        }
+        startPending()
+        return stream
+    }
 
+    private func startDeferredReads(_ candidates: [(key: Key, item: FileItem)], using extractor: FileMetadataExtractor,
+                                    requestID: UUID) {
+        requests[requestID]?.deferredStart = nil
+        let missing = candidates.filter { key, _ in
+            guard requests[requestID]?.waiting[key] != nil else { return false }
+            if let fields = cached.withLock({ $0[key] }) {
+                deliver(fields, for: key, to: [requestID])
+                return false
+            }
+            if inFlight[key] != nil {
+                inFlight[key]?.requests.insert(requestID)
+                return false
+            }
+            return true
+        }
+        enqueue(missing, using: extractor, requestID: requestID)
+        startPending()
+    }
+
+    private func enqueue(_ missing: [(key: Key, item: FileItem)], using extractor: FileMetadataExtractor, requestID: UUID) {
         let batchSize = 16
         for start in stride(from: 0, to: missing.count, by: batchSize) {
             let files = Array(missing[start..<min(start + batchSize, missing.count)])
@@ -246,12 +291,11 @@ actor FileMetadataCache {
             for (key, _) in files { inFlight[key] = InFlight(batchID: id, requests: [requestID]) }
             pending.append(PendingBatch(id: id, files: files, extractor: extractor))
         }
-        startPending()
-        return stream
     }
 
     private func cancel(_ requestID: UUID, cancelUnsharedReads: Bool) {
         guard let request = requests.removeValue(forKey: requestID) else { return }
+        request.deferredStart?.cancel()
         let batches = cancelUnsharedReads ? Set(request.waiting.keys.compactMap { inFlight[$0]?.batchID }) : []
         for key in request.waiting.keys { inFlight[key]?.requests.remove(requestID) }
         pending = pending.filter { batch in
@@ -303,8 +347,10 @@ actor FileMetadataCache {
         for key in keys {
             guard let flight = inFlight[key], flight.batchID == batchID else { continue }
             inFlight[key] = nil
-            if cached.count >= 2_048, let old = cached.keys.first { cached[old] = nil }
-            cached[key] = fields
+            cached.withLock { storage in
+                if storage.count >= 2_048, let old = storage.keys.first { storage[old] = nil }
+                storage[key] = fields
+            }
             deliver(fields, for: key, to: flight.requests)
         }
     }
@@ -325,7 +371,10 @@ actor FileMetadataCache {
             if let fields {
                 for url in urls { requests[id]?.output.yield((url, fields)) }
             }
-            if requests[id]?.waiting.isEmpty == true { requests.removeValue(forKey: id)?.output.finish() }
+            if requests[id]?.waiting.isEmpty == true, let request = requests.removeValue(forKey: id) {
+                request.deferredStart?.cancel()
+                request.output.finish()
+            }
         }
     }
 }

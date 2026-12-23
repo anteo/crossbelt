@@ -32,8 +32,12 @@ nonisolated enum MetadataSourceScript {
         return (try? String(contentsOf: url, encoding: .utf8)) ?? ""
     }()
 
+    static func cacheID(for source: MetadataSourceDefinition, helpers: String) -> FileMetadataExtractor.ID {
+        .script(source.id, revision: source.revision, helpers: helpers)
+    }
+
     static func extractor(for source: MetadataSourceDefinition, helpers: String) -> FileMetadataExtractor {
-        FileMetadataExtractor(id: .script(source.id, revision: source.revision, helpers: helpers)) { items, emit in
+        FileMetadataExtractor(id: cacheID(for: source, helpers: helpers)) { items, emit in
             for await output in run(source, urls: items.map(\.url), helpers: helpers, priority: .utility) {
                 if case .file(let url, .fields(let fields)) = output {
                     await emit((url, fields))

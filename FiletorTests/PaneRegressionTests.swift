@@ -493,7 +493,7 @@ private final class PaneBackgroundRows: NSObject, NSTableViewDataSource, NSTable
     let pane = app.active
     pane.navigate(to: root)
     var items: [FileItem] = []
-    for name in ["first.txt", "second.txt"] {
+    for name in ["first.txt", "second.txt", "cached.txt"] {
         let url = root.appending(path: name)
         try Data().write(to: url)
         items.append(try await pane.fileSystems.item(at: url))
@@ -516,14 +516,21 @@ private final class PaneBackgroundRows: NSObject, NSTableViewDataSource, NSTable
     }
     filetor_meta_each extract
     """#
+    let cached = try #require(items.last)
+    let warmed = await pane.fileSystems.fileMetadata(for: [cached], using: source, helpers: "")
+    #expect(warmed[cached.url]?["label"]?.display == "cached ready")
+    let filler = (0..<24).map { index in
+        FileItem(reference: FileReference(root.appending(path: "folder-\(index)")), isDirectory: true)
+    }
+    let rows = Array(items.dropLast()) + filler + [cached]
     let view = FileTableView(pane: pane, app: app, navigationGeneration: pane.navigationGeneration,
                              fileMetadataRevision: pane.fileMetadataRevision, metadataSources: [source], scriptHelpers: "",
-                             items: items, selection: [], renameRequest: nil, folderToReveal: nil,
+                             items: rows, selection: [], renameRequest: nil, folderToReveal: nil,
                              selectionColor: nil, sort: pane.currentSort, nameLeadingInset: 0, scale: 1,
                              striped: false, compact: false, iconSize: 17, showExtensions: true,
                              previews: false, themed: false, tint: FolderTint("multi"), loading: [])
     let coordinator = view.makeCoordinator()
-    coordinator.items = items
+    coordinator.items = rows
     let frame = NSRect(x: 0, y: 0, width: 400, height: 180)
     let table = PaneTableView(frame: frame)
     coordinator.table = table
@@ -541,6 +548,13 @@ private final class PaneBackgroundRows: NSObject, NSTableViewDataSource, NSTable
     }
     table.reloadData()
     window.contentView?.layoutSubtreeIfNeeded()
+    let cachedRow = rows.count - 1
+    table.scrollRowToVisible(cachedRow)
+    let cachedCell = try #require(table.view(atColumn: 0, row: cachedRow, makeIfNecessary: true) as? NSTableCellView)
+    #expect(table.visibleRect.intersects(table.rect(ofRow: cachedRow)))
+    #expect(cachedCell.textField?.stringValue == "cached ready")
+
+    table.scrollRowToVisible(0)
     let first = try #require(table.view(atColumn: 0, row: 0, makeIfNecessary: true) as? NSTableCellView)
     let second = try #require(table.view(atColumn: 0, row: 1, makeIfNecessary: true) as? NSTableCellView)
     coordinator.updateVisibleMetadata()

@@ -206,6 +206,7 @@ struct FileTableView: NSViewRepresentable {
 
         private struct MetadataColumn: Equatable {
             let sourceID: UUID
+            let cacheID: FileMetadataExtractor.ID
             let field: MetadataSourceDefinition.Field
 
             var alignment: NSTextAlignment {
@@ -227,7 +228,7 @@ struct FileTableView: NSViewRepresentable {
 
         private var metadataColumns: [String: MetadataColumn] = [:]
         private var metadataViewport: MetadataViewport?
-        private var metadataValues: [UUID: [FileItem: FileMetadataExtractor.Fields]] = [:]
+        private var metadataValues: [FileMetadataExtractor.ID: [FileItem: FileMetadataExtractor.Fields]] = [:]
         private var metadataTask: Task<Void, Never>?
 
         func isMetadataColumn(_ id: String) -> Bool { metadataColumns[id] != nil }
@@ -235,7 +236,8 @@ struct FileTableView: NSViewRepresentable {
         @discardableResult
         func updateMetadataColumns(in table: PaneTableView) -> Bool {
             let columns = parent.metadataSources.flatMap { source in
-                source.fields.map { (source.columnID(for: $0), MetadataColumn(sourceID: source.id, field: $0)) }
+                let cacheID = MetadataSourceScript.cacheID(for: source, helpers: parent.scriptHelpers)
+                return source.fields.map { (source.columnID(for: $0), MetadataColumn(sourceID: source.id, cacheID: cacheID, field: $0)) }
             }
             let updated = Dictionary(columns, uniquingKeysWith: { first, _ in first })
             guard updated != metadataColumns else { return false }
@@ -303,29 +305,35 @@ struct FileTableView: NSViewRepresentable {
                 return
             }
 
-            let visibleItems = Set(viewport.items)
-            if let previous, previous.revision == viewport.revision, previous.helpers == viewport.helpers {
-                let reusable = Set(viewport.sources.filter { previous.sources.contains($0) }.map(\.id))
-                metadataValues = metadataValues.filter { reusable.contains($0.key) }
+            let requests = viewport.sources.map { source in
+                (source: source, cacheID: MetadataSourceScript.cacheID(for: source, helpers: viewport.helpers))
+            }
+            if previous?.revision == viewport.revision {
+                let visibleItems = Set(viewport.items)
+                let activeIDs = Set(requests.map(\.cacheID))
+                metadataValues = metadataValues.filter { activeIDs.contains($0.key) }
                     .mapValues { $0.filter { visibleItems.contains($0.key) } }
             } else {
                 metadataValues.removeAll()
             }
             updateMetadataCells()
 
+            let pending = requests.map { source, cacheID in
+                (source: source, cacheID: cacheID, items: viewport.items.filter { metadataValues[cacheID]?[$0] == nil })
+            }.filter { !$0.items.isEmpty }
+            guard !pending.isEmpty else { return }
             let systems = pane.fileSystems
             metadataTask = Task { [weak self] in
-                try? await Task.sleep(for: .milliseconds(50))
-                guard !Task.isCancelled else { return }
                 let visibleItemsByURL = Dictionary(viewport.items.map { ($0.url, $0) }, uniquingKeysWith: { first, _ in first })
                 await withTaskGroup(of: Void.self) { tasks in
-                    for source in viewport.sources {
+                    for request in pending {
                         tasks.addTask { [weak self] in
-                            let values = await systems.fileMetadataUpdates(for: viewport.items, using: source,
-                                                                          helpers: viewport.helpers, priority: .visible)
+                            let values = await systems.fileMetadataUpdates(for: request.items, using: request.source,
+                                                                          helpers: viewport.helpers, priority: .visible,
+                                                                          debounceMisses: true)
                             for await update in values {
                                 guard !Task.isCancelled, let item = visibleItemsByURL[update.url] else { continue }
-                                await self?.showMetadata(update.fields, for: item, sourceID: source.id, viewport: viewport)
+                                await self?.showMetadata(update.fields, for: item, cacheID: request.cacheID, viewport: viewport)
                             }
                         }
                     }
@@ -333,21 +341,22 @@ struct FileTableView: NSViewRepresentable {
             }
         }
 
-        private func showMetadata(_ fields: FileMetadataExtractor.Fields, for item: FileItem, sourceID: UUID,
+        private func showMetadata(_ fields: FileMetadataExtractor.Fields, for item: FileItem, cacheID: FileMetadataExtractor.ID,
                                   viewport: MetadataViewport) {
             guard !Task.isCancelled, viewport.navigationGeneration == pane.navigationGeneration,
                   metadataViewport == viewport, let table,
+                  metadataValues[cacheID]?[item] != fields,
                   let row = visibleRows(in: table).first(where: { items[$0] == item }) else { return }
-            metadataValues[sourceID, default: [:]][item] = fields
-            updateMetadataCells(sourceID: sourceID, rows: row..<(row + 1))
+            metadataValues[cacheID, default: [:]][item] = fields
+            updateMetadataCells(cacheID: cacheID, rows: row..<(row + 1))
         }
 
-        private func updateMetadataCells(sourceID: UUID? = nil, rows: Range<Int>? = nil) {
+        private func updateMetadataCells(cacheID: FileMetadataExtractor.ID? = nil, rows: Range<Int>? = nil) {
             guard let table else { return }
             let rows = rows ?? visibleRows(in: table)
             for (index, column) in table.tableColumns.enumerated() {
                 guard !column.isHidden, let info = metadataColumns[column.identifier.rawValue],
-                      sourceID == nil || sourceID == info.sourceID else { continue }
+                      cacheID == nil || cacheID == info.cacheID else { continue }
                 for row in rows {
                     if let cell = table.view(atColumn: index, row: row, makeIfNecessary: false) as? NSTableCellView {
                         displayMetadata(for: items[row], column: info, in: cell)
@@ -357,7 +366,14 @@ struct FileTableView: NSViewRepresentable {
         }
 
         private func displayMetadata(for item: FileItem, column: MetadataColumn, in cell: NSTableCellView) {
-            let value = metadataValues[column.sourceID]?[item]?[column.field.key]
+            let fields: FileMetadataExtractor.Fields?
+            if let displayed = metadataValues[column.cacheID]?[item] {
+                fields = displayed
+            } else {
+                fields = pane.fileSystems.readyFileMetadata(for: item, source: column.cacheID)
+                if let fields { metadataValues[column.cacheID, default: [:]][item] = fields }
+            }
+            let value = fields?[column.field.key]
             let display: String?
             switch (column.field.migratedColumn, value?.value) {
             case (.captureDate?, .localDateTime(let date)?): display = date.replacingOccurrences(of: "T", with: " ")
