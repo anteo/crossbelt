@@ -941,7 +941,7 @@ struct FileTableView: NSViewRepresentable {
                 guard inSearch, urls.count == 1, let url = urls.first else { return }
                 menu.addItem(item("Containing Folder in New Window") {
                     AppModel.pendingStart = (url.deletingLastPathComponent(), url)
-                    NSApp.sendAction(Selector(("newWindowForTab:")), to: nil, from: nil)
+                    NSApp.sendAction(#selector(NSResponder.newWindowForTab(_:)), to: nil, from: nil)
                 })
             case .containingTab:
                 guard inSearch, urls.count == 1, let url = urls.first else { return }

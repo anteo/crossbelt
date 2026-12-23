@@ -213,10 +213,18 @@ struct SidebarView: View {
             }
             .help(row.expandable ? (row.open ? "Collapse" : "Expand") : "")
             HStack(spacing: 8 * s) {
-                Image(systemName: row.level == 0 ? "house" : "folder")
-                    .font(.system(size: 12.5 * s))
-                    .foregroundStyle(Color.filetor)
-                    .frame(width: 20 * s)
+                if themedFolders, row.level > 0 {
+                    Image(nsImage: ThemedFolderIcon.image(FolderTheme(folderName: row.url.lastPathComponent) ?? .plain, side: 22 * s, glyph: false))
+                        .resizable()
+                        .interpolation(.high)
+                        .frame(width: 20 * s, height: 20 * s)
+                        .id(folderColor)
+                } else {
+                    Image(systemName: row.level == 0 ? "house" : "folder")
+                        .font(.system(size: 12.5 * s))
+                        .foregroundStyle(Color.filetor)
+                        .frame(width: 20 * s)
+                }
                 Text(row.url.lastPathComponent)
                     .font(.system(size: 13 * s))
                     .foregroundStyle(Color.primary)
