@@ -28,7 +28,7 @@ struct SidebarView: View {
 
     @AppStorage("sidebarOrder") private var orderRaw = "Favorites,Folders,Locations,Searches,Tags"
     /// The folder tree is off until the user turns it on (Settings > Window > Sidebar sections), so the sidebar stays as it was.
-    @AppStorage("showFolderTree") private var showFolderTree = false
+    @AppStorage("showFolderTree") private var showFolderTree = true
     @State private var tree = FolderTree()
     @AppStorage("hiddenSidebarSections") private var hiddenRaw = ""
     @State private var draggingSection: String?

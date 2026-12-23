@@ -3,7 +3,7 @@ import ServiceManagement
 import UniformTypeIdentifiers
 
 enum SettingsPage: String, CaseIterable, Identifiable {
-    case general = "General", appearance = "Appearance", rows = "Rows", window = "Window", sorting = "Sorting", folderAccess = "Folder Access", ai = "AI", about = "About"
+    case general = "General", appearance = "Appearance", rows = "Rows", window = "Window", contextMenu = "Context Menu", sorting = "Sorting", folderAccess = "Folder Access", ai = "AI", about = "About"
     var id: String { rawValue }
     var symbol: String {
         switch self {
@@ -11,6 +11,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .appearance: "circle.lefthalf.filled"
         case .rows: "list.bullet"
         case .window: "sidebar.left"
+        case .contextMenu: "contextualmenu.and.cursorarrow"
         case .sorting: "tray.full"
         case .folderAccess: "folder"
         case .ai: "sparkles"
@@ -38,7 +39,10 @@ struct SettingsSheet: View {
     @AppStorage("startDual") private var startDual = true
     @AppStorage("showSidebar") private var showSidebar = true
     @AppStorage("hiddenSidebarSections") private var hiddenSections = ""
-    @AppStorage("showFolderTree") private var showFolderTree = false
+    @AppStorage("showFolderTree") private var showFolderTree = true
+    @AppStorage(MenuCommand.storageKey) var hiddenCommands = ""
+    @State var customCommands: [CustomCommand] = CustomCommandStore.load()
+    @State var commandEditor: CustomCommand?
     @AppStorage("showHidden") private var showHidden = false
     @AppStorage("autoUpdate") private var autoUpdate = true
     @AppStorage("networkSearch") private var networkSearch = true
@@ -62,11 +66,11 @@ struct SettingsSheet: View {
     static let accents: [Color] = [.blue, .purple, Color(red: 1.0, green: 0.16, blue: 0.67), .red, .orange, .green, .gray]
     static let sizeNames = ["S", "M", "L", "XL", "Turbo"]
 
-    private var s: CGFloat { UIScale.value(textSize) }
+    var s: CGFloat { UIScale.value(textSize) }
 
     // MARK: Building blocks
 
-    private func group<Content: View>(_ title: String? = nil, @ViewBuilder _ content: () -> Content) -> some View {
+    func group<Content: View>(_ title: String? = nil, @ViewBuilder _ content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 8 * s) {
             if let title {
                 Text(title).font(.system(size: 13 * s, weight: .semibold)).padding(.leading, 4)
@@ -76,7 +80,7 @@ struct SettingsSheet: View {
         }
     }
 
-    private func row<Trailing: View>(_ title: String, _ subtitle: String? = nil, last: Bool = false, @ViewBuilder trailing: () -> Trailing) -> some View {
+    func row<Trailing: View>(_ title: String, _ subtitle: String? = nil, last: Bool = false, @ViewBuilder trailing: () -> Trailing) -> some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -94,7 +98,7 @@ struct SettingsSheet: View {
         }
     }
 
-    private func switchRow(_ title: String, subtitle: String? = nil, isOn: Binding<Bool>, last: Bool = false) -> some View {
+    func switchRow(_ title: String, subtitle: String? = nil, isOn: Binding<Bool>, last: Bool = false) -> some View {
         row(title, subtitle, last: last) {
             Toggle("", isOn: isOn).labelsHidden().toggleStyle(PillSwitchStyle(scale: s))
         }
@@ -447,6 +451,8 @@ struct SettingsSheet: View {
                 }
                 switchRow("Show labels", isOn: $tb.showLabels, last: true)
             }
+        case .contextMenu:
+            contextMenuContent
         case .sorting:
             sortingContent
         case .folderAccess:
@@ -565,6 +571,17 @@ struct SettingsSheet: View {
             .frame(width: 520 * s)
         }
         .frame(height: min(500 * s, maxHeight))
+        .overlay {
+            if let editing = commandEditor {
+                CommandEditor(command: editing,
+                              isNew: !customCommands.contains { $0.id == editing.id },
+                              scale: s,
+                              onSave: { saveEditedCommand($0) },
+                              onDelete: { deleteEditedCommand($0) },
+                              onCancel: { commandEditor = nil })
+                    .id(editing.id)
+            }
+        }
         .font(.system(size: 13 * s))
         .background { Button("") { dismiss() }.keyboardShortcut(.cancelAction).opacity(0).frame(width: 0, height: 0) }
         .onAppear {
@@ -625,7 +642,7 @@ private struct IconSlider: View {
 }
 
 /// Round switch from the mockup: a pill track and a plain white knob.
-private struct PillSwitchStyle: ToggleStyle {
+struct PillSwitchStyle: ToggleStyle {
     let scale: CGFloat
 
     func makeBody(configuration: Configuration) -> some View {
