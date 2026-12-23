@@ -70,6 +70,26 @@ nonisolated enum MetadataSourceValueType: String, CaseIterable, Codable, Identif
         }
     }
 
+    func decoded(_ value: Any) -> MetadataValue? {
+        switch self {
+        case .text: return (value as? String).map(MetadataValue.text)
+        case .integer: return Self.integer(value).map(MetadataValue.integer)
+        case .decimal: return Self.number(value).map { .decimal($0.doubleValue) }
+        case .boolean: return (value as? NSNumber).map { .boolean($0.boolValue) }
+        case .date: return (value as? String).map(MetadataValue.date)
+        case .localDateTime: return (value as? String).map(MetadataValue.localDateTime)
+        case .dateTime: return (value as? String).map(MetadataValue.dateTime)
+        case .duration: return Self.integer(value).map(MetadataValue.duration)
+        case .byteSize: return Self.integer(value).map(MetadataValue.byteSize)
+        case .enumeration: return (value as? String).map(MetadataValue.enumeration)
+        case .dimensions:
+            guard let size = value as? [String: Any],
+                  let width = size["width"].flatMap(Self.integer),
+                  let height = size["height"].flatMap(Self.integer) else { return nil }
+            return .dimensions(width: width, height: height)
+        }
+    }
+
     private static func number(_ value: Any) -> NSNumber? {
         guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
         return number
@@ -120,6 +140,11 @@ nonisolated struct MetadataSourceDefinition: Codable, Equatable, Identifiable, S
                 }
             }
             return nil
+        }
+
+        func decoded(_ value: Any) -> MetadataValue? {
+            guard isList else { return type.decoded(value) }
+            return (value as? [Any]).map { .list($0.compactMap(type.decoded)) }
         }
 
         func shellValue(_ text: String) -> Any {

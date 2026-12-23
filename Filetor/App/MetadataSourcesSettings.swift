@@ -365,7 +365,7 @@ private struct MetadataScriptPreview: View {
         var id: URL { url }
 
         func value(for key: String) -> String? {
-            if case .fields(let values) = result { return values[key] }
+            if case .fields(let values) = result { return values[key]?.display }
             return nil
         }
     }
@@ -401,7 +401,7 @@ private struct MetadataScriptPreview: View {
         .onAppear {
             let helpers = ExternalToolStore.shared.scriptHelpers
             task = Task {
-                for await output in MetadataSourceScript.preview(source, urls: files, helpers: helpers) {
+                for await output in MetadataSourceScript.run(source, urls: files, helpers: helpers) {
                     guard !Task.isCancelled else { return }
                     switch output {
                     case let .file(url, result):

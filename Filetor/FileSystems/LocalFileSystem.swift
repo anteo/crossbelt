@@ -69,13 +69,13 @@ nonisolated struct LocalFileSystem: FileMetadataProvider {
 
     func nativeURL(at reference: FileReference) -> URL? { reference.url.isFileURL ? reference.url : nil }
 
-    func fileMetadataFields(at reference: FileReference) -> Set<FileMetadataField> {
-        LocalMediaMetadata.fields(at: reference.url)
+    func metadataSource(at reference: FileReference) -> BuiltInMetadataSource? {
+        LocalMediaMetadata.source(at: reference.url)
     }
 
     @concurrent
-    func readFileMetadata(at reference: FileReference) async -> FileContentMetadata {
-        await LocalMediaMetadata.read(at: reference.url)
+    func readFileMetadata(at reference: FileReference, source: BuiltInMetadataSource) async -> FileContentMetadata? {
+        await LocalMediaMetadata.read(at: reference.url, source: source)
     }
 
     func synchronizationIdentity(at reference: FileReference) -> SyncFolderIdentity? {

@@ -352,11 +352,69 @@ nonisolated final class FileSystems: @unchecked Sendable {
         provider(for: url)?.nativeURL(at: FileReference(url))
     }
 
-    func fileMetadata(for item: FileItem, requiring fields: Set<FileMetadataField>) async -> FileContentMetadata {
-        guard !fields.isEmpty, !item.isDirectory, !item.isLink,
-              let provider = provider(for: item.url) as? any FileMetadataProvider,
-              !provider.fileMetadataFields(at: item.reference).isDisjoint(with: fields) else { return [:] }
-        return await fileMetadataCache.metadata(for: item, using: provider)
+    func fileMetadata(for item: FileItem, requiring fields: Set<FileMetadataField>,
+                      priority: FileMetadataPriority = .background) async -> FileContentMetadata {
+        await fileMetadata(for: [item], requiring: fields, priority: priority)[item.url] ?? [:]
+    }
+
+    func fileMetadata(for items: [FileItem], requiring fields: Set<FileMetadataField>,
+                      priority: FileMetadataPriority = .background) async -> [URL: FileContentMetadata] {
+        guard !fields.isEmpty else { return [:] }
+        let requests = items.compactMap { item -> NativeMetadataRequest? in
+            guard !item.isDirectory, !item.isLink,
+                  let provider = provider(for: item.url) as? any FileMetadataProvider,
+                  let source = provider.metadataSource(at: item.reference),
+                  !source.fields.isDisjoint(with: fields) else { return nil }
+            return NativeMetadataRequest(item: item, provider: provider, source: source)
+        }
+        let batches = Dictionary(grouping: requests, by: \.sourceID)
+        return await withTaskGroup(of: [URL: FileContentMetadata].self) { tasks in
+            for (id, batch) in batches {
+                guard let request = batch.first else { continue }
+                let extractor = FileMetadataExtractor(id: id) { items, emit in
+                    for item in items {
+                        guard let fields = await request.provider.readFileMetadata(at: item.reference, source: request.source)
+                        else { continue }
+                        await emit((item.url, Dictionary(uniqueKeysWithValues: fields.map { ($0.key.rawValue, $0.value) })))
+                    }
+                }
+                tasks.addTask {
+                    let results = await self.fileMetadataCache.metadata(for: batch.map(\.item), using: extractor,
+                                                                         priority: priority)
+                    return results.mapValues { fields in
+                        let pairs = fields.compactMap { name, value in FileMetadataField(rawValue: name).map { ($0, value) } }
+                        return Dictionary(uniqueKeysWithValues: pairs)
+                    }
+                }
+            }
+            var results: [URL: FileContentMetadata] = [:]
+            for await batch in tasks { results.merge(batch) { _, latest in latest } }
+            return results
+        }
+    }
+
+    private struct NativeMetadataRequest: Sendable {
+        let item: FileItem
+        let provider: any FileMetadataProvider
+        let source: BuiltInMetadataSource
+
+        var sourceID: FileMetadataExtractor.ID { .native(root: provider.root, source: source) }
+    }
+
+    func fileMetadata(for items: [FileItem], using source: MetadataSourceDefinition, helpers: String,
+                      priority: FileMetadataPriority = .background) async -> FileMetadataExtractor.Results {
+        var results: FileMetadataExtractor.Results = [:]
+        for await update in await fileMetadataUpdates(for: items, using: source, helpers: helpers, priority: priority) {
+            results[update.url] = update.fields
+        }
+        return Task.isCancelled ? [:] : results
+    }
+
+    func fileMetadataUpdates(for items: [FileItem], using source: MetadataSourceDefinition, helpers: String,
+                             priority: FileMetadataPriority) async -> AsyncStream<FileMetadataExtractor.Update> {
+        let localFiles = items.filter { $0.url.isFileURL && !$0.isDirectory && !$0.isLink }
+        return await fileMetadataCache.updates(for: localFiles, using: MetadataSourceScript.extractor(for: source, helpers: helpers),
+                                               priority: priority)
     }
 
     func invalidateFileMetadata(at urls: Set<URL>) async {

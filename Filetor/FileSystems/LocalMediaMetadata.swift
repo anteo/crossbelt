@@ -4,34 +4,46 @@ import ImageIO
 import UniformTypeIdentifiers
 
 nonisolated enum LocalMediaMetadata {
-    private static let imageFields: Set<FileMetadataField> = [.captureDate, .dimensions, .cameraModel]
-    private static let audioFields: Set<FileMetadataField> = [.title, .artist, .album, .trackNumber, .duration]
-
-    static func fields(at url: URL) -> Set<FileMetadataField> {
-        guard url.isFileURL, let type = UTType(filenameExtension: url.pathExtension) else { return [] }
-        if type.conforms(to: .image) { return imageFields }
-        if type.conforms(to: .audio) { return audioFields }
-        return []
+    static func source(at url: URL) -> BuiltInMetadataSource? {
+        guard url.isFileURL, let type = UTType(filenameExtension: url.pathExtension) else { return nil }
+        if type.conforms(to: .image) { return .photo }
+        if type.conforms(to: .audio) { return .audio }
+        return nil
     }
 
     @concurrent
-    static func read(at url: URL) async -> FileContentMetadata {
-        let fields = fields(at: url)
-        guard !fields.isEmpty,
-              let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isUbiquitousItemKey, .ubiquitousItemDownloadingStatusKey]),
-              values.isRegularFile == true,
-              values.isUbiquitousItem != true || values.ubiquitousItemDownloadingStatus == .current else { return [:] }
-        return fields == imageFields ? imageMetadata(at: url) : await audioMetadata(at: url)
+    static func read(at url: URL, source: BuiltInMetadataSource) async -> FileContentMetadata? {
+        guard isReadable(url) else { return nil }
+        switch source {
+        case .photo:
+            guard let image = CGImageSourceCreateWithURL(url as CFURL, imageOptions),
+                  let properties = imageProperties(image, at: 0) else { return nil }
+            return imageMetadata(properties)
+        case .audio:
+            let asset = AVURLAsset(url: url)
+            return await audioMetadata(asset, items: (try? await asset.load(.metadata)) ?? [])
+        }
     }
 
-    private static func imageMetadata(at url: URL) -> FileContentMetadata {
-        let options: CFDictionary = [kCGImageSourceShouldCache: false] as CFDictionary
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, options),
-              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, options) as? [CFString: Any] else { return [:] }
+    private static var imageOptions: CFDictionary { [kCGImageSourceShouldCache: false] as CFDictionary }
+
+    private static func isReadable(_ url: URL) -> Bool {
+        guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isUbiquitousItemKey, .ubiquitousItemDownloadingStatusKey]),
+              values.isRegularFile == true,
+              values.isUbiquitousItem != true || values.ubiquitousItemDownloadingStatus == .current else { return false }
+        return true
+    }
+
+    private static func imageProperties(_ image: CGImageSource, at index: Int) -> [CFString: Any]? {
+        CGImageSourceCopyPropertiesAtIndex(image, index, imageOptions) as? [CFString: Any]
+    }
+
+    private static func imageMetadata(_ properties: [CFString: Any]) -> FileContentMetadata {
         var metadata: FileContentMetadata = [:]
         if let width = properties[kCGImagePropertyPixelWidth] as? Int,
            let height = properties[kCGImagePropertyPixelHeight] as? Int, width > 0, height > 0 {
-            metadata[.dimensions] = FileMetadataValue("\(width)×\(height)")
+            metadata[.dimensions] = FileMetadataValue("\(width)×\(height)",
+                                                      value: .dimensions(width: Int64(width), height: Int64(height)))
         }
         if let exif = properties[kCGImagePropertyExifDictionary] as? [CFString: Any],
            let value = cleanText(exif[kCGImagePropertyExifDateTimeOriginal] as? String) {
@@ -54,11 +66,11 @@ nonisolated enum LocalMediaMetadata {
         formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
         let display = formatter.string(from: date)
         formatter.dateFormat = "yyyy-MM-dd_HH-mm-ss"
-        return FileMetadataValue(display, filename: formatter.string(from: date))
+        return FileMetadataValue(display, filename: formatter.string(from: date),
+                                 value: .localDateTime(display.replacingOccurrences(of: " ", with: "T")))
     }
 
-    private static func audioMetadata(at url: URL) async -> FileContentMetadata {
-        let asset = AVURLAsset(url: url)
+    private static func audioMetadata(_ asset: AVURLAsset, items: [AVMetadataItem]) async -> FileContentMetadata? {
         var metadata: FileContentMetadata = [:]
         let common = (try? await asset.load(.commonMetadata)) ?? []
         let identifiers: [(FileMetadataField, AVMetadataIdentifier)] = [
@@ -72,18 +84,20 @@ nonisolated enum LocalMediaMetadata {
                 }
             }
         }
-        let all = (try? await asset.load(.metadata)) ?? []
-        for item in all where item.identifier == .id3MetadataTrackNumber || item.identifier == .iTunesMetadataTrackNumber {
+        for item in items where item.identifier == .id3MetadataTrackNumber || item.identifier == .iTunesMetadataTrackNumber {
             if let number = await trackNumber(in: item), number > 0 {
-                metadata[.trackNumber] = FileMetadataValue(String(number))
+                metadata[.trackNumber] = FileMetadataValue(String(number), value: .integer(Int64(number)))
                 break
             }
         }
-        if let duration = try? await asset.load(.duration), let seconds = Int(exactly: duration.seconds.rounded(.down)), seconds >= 0 {
+        if let duration = try? await asset.load(.duration),
+           let milliseconds = Int64(exactly: (duration.seconds * 1_000).rounded(.down)), milliseconds >= 0 {
+            let seconds = Int(milliseconds / 1_000)
             let display = String(format: "%d:%02d", seconds / 60, seconds % 60)
-            metadata[.duration] = FileMetadataValue(display, filename: display.replacingOccurrences(of: ":", with: "-"))
+            metadata[.duration] = FileMetadataValue(display, filename: display.replacingOccurrences(of: ":", with: "-"),
+                                                    value: .duration(milliseconds))
         }
-        return metadata
+        return metadata.isEmpty ? nil : metadata
     }
 
     private static func trackNumber(in item: AVMetadataItem) async -> Int? {

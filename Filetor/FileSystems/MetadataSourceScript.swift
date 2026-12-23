@@ -2,7 +2,7 @@ import Foundation
 
 nonisolated enum MetadataSourceScript {
     enum FileResult: Sendable {
-        case fields([String: String])
+        case fields(FileMetadataExtractor.Fields)
         case skipped
         case failed(String)
     }
@@ -26,13 +26,24 @@ nonisolated enum MetadataSourceScript {
         return (try? String(contentsOf: url, encoding: .utf8)) ?? ""
     }()
 
-    static func preview(_ source: MetadataSourceDefinition, urls: [URL], helpers: String = "") -> AsyncStream<Output> {
+    static func extractor(for source: MetadataSourceDefinition, helpers: String) -> FileMetadataExtractor {
+        FileMetadataExtractor(id: .script(source.id, revision: source.revision, helpers: helpers)) { items, emit in
+            for await output in run(source, urls: items.map(\.url), helpers: helpers, priority: .utility) {
+                if case .file(let url, .fields(let fields)) = output {
+                    await emit((url, fields))
+                }
+            }
+        }
+    }
+
+    static func run(_ source: MetadataSourceDefinition, urls: [URL], helpers: String,
+                    priority: TaskPriority = .userInitiated) -> AsyncStream<Output> {
         AsyncStream { continuation in
             let cancellation = ExternalScript.Cancellation()
             continuation.onTermination = { reason in
                 if case .cancelled = reason { cancellation.stop() }
             }
-            Task.detached(priority: .userInitiated) {
+            Task.detached(priority: priority) {
                 defer { continuation.finish() }
                 let source = source.normalized
                 func diagnose(_ text: String, isError: Bool = true) {
@@ -99,10 +110,10 @@ nonisolated enum MetadataSourceScript {
         }
     }
 
-    private static func describe(_ values: [String: Any], source: MetadataSourceDefinition) -> [String: String] {
-        let fields = source.fields.compactMap { field -> (String, String)? in
-            guard let value = values[field.key], !(value is NSNull) else { return nil }
-            return (field.key, displayValue(value, field: field))
+    private static func describe(_ values: [String: Any], source: MetadataSourceDefinition) -> FileMetadataExtractor.Fields {
+        let fields = source.fields.compactMap { field -> (String, FileMetadataValue)? in
+            guard let value = values[field.key], let typed = field.decoded(value) else { return nil }
+            return (field.key, FileMetadataValue(displayValue(value, field: field), value: typed))
         }
         return Dictionary(uniqueKeysWithValues: fields)
     }

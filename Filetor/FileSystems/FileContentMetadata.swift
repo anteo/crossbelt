@@ -19,11 +19,20 @@ nonisolated enum FileMetadataField: String, CaseIterable, Codable, Hashable, Sen
     }
 }
 
+nonisolated enum MetadataValue: Equatable, Sendable {
+    case text(String), integer(Int64), decimal(Double), boolean(Bool)
+    case date(String), localDateTime(String), dateTime(String)
+    case duration(Int64), byteSize(Int64), dimensions(width: Int64, height: Int64)
+    case enumeration(String), list([Self])
+}
+
 nonisolated struct FileMetadataValue: Equatable, Sendable {
+    let value: MetadataValue
     let display: String
     let filename: String
 
-    init(_ display: String, filename: String? = nil) {
+    init(_ display: String, filename: String? = nil, value: MetadataValue? = nil) {
+        self.value = value ?? .text(display)
         self.display = display
         self.filename = filename ?? display
     }
@@ -31,20 +40,52 @@ nonisolated struct FileMetadataValue: Equatable, Sendable {
 
 typealias FileContentMetadata = [FileMetadataField: FileMetadataValue]
 
+nonisolated enum BuiltInMetadataSource: CaseIterable, Hashable, Sendable {
+    case photo, audio
+
+    var fields: Set<FileMetadataField> {
+        switch self {
+        case .photo: [.captureDate, .dimensions, .cameraModel]
+        case .audio: [.title, .artist, .album, .trackNumber, .duration]
+        }
+    }
+}
+
 nonisolated protocol FileMetadataProvider: FileSystemProvider {
-    func fileMetadataFields(at reference: FileReference) -> Set<FileMetadataField>
-    func readFileMetadata(at reference: FileReference) async -> FileContentMetadata
+    func metadataSource(at reference: FileReference) -> BuiltInMetadataSource?
+    func readFileMetadata(at reference: FileReference, source: BuiltInMetadataSource) async -> FileContentMetadata?
+}
+
+nonisolated struct FileMetadataExtractor: Sendable {
+    typealias Fields = [String: FileMetadataValue]
+    typealias Results = [URL: Fields]
+    typealias Update = (url: URL, fields: Fields)
+
+    enum ID: Hashable, Sendable {
+        case native(root: URL, source: BuiltInMetadataSource)
+        case script(UUID, revision: Int, helpers: String)
+    }
+
+    let id: ID
+    // Omit failed reads. An empty set of fields represents a successful read with no values.
+    let read: @Sendable ([FileItem], @Sendable (Update) async -> Void) async -> Void
+}
+
+nonisolated enum FileMetadataPriority: Sendable {
+    case visible, background
 }
 
 actor FileMetadataCache {
-    nonisolated private struct Version: Hashable {
+    nonisolated private struct Key: Hashable {
+        let source: FileMetadataExtractor.ID
         let url: URL
         let created: Date
         let modified: Date
         let size: Int64
         let providerVersion: String?
 
-        init(_ item: FileItem) {
+        init(_ item: FileItem, source: FileMetadataExtractor.ID) {
+            self.source = source
             url = Self.standardURL(item.url)
             created = item.created
             modified = item.modified
@@ -55,46 +96,158 @@ actor FileMetadataCache {
         static func standardURL(_ url: URL) -> URL { url.isFileURL ? url.standardizedFileURL : url }
     }
 
-    private var cached: [Version: FileContentMetadata] = [:]
-    private var running: [Version: Task<FileContentMetadata, Never>] = [:]
-    private var invalidated: Set<Version> = []
+    private struct Request {
+        let priority: FileMetadataPriority
+        let output: AsyncStream<FileMetadataExtractor.Update>.Continuation
+        var waiting: [Key: [URL]]
+    }
+
+    private struct InFlight {
+        let batchID: UUID
+        var requests: Set<UUID>
+    }
+
+    private struct PendingBatch: Sendable {
+        let id: UUID
+        let files: [(key: Key, item: FileItem)]
+        let extractor: FileMetadataExtractor
+    }
+
+    private var cached: [Key: FileMetadataExtractor.Fields] = [:]
+    private var inFlight: [Key: InFlight] = [:]
+    private var requests: [UUID: Request] = [:]
+    private var pending: [PendingBatch] = []
+    private var activeCount = 0
 
     func invalidate(_ urls: Set<URL>) {
-        let paths = Set(urls.map(Version.standardURL))
+        let paths = Set(urls.map(Key.standardURL))
         cached = cached.filter { !paths.contains($0.key.url) }
-        invalidated.formUnion(running.keys.filter { paths.contains($0.url) })
+        for key in inFlight.keys.filter({ paths.contains($0.url) }) {
+            if let flight = inFlight.removeValue(forKey: key) { deliver(nil, for: key, to: flight.requests) }
+        }
     }
 
-    func metadata(for item: FileItem, using provider: any FileMetadataProvider) async -> FileContentMetadata {
-        let version = Version(item)
-        while !Task.isCancelled {
-            if let result = cached[version] { return result }
-            if let task = running[version] {
-                let stale = invalidated.contains(version)
-                let result = await task.value
-                if stale { continue }
-                return result
-            }
-            // Share a small pool of reads between both file lists and the rename preview.
-            if running.count >= 4, let task = running.values.first {
-                _ = await task.value
+    func metadata(for items: [FileItem], using extractor: FileMetadataExtractor,
+                  priority: FileMetadataPriority) async -> FileMetadataExtractor.Results {
+        var results: FileMetadataExtractor.Results = [:]
+        for await update in updates(for: items, using: extractor, priority: priority) {
+            results[update.url] = update.fields
+        }
+        return Task.isCancelled ? [:] : results
+    }
+
+    func updates(for items: [FileItem], using extractor: FileMetadataExtractor,
+                 priority: FileMetadataPriority) -> AsyncStream<FileMetadataExtractor.Update> {
+        let (stream, output) = AsyncStream<FileMetadataExtractor.Update>.makeStream()
+        guard !Task.isCancelled else {
+            output.finish()
+            return stream
+        }
+        let requestID = UUID()
+        var waiting: [Key: [URL]] = [:]
+        var missing: [(key: Key, item: FileItem)] = []
+        var seen = Set<URL>()
+        for item in items where seen.insert(item.url).inserted {
+            let key = Key(item, source: extractor.id)
+            if let fields = cached[key] {
+                output.yield((item.url, fields))
                 continue
             }
-            let task = Task.detached(priority: .utility) {
-                let result = await provider.readFileMetadata(at: item.reference)
-                await self.finish(result, for: version)
-                return result
+            if waiting[key] == nil {
+                if inFlight[key] != nil {
+                    inFlight[key]?.requests.insert(requestID)
+                } else {
+                    missing.append((key, item))
+                }
             }
-            running[version] = task
-            return await task.value
+            waiting[key, default: []].append(item.url)
         }
-        return [:]
+        guard !waiting.isEmpty else {
+            output.finish()
+            return stream
+        }
+        output.onTermination = { [weak self] termination in
+            if case .cancelled = termination { Task { await self?.cancel(requestID) } }
+        }
+        requests[requestID] = Request(priority: priority, output: output, waiting: waiting)
+
+        let batchSize = 16
+        for start in stride(from: 0, to: missing.count, by: batchSize) {
+            let files = Array(missing[start..<min(start + batchSize, missing.count)])
+            let id = UUID()
+            for (key, _) in files { inFlight[key] = InFlight(batchID: id, requests: [requestID]) }
+            pending.append(PendingBatch(id: id, files: files, extractor: extractor))
+        }
+        startPending()
+        return stream
     }
 
-    private func finish(_ metadata: FileContentMetadata, for version: Version) {
-        running[version] = nil
-        guard invalidated.remove(version) == nil else { return }
-        if cached.count >= 2_048, let old = cached.keys.first { cached[old] = nil }
-        cached[version] = metadata
+    private func cancel(_ requestID: UUID) {
+        guard let request = requests.removeValue(forKey: requestID) else { return }
+        for key in request.waiting.keys { inFlight[key]?.requests.remove(requestID) }
+        pending = pending.filter { batch in
+            var needed = false
+            for (key, _) in batch.files {
+                guard let flight = inFlight[key], flight.batchID == batch.id else { continue }
+                if flight.requests.isEmpty { inFlight[key] = nil }
+                else { needed = true }
+            }
+            return needed
+        }
+    }
+
+    private func startPending() {
+        while activeCount < 4, !pending.isEmpty {
+            let visible = pending.firstIndex { batch in
+                batch.files.contains { key, _ in
+                    guard let flight = inFlight[key], flight.batchID == batch.id else { return false }
+                    return flight.requests.contains { requests[$0]?.priority == .visible }
+                }
+            }
+            // Leave room for a newly visible row while background batches are reading.
+            guard visible != nil || activeCount < 3 else { return }
+            let batch = pending.remove(at: visible ?? pending.startIndex)
+            let files = batch.files.filter { inFlight[$0.key]?.batchID == batch.id }
+            guard !files.isEmpty else { continue }
+            let keysByURL = Dictionary(grouping: files.map(\.key), by: \.url)
+            activeCount += 1
+            Task.detached(priority: .utility) {
+                await batch.extractor.read(files.map(\.item)) { update in
+                    let keys = keysByURL[Key.standardURL(update.url)] ?? []
+                    await self.publish(update.fields, for: keys, batchID: batch.id)
+                }
+                await self.finish(files.map(\.key), batchID: batch.id)
+            }
+        }
+    }
+
+    private func publish(_ fields: FileMetadataExtractor.Fields, for keys: [Key], batchID: UUID) {
+        for key in keys {
+            guard let flight = inFlight[key], flight.batchID == batchID else { continue }
+            inFlight[key] = nil
+            if cached.count >= 2_048, let old = cached.keys.first { cached[old] = nil }
+            cached[key] = fields
+            deliver(fields, for: key, to: flight.requests)
+        }
+    }
+
+    private func finish(_ keys: [Key], batchID: UUID) {
+        for key in keys {
+            guard let flight = inFlight[key], flight.batchID == batchID else { continue }
+            inFlight[key] = nil
+            deliver(nil, for: key, to: flight.requests)
+        }
+        activeCount -= 1
+        startPending()
+    }
+
+    private func deliver(_ fields: FileMetadataExtractor.Fields?, for key: Key, to recipients: Set<UUID>) {
+        for id in recipients {
+            guard let urls = requests[id]?.waiting.removeValue(forKey: key) else { continue }
+            if let fields {
+                for url in urls { requests[id]?.output.yield((url, fields)) }
+            }
+            if requests[id]?.waiting.isEmpty == true { requests.removeValue(forKey: id)?.output.finish() }
+        }
     }
 }
