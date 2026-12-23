@@ -336,6 +336,74 @@ struct FileContentMetadataTests {
         #expect(results[audio.url]?["duration"]?.value == duration?.value)
     }
 
+    @Test @MainActor func mediaSourceMigrationPreservesColumnsAndExistingSources() async throws {
+        let suite = "FiletorTests.MetadataMigration.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let keys = "metadataSources.records"
+        var existing = MetadataSourceDefinition()
+        existing.name = "My source"
+        existing.extensions = "txt"
+        existing.fields = [.init(key: "label", name: "Label")]
+        existing.script = "filetor_meta_each my_extract"
+        let previous = VersionedDefaultsDocument(version: 1, records: [existing])
+        defaults.set(try JSONEncoder().encode(previous), forKey: keys)
+        let visible = [FileMetadataField.captureDate.columnID, FileMetadataField.artist.columnID]
+        defaults.set(visible, forKey: "fileColumns")
+        defaults.set(visible.reversed().map { $0 }, forKey: "columnOrder")
+        defaults.set([visible[0]: 190.0], forKey: "columnWidths")
+
+        let store = MetadataSourceStore(defaults: defaults)
+        #expect(store.sources.count == 3)
+        #expect(store.sources.last == existing)
+        let photo = try #require(store.sources.first { $0.mimeTypes == "image/*" })
+        let audio = try #require(store.sources.first { $0.mimeTypes == "audio/*" })
+        let captured = try #require(photo.fields.first { $0.key == "captureDate" })
+        let artist = try #require(audio.fields.first { $0.key == "artist" })
+        #expect(photo.columnID(for: captured) == visible[0])
+        #expect(audio.columnID(for: artist) == visible[1])
+        #expect(defaults.stringArray(forKey: "fileColumns") == visible)
+        #expect(defaults.stringArray(forKey: "columnOrder") == Array(visible.reversed()))
+        #expect(defaults.dictionary(forKey: "columnWidths")?[visible[0]] as? Double == 190)
+        let saved = try #require(defaults.data(forKey: keys))
+        #expect(try JSONDecoder().decode(VersionedDefaultsDocument<MetadataSourceDefinition>.self, from: saved).version == 3)
+        #expect(MetadataSourceStore(defaults: defaults).sources == store.sources)
+
+        let systems = FileSystems()
+        let photoItem = try await systems.item(at: fixture("metadata-photo", "jpg"))
+        let audioItem = try await systems.item(at: fixture("metadata-tagged", "mp3"))
+        let photoValues = await systems.fileMetadata(for: [photoItem, audioItem], using: photo, helpers: "")
+        let audioValues = await systems.fileMetadata(for: [photoItem, audioItem], using: audio, helpers: "")
+        #expect(photoValues[photoItem.url]?["dimensions"]?.value == .dimensions(width: 24, height: 16))
+        #expect(photoValues[audioItem.url] == nil)
+        #expect(audioValues[audioItem.url]?["artist"]?.value == .text("Test artist"))
+        #expect(audioValues[photoItem.url] == nil)
+
+        store.delete(audio.id)
+        #expect(!MetadataSourceStore(defaults: defaults).sources.contains { $0.id == audio.id })
+    }
+
+    @Test @MainActor func onlyUneditedMediaPresetsMigrateToDeclaredFields() throws {
+        let suite = "FiletorTests.MetadataPresetMigration.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let originals = MetadataSourceStore(defaults: defaults).sources
+        var photo = try #require(originals.first { $0.mimeTypes == "image/*" })
+        let fields = photo.fields.map(\.key).joined(separator: ",")
+        photo.script += " --fields \(fields)"
+        var audio = try #require(originals.first { $0.mimeTypes == "audio/*" })
+        audio.script += "\n# Custom edit"
+        let v2 = VersionedDefaultsDocument(version: 2, records: [photo, audio])
+        defaults.set(try JSONEncoder().encode(v2), forKey: "metadataSources.records")
+
+        let migrated = MetadataSourceStore(defaults: defaults).sources
+        let updatedPhoto = try #require(migrated.first { $0.id == photo.id })
+        #expect(updatedPhoto.fields == photo.fields)
+        #expect(updatedPhoto.script == "filetor_cli metadata --stdin")
+        #expect(updatedPhoto.revision == photo.revision + 1)
+        #expect(migrated.first { $0.id == audio.id } == audio)
+    }
+
     private func cliRecords(_ output: String) throws -> [[String: Any]] {
         try output.split(separator: "\n").map {
             try #require(JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any])

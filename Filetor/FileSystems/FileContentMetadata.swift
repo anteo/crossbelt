@@ -13,11 +13,6 @@ nonisolated enum FileMetadataField: String, CaseIterable, Codable, Hashable, Sen
     var title: String { L10n.text(rawValue) }
     var columnID: String { "metadata." + rawValue }
 
-    init?(columnID: String) {
-        guard columnID.hasPrefix("metadata.") else { return nil }
-        self.init(rawValue: String(columnID.dropFirst("metadata.".count)))
-    }
-
     var scriptKey: String {
         switch self {
         case .captureDate: "captureDate"

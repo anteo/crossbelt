@@ -112,6 +112,8 @@ struct FileListView: View {
             pane: pane, app: app,
             navigationGeneration: pane.navigationGeneration,
             fileMetadataRevision: pane.fileMetadataRevision,
+            metadataSources: MetadataSourceStore.shared.sources,
+            scriptHelpers: ExternalToolStore.shared.scriptHelpers,
             items: pane.visibleFiles(),
             selection: pane.selection,
             renameRequest: app.renameRequest(in: pane),

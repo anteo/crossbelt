@@ -118,6 +118,7 @@ nonisolated struct MetadataSourceDefinition: Codable, Equatable, Identifiable, S
         var type = MetadataSourceValueType.text
         var isList = false
         var choices: [Choice]?
+        var migratedColumn: FileMetadataField?
 
         var enumChoices: [Choice] {
             get { choices ?? [] }
@@ -179,6 +180,10 @@ nonisolated struct MetadataSourceDefinition: Codable, Equatable, Identifiable, S
     var mimeTypes = ""
     var fields = [Field()]
     var script = ""
+
+    func columnID(for field: Field) -> String {
+        field.migratedColumn?.columnID ?? "metadata.\(id.uuidString).\(field.id.uuidString)"
+    }
 
     var normalized: Self {
         var source = self
@@ -261,6 +266,8 @@ nonisolated struct MetadataSourceDefinition: Codable, Equatable, Identifiable, S
                   resources.isRegularFile == true else { return false }
             if extensions.contains(url.pathExtension.lowercased()) || mimeTypes.contains("*/*") { return true }
             guard let type = resources.contentType ?? UTType(filenameExtension: url.pathExtension) else { return false }
+            if mimeTypes.contains("image/*"), type.conforms(to: .image) { return true }
+            if mimeTypes.contains("audio/*"), type.conforms(to: .audio) { return true }
             return (type.tags[.mimeType] ?? []).contains { tag in
                 let mime = tag.lowercased()
                 let group = mime.prefix { $0 != "/" }
@@ -368,13 +375,72 @@ nonisolated struct MetadataSourceDefinition: Codable, Equatable, Identifiable, S
 @Observable
 final class MetadataSourceStore {
     static let shared = MetadataSourceStore()
+    private static let key = "metadataSources.records"
     private let storage: VersionedDefaultsStore<MetadataSourceDefinition>
     private(set) var sources: [MetadataSourceDefinition]
 
     init(defaults: UserDefaults = .standard) {
-        let storage = VersionedDefaultsStore<MetadataSourceDefinition>(defaults: defaults, key: "metadataSources.records")
+        let storage = VersionedDefaultsStore<MetadataSourceDefinition>(defaults: defaults, key: Self.key, version: 3, migrations: [
+            1: { data in
+                let old = try JSONDecoder().decode(VersionedDefaultsDocument<MetadataSourceDefinition>.self, from: data)
+                return try JSONEncoder().encode(VersionedDefaultsDocument(version: 2, records: Self.installMediaSources(old.records)))
+            },
+            2: { data in
+                let old = try JSONDecoder().decode(VersionedDefaultsDocument<MetadataSourceDefinition>.self, from: data)
+                return try JSONEncoder().encode(VersionedDefaultsDocument(version: 3, records: Self.useDeclaredFields(old.records)))
+            },
+        ])
         self.storage = storage
-        sources = storage.load(importing: "metadataSources.definitions")
+        let loaded = storage.load(importing: "metadataSources.definitions", transform: Self.installMediaSources)
+        if defaults.object(forKey: Self.key) == nil {
+            let installed = Self.installMediaSources(loaded)
+            sources = storage.save(installed) ? installed : loaded
+        } else {
+            sources = loaded
+        }
+    }
+
+    nonisolated private static func installMediaSources(_ existing: [MetadataSourceDefinition]) -> [MetadataSourceDefinition] {
+        let installed = Set(existing.map(\.id))
+        return mediaSources().filter { !installed.contains($0.id) } + existing
+    }
+
+    nonisolated private static func useDeclaredFields(_ existing: [MetadataSourceDefinition]) -> [MetadataSourceDefinition] {
+        let presets = Dictionary(uniqueKeysWithValues: mediaSources().map { ($0.id, $0) })
+        return existing.map { source in
+            guard let preset = presets[source.id] else { return source }
+            let keys = preset.fields.map(\.key).joined(separator: ",")
+            guard source.script == "\(preset.script) --fields \(keys)" else { return source }
+            var updated = source
+            updated.script = preset.script
+            updated.revision += 1
+            return updated
+        }
+    }
+
+    nonisolated private static func mediaSources() -> [MetadataSourceDefinition] {
+        let photo = makeSource(.photo, id: UUID(uuidString: "B29CC263-E40B-4AAB-9306-1B42B6269361")!,
+                               name: L10n.text("Photo Metadata"), mime: "image/*")
+        let audio = makeSource(.audio, id: UUID(uuidString: "BF84101A-CD3B-4C8B-B8CB-BBF7C623C9EA")!,
+                               name: L10n.text("Audio Metadata"), mime: "audio/*")
+        return [photo, audio]
+    }
+
+    nonisolated private static func makeSource(_ media: BuiltInMetadataSource, id: UUID, name: String, mime: String)
+        -> MetadataSourceDefinition {
+        let fields = FileMetadataField.allCases.filter { media.fields.contains($0) }.map { field in
+            let type: MetadataSourceValueType
+            switch field {
+            case .captureDate: type = .localDateTime
+            case .dimensions: type = .dimensions
+            case .trackNumber: type = .integer
+            case .duration: type = .duration
+            default: type = .text
+            }
+            return MetadataSourceDefinition.Field(key: field.scriptKey, name: field.title, type: type, migratedColumn: field)
+        }
+        return MetadataSourceDefinition(id: id, name: name, mimeTypes: mime, fields: fields,
+                                        script: "filetor_cli metadata --stdin")
     }
 
     func save(_ draft: MetadataSourceDefinition) {
