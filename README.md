@@ -15,7 +15,7 @@ I made it for my own work, where I move and compare files between folders, disks
 Filetor also includes the functions of my two other apps, [Konverter](https://github.com/davidpraznik/Konverter) (convert, optimize and clean images) and [Archivator](https://github.com/davidpraznik/Archivator) (compress and extract archives), so that the file work I do as a UX/UI designer happens in one app. Konverter and Archivator remain separate apps.
 
 <p>
-  <img src="docs/filetor-window-v1.png" alt="Filetor with two panes, sidebar and toolbar" width="100%">
+  <img src="docs/filetor-window-v3.png" alt="Filetor with two panes, sidebar and toolbar" width="100%">
 </p>
 
 ## Search with a sentence
@@ -35,8 +35,9 @@ Type what you need in the search field, for example "VectorCraft and Illustrator
 - Folders open in place as a tree in the list view, with a disclosure arrow.
 - Columns of the list view (order and width) stay the same in both panes.
 - Open folders and tabs of both panes are restored when you start the app.
-- Sidebar with Favorites, Locations (cloud storage such as iCloud Drive, Google Drive, Dropbox and OneDrive, disks with eject, and Network), Searches and Tags. Drag the sections, and the rows inside Locations, into your own order. Each part can be shown or hidden in Settings > Window, or with a right-click in the sidebar.
+- Sidebar with Favorites, Folders (a tree of your home folder and the folders below it), Locations (cloud storage such as iCloud Drive, Google Drive, Dropbox and OneDrive, disks with eject, and Network), Searches and Tags. Drag the sections, and the rows inside Locations, into your own order. Each part can be shown or hidden in Settings > Window, or with a right-click in the sidebar.
 - Right-click a folder in the path bar for the same actions as in the list.
+- The view mode and the sort order are remembered for each folder. In column view the chain of open folders is restored when you start the app.
 - Quick Look on the space bar. On a folder or an archive, the space bar shows what is inside it.
 - Themed folder icons (optional): Finder or Glass folders, with symbols for common folders such as Documents, Downloads, Pictures, Designs, Code, Public and Applications. Choose a multicolour or a single folder colour (Settings > Appearance).
 
@@ -106,6 +107,16 @@ Type what you need in the search field, for example "VectorCraft and Illustrator
   <img src="docs/filetor-shortcuts-v4.png" alt="Keyboard shortcuts panel in Filetor" width="100%">
 </p>
 
+**Customizable context menu**
+- Settings > Context Menu lists every command of the right-click menu. Switch commands off, drag them into your own order, and add or remove separators. Reset Menu… brings back the original order.
+- Add your own commands: Open With an app, Move to a folder or Copy to a folder.
+- New Folder with Selection… puts the selected items into a new folder. Show Package Contents opens an app or a package like a folder. In search results, Show in Folder, Containing Folder in New Tab and Containing Folder in New Window go to the place where the file is.
+
+<p>
+  <img src="docs/filetor-context-menu-v5.png" alt="Filetor Settings: Context Menu" width="52%">
+  <img src="docs/filetor-right-click-menu-v5.png" alt="Filetor right-click menu with a custom command" width="28%">
+</p>
+
 **Customizable toolbar**
 - Choose which tools are in the toolbar: click an item to add or remove it, or drag it in or out.
 - Drag items inside the toolbar to change their order. Show labels adds a name under each icon.
@@ -120,8 +131,9 @@ Type what you need in the search field, for example "VectorCraft and Illustrator
 
 - General: launch at login, open with two panes, show hidden files, search the local network for servers, automatic update check.
 - Appearance: Light, Dark or Auto. Accent colour (seven colours). Text size from S to Turbo. Folders: Finder or Glass, and a multicolour or single folder colour.
-- Rows: row size (one slider for the icon and the row), alternating row colours, keep folders on top, calculate all folder sizes, file extensions, icon previews.
+- Rows: row size (one slider for the icon and the row), alternating row colours, keep folders on top, calculate all folder sizes, file extensions, icon previews, shortening of long names at the end or in the middle, the date format (abbreviated, numeric or ISO), the time format (system, 24-hour or 12-hour), Today and Yesterday on or off, whether the Return key renames or opens, and whether the Delete key moves items to the Trash.
 - Window: status bar with item count and free space, sidebar, info panel, which sidebar sections are shown, toolbar items and labels.
+- Context Menu: which commands the right-click menu shows, in which order, with separators and your own commands.
 - Sorting: turn Downloads sorting on, choose the folders and set your own rules.
 - Folder Access: shows whether Full Disk Access is on and opens the page in System Settings where you turn it on.
 - AI: provider (Off, Local or Other), address, key and model, and a connection test.
