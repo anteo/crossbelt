@@ -736,7 +736,7 @@ struct SavedSearchSheet: View {
                 TextField(draft.suggestedName, text: $draft.name).textFieldStyle(PathsTextFieldStyle(scale: s))
             }
             SearchScopeFields(draft: $draft, scale: s)
-            SearchFilterRow(draft.searchContents == true ? L10n.text("Contents contain") : L10n.text("Name contains"), scale: s) {
+            SearchFilterRow(draft.searchContents == true ? L10n.text("Contents") : L10n.text("Name contains"), scale: s) {
                 TextField("", text: $draft.nameContains).textFieldStyle(PathsTextFieldStyle(scale: s))
             }
             SearchFilterFields(draft: $draft, s: s, sources: sources)
