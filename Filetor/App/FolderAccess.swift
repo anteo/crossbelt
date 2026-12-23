@@ -94,8 +94,8 @@ struct FolderAccessBox: View {
     private var action: String? {
         switch status {
         case .on: return nil
-        case .lost: return L10n.text("Open Privacy Settings, remove Filetor+ from the list, drag Filetor+.app in again and restart Filetor+.")
-        case .off: return L10n.text("Open Privacy Settings, drag Filetor+.app into the list and restart Filetor+.")
+        case .lost: return L10n.text("Open Privacy Settings and choose Full Disk Access. Remove Filetor+ from the list, click + to add Filetor+.app again, then restart Filetor+.")
+        case .off: return L10n.text("Open Privacy Settings and choose Full Disk Access. Click + to add Filetor+.app, then restart Filetor+.")
         }
     }
 }
@@ -110,7 +110,7 @@ struct FolderAccessPrompt: View {
         VStack(alignment: .leading, spacing: 12 * s) {
             Text(L10n.text("Allow access to your folders")).font(.system(size: 22 * s))
             Text(L10n.text("macOS asks for permission every time Filetor+ opens Desktop, Documents, Downloads, an external disk or a network disk."))
-            Text(LocalizedStringKey(L10n.text("To stop the prompts, add Filetor+ to **Full Disk Access**: click Open Privacy Settings, drag Filetor+.app into the list and restart Filetor+.")))
+            Text(LocalizedStringKey(L10n.text("To stop the prompts, click Open Privacy Settings and choose **Full Disk Access**. Click + to add Filetor+.app, then restart Filetor+.")))
             Text(L10n.text("Filetor+ does not send anything anywhere. You can change this later in Settings, under Folder access."))
                 .foregroundStyle(.secondary)
             HStack(spacing: 12) {

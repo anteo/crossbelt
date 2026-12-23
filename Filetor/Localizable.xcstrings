@@ -7689,24 +7689,24 @@
         }
       }
     },
-    "Open Privacy Settings, drag Filetor+.app into the list and restart Filetor+." : {
+    "Open Privacy Settings and choose Full Disk Access. Click + to add Filetor+.app, then restart Filetor+." : {
       "extractionState" : "manual",
       "localizations" : {
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Откройте настройки конфиденциальности, перетащите Filetor+.app в список и перезапустите приложение."
+            "value" : "Откройте настройки конфиденциальности и выберите «Полный доступ к диску». Нажмите «+», добавьте Filetor+.app и перезапустите приложение."
           }
         }
       }
     },
-    "Open Privacy Settings, remove Filetor+ from the list, drag Filetor+.app in again and restart Filetor+." : {
+    "Open Privacy Settings and choose Full Disk Access. Remove Filetor+ from the list, click + to add Filetor+.app again, then restart Filetor+." : {
       "extractionState" : "manual",
       "localizations" : {
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Откройте настройки конфиденциальности, удалите Filetor+ из списка, перетащите Filetor+.app обратно и перезапустите приложение."
+            "value" : "Откройте настройки конфиденциальности и выберите «Полный доступ к диску». Удалите Filetor+ из списка, снова добавьте Filetor+.app кнопкой «+» и перезапустите приложение."
           }
         }
       }
@@ -11645,13 +11645,13 @@
         }
       }
     },
-    "To stop the prompts, add Filetor+ to **Full Disk Access**: click Open Privacy Settings, drag Filetor+.app into the list and restart Filetor+." : {
+    "To stop the prompts, click Open Privacy Settings and choose **Full Disk Access**. Click + to add Filetor+.app, then restart Filetor+." : {
       "extractionState" : "manual",
       "localizations" : {
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Чтобы отключить запросы, добавьте Filetor+ в раздел **Полный доступ к диску**. Откройте настройки конфиденциальности, перетащите Filetor+.app в список и перезапустите приложение."
+            "value" : "Чтобы отключить запросы, откройте настройки конфиденциальности и выберите **Полный доступ к диску**. Нажмите «+», добавьте Filetor+.app и перезапустите приложение."
           }
         }
       }
