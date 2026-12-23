@@ -204,6 +204,8 @@ struct FolderPaneHeader: View {
 
     var body: some View {
         let location = pane.pathRoot
+        let readingMetadata = pane.readingMetadataSort
+        let status = readingMetadata ? L10n.text("Reading metadata…") : self.status
         PaneHeaderBar(scale: scale, gridIconSize: pane.viewMode == 1 ? $gridIconSize : nil) {
             Button { pane.navigate(to: location.url) } label: {
                 Image(systemName: location.icon)
@@ -226,8 +228,8 @@ struct FolderPaneHeader: View {
                     Text(status)
                         .help(status)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    if pane.searchActive || pane.savedSearchID != nil || pane.canStopSearch {
-                        searchControls
+                    if readingMetadata || pane.searchActive || pane.savedSearchID != nil || pane.canStopSearch {
+                        progressControls(readingMetadata: readingMetadata)
                     }
                 }
                 .frame(height: 17 * s)
@@ -237,21 +239,24 @@ struct FolderPaneHeader: View {
         }
     }
 
-    private var searchControls: some View {
+    private func progressControls(readingMetadata: Bool) -> some View {
         let command = CommandCatalog["stopSearch"]
         let context = CommandContext(app: app, sourcePane: pane)
-        let running = pane.canStopSearch
+        let running = readingMetadata || pane.canStopSearch
         return HStack(spacing: 6 * s) {
             Color.clear.frame(width: 14 * s, height: 14 * s)
                 .overlay {
-                    if running && !pane.aiAsking { ProgressView().controlSize(.mini) }
+                    if readingMetadata || (running && !pane.aiAsking) { ProgressView().controlSize(.mini) }
                 }
                 .accessibilityHidden(true)
-            Button(L10n.text("Stop")) { command.perform(in: context) }
-                .controlSize(.mini)
-                .tint(Color.primary)
-                .accessibilityLabel(Text(command.title))
-                .disabled(!command.canRun(in: context))
+            Button(L10n.text("Stop")) {
+                if readingMetadata { pane.stopMetadataSort() }
+                else { command.perform(in: context) }
+            }
+            .controlSize(.mini)
+            .tint(Color.primary)
+            .accessibilityLabel(Text(readingMetadata ? L10n.text("Stop") : command.title))
+            .disabled(!readingMetadata && !command.canRun(in: context))
         }
         .fixedSize()
         .opacity(running ? 1 : 0)

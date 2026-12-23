@@ -46,6 +46,61 @@ nonisolated struct FileMetadataValue: Equatable, Sendable {
     }
 }
 
+enum FileMetadataSortKey {
+    case text(String), integer(Int64), decimal(Double), instant(Date), dimensions(Int64, Int64)
+
+    init?(_ field: FileMetadataValue, type: MetadataSourceValueType) {
+        guard field.value != .null, !field.display.isEmpty else { return nil }
+        if type == .json {
+            self = .text(field.display)
+            return
+        }
+        switch field.value {
+        case .integer(let value), .duration(let value), .byteSize(let value): self = .integer(value)
+        case .decimal(let value): self = .decimal(value)
+        case .boolean(let value): self = .integer(value ? 1 : 0)
+        case .date(let value): self = .text(value)
+        case .localDateTime(let value):
+            guard let date = Self.instant(value + "Z") else { return nil }
+            self = .instant(date)
+        case .dateTime(let value):
+            guard let date = Self.instant(value) else { return nil }
+            self = .instant(date)
+        case .dimensions(let width, let height): self = .dimensions(width, height)
+        default: self = .text(field.display)
+        }
+    }
+
+    func compare(to other: Self) -> ComparisonResult {
+        switch (self, other) {
+        case (.text(let lhs), .text(let rhs)): lhs.localizedStandardCompare(rhs)
+        case (.integer(let lhs), .integer(let rhs)): Self.compare(lhs, rhs)
+        case (.decimal(let lhs), .decimal(let rhs)): Self.compare(lhs, rhs)
+        case (.instant(let lhs), .instant(let rhs)): Self.compare(lhs, rhs)
+        case (.dimensions(let width, let height), .dimensions(let otherWidth, let otherHeight)):
+            width == otherWidth ? Self.compare(height, otherHeight) : Self.compare(width, otherWidth)
+        default: .orderedSame
+        }
+    }
+
+    private static func compare<T: Comparable>(_ lhs: T, _ rhs: T) -> ComparisonResult {
+        if lhs == rhs { return .orderedSame }
+        return lhs < rhs ? .orderedAscending : .orderedDescending
+    }
+
+    private static let dateFormatter = ISO8601DateFormatter()
+    private static let fractionalDateFormatter: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter
+    }()
+
+    private static func instant(_ text: String) -> Date? {
+        let formatter = text.contains(".") ? fractionalDateFormatter : dateFormatter
+        return formatter.date(from: text)
+    }
+}
+
 typealias FileContentMetadata = [FileMetadataField: FileMetadataValue]
 
 nonisolated enum BuiltInMetadataSource: CaseIterable, Hashable, Sendable {
@@ -121,11 +176,16 @@ actor FileMetadataCache {
         let extractor: FileMetadataExtractor
     }
 
+    private struct ActiveBatch {
+        let keys: [Key]
+        let task: Task<Void, Never>
+    }
+
     private var cached: [Key: FileMetadataExtractor.Fields] = [:]
     private var inFlight: [Key: InFlight] = [:]
     private var requests: [UUID: Request] = [:]
     private var pending: [PendingBatch] = []
-    private var activeCount = 0
+    private var active: [UUID: ActiveBatch] = [:]
 
     func invalidate(_ urls: Set<URL>) {
         let paths = Set(urls.map(Key.standardURL))
@@ -145,7 +205,7 @@ actor FileMetadataCache {
     }
 
     func updates(for items: [FileItem], using extractor: FileMetadataExtractor,
-                 priority: FileMetadataPriority) -> AsyncStream<FileMetadataExtractor.Update> {
+                 priority: FileMetadataPriority, cancelUnsharedReads: Bool = false) -> AsyncStream<FileMetadataExtractor.Update> {
         let (stream, output) = AsyncStream<FileMetadataExtractor.Update>.makeStream()
         guard !Task.isCancelled else {
             output.finish()
@@ -175,7 +235,7 @@ actor FileMetadataCache {
             return stream
         }
         output.onTermination = { [weak self] termination in
-            if case .cancelled = termination { Task { await self?.cancel(requestID) } }
+            if case .cancelled = termination { Task { await self?.cancel(requestID, cancelUnsharedReads: cancelUnsharedReads) } }
         }
         requests[requestID] = Request(priority: priority, output: output, waiting: waiting)
 
@@ -190,8 +250,9 @@ actor FileMetadataCache {
         return stream
     }
 
-    private func cancel(_ requestID: UUID) {
+    private func cancel(_ requestID: UUID, cancelUnsharedReads: Bool) {
         guard let request = requests.removeValue(forKey: requestID) else { return }
+        let batches = cancelUnsharedReads ? Set(request.waiting.keys.compactMap { inFlight[$0]?.batchID }) : []
         for key in request.waiting.keys { inFlight[key]?.requests.remove(requestID) }
         pending = pending.filter { batch in
             var needed = false
@@ -202,10 +263,18 @@ actor FileMetadataCache {
             }
             return needed
         }
+        guard cancelUnsharedReads else { return }
+        for id in batches {
+            guard let batch = active[id] else { continue }
+            let remaining = batch.keys.filter { inFlight[$0]?.batchID == id }
+            guard remaining.allSatisfy({ inFlight[$0]?.requests.isEmpty == true }) else { continue }
+            for key in remaining { inFlight[key] = nil }
+            batch.task.cancel()
+        }
     }
 
     private func startPending() {
-        while activeCount < 4, !pending.isEmpty {
+        while active.count < 4, !pending.isEmpty {
             let visible = pending.firstIndex { batch in
                 batch.files.contains { key, _ in
                     guard let flight = inFlight[key], flight.batchID == batch.id else { return false }
@@ -213,19 +282,20 @@ actor FileMetadataCache {
                 }
             }
             // Leave room for a newly visible row while background batches are reading.
-            guard visible != nil || activeCount < 3 else { return }
+            guard visible != nil || active.count < 3 else { return }
             let batch = pending.remove(at: visible ?? pending.startIndex)
             let files = batch.files.filter { inFlight[$0.key]?.batchID == batch.id }
             guard !files.isEmpty else { continue }
-            let keysByURL = Dictionary(grouping: files.map(\.key), by: \.url)
-            activeCount += 1
-            Task.detached(priority: .utility) {
+            let keys = files.map(\.key)
+            let keysByURL = Dictionary(grouping: keys, by: \.url)
+            let task = Task.detached(priority: .utility) {
                 await batch.extractor.read(files.map(\.item)) { update in
                     let keys = keysByURL[Key.standardURL(update.url)] ?? []
                     await self.publish(update.fields, for: keys, batchID: batch.id)
                 }
-                await self.finish(files.map(\.key), batchID: batch.id)
+                await self.finish(keys, batchID: batch.id)
             }
+            active[batch.id] = ActiveBatch(keys: keys, task: task)
         }
     }
 
@@ -245,7 +315,7 @@ actor FileMetadataCache {
             inFlight[key] = nil
             deliver(nil, for: key, to: flight.requests)
         }
-        activeCount -= 1
+        active[batchID] = nil
         startPending()
     }
 

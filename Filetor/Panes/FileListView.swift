@@ -108,18 +108,19 @@ struct FileListView: View {
     }
 
     private var listTable: some View {
-        FileTableView(
+        let metadataSortRequest = pane.metadataSortRequest
+        return FileTableView(
             pane: pane, app: app,
             navigationGeneration: pane.navigationGeneration,
             fileMetadataRevision: pane.fileMetadataRevision,
-            metadataSources: MetadataSourceStore.shared.sources,
-            scriptHelpers: ExternalToolStore.shared.scriptHelpers,
+            metadataSources: pane.metadataSources.sources,
+            scriptHelpers: pane.externalTools.scriptHelpers,
             items: pane.visibleFiles(),
             selection: pane.selection,
             renameRequest: app.renameRequest(in: pane),
             folderToReveal: pane.folderToReveal,
             selectionColor: AccentStore.shared.customColor,
-            sortOrder: pane.sortOrder,
+            sort: pane.currentSort,
             nameLeadingInset: nameLeadingInset,
             scale: scale,
             striped: striped,
@@ -132,6 +133,9 @@ struct FileListView: View {
             loading: pane.loading,
             showFolder: pane.fileContent != .folder
         )
+        .task(id: metadataSortRequest) {
+            if let metadataSortRequest { await pane.readMetadataSort(metadataSortRequest) }
+        }
         .overlay {
             if pane.fileContent == .folder, let msg = pane.errorMessage {
                 ContentUnavailableView(L10n.text("Cannot open folder"), systemImage: "lock", description: Text(msg))

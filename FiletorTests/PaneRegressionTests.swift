@@ -144,7 +144,7 @@ func waitForPane(_ condition: () -> Bool) async throws -> Bool {
         let view = FileTableView(pane: left, app: app, navigationGeneration: left.navigationGeneration,
                                  fileMetadataRevision: left.fileMetadataRevision, metadataSources: [], scriptHelpers: "",
                                  items: items, selection: [], renameRequest: nil, folderToReveal: nil,
-                                 selectionColor: nil, sortOrder: left.sortOrder, nameLeadingInset: 0, scale: 1,
+                                 selectionColor: nil, sort: left.currentSort, nameLeadingInset: 0, scale: 1,
                                  striped: false, compact: false, iconSize: 17, showExtensions: true,
                                  previews: false, themed: false, tint: FolderTint("multi"), loading: [])
         let coordinator = view.makeCoordinator()
@@ -284,7 +284,7 @@ func waitForPane(_ condition: () -> Bool) async throws -> Bool {
         #expect(changed.items.first?.access?.permissionsText == "rw------- (600)")
     }
 
-    @Test func accessColumnsSortAndKeepTheirColumnIdentifiers() {
+    @Test func accessColumnsSortByTheirValues() {
         let first = FileItem(reference: FileReference(URL(filePath: "/first")), isDirectory: false,
                              access: FileAccessMetadata(mode: 0o4750, owner: "anna", group: "staff"))
         let second = FileItem(reference: FileReference(URL(filePath: "/second")), isDirectory: false,
@@ -292,7 +292,6 @@ func waitForPane(_ condition: () -> Bool) async throws -> Bool {
         #expect(first.access?.permissionsText == "rwsr-x--- (4750)")
         for (key, earliest) in [("permissions", second), ("owner", first), ("group", second)] {
             let order = FileTableView.Coordinator.comparator(for: key, ascending: true)
-            #expect(FileTableView.Coordinator.key(for: order) == key)
             #expect([first, second].sorted(using: [order]).first == earliest)
         }
     }
@@ -408,7 +407,7 @@ private final class PaneBackgroundRows: NSObject, NSTableViewDataSource, NSTable
     let view = FileTableView(pane: pane, app: app, navigationGeneration: pane.navigationGeneration,
                              fileMetadataRevision: pane.fileMetadataRevision, metadataSources: [], scriptHelpers: "",
                              items: items, selection: [], renameRequest: nil, folderToReveal: nil,
-                             selectionColor: nil, sortOrder: pane.sortOrder, nameLeadingInset: 0, scale: 1,
+                             selectionColor: nil, sort: pane.currentSort, nameLeadingInset: 0, scale: 1,
                              striped: true, compact: false, iconSize: 17, showExtensions: true,
                              previews: false, themed: false, tint: FolderTint("multi"), loading: [])
     let coordinator = view.makeCoordinator()
@@ -520,7 +519,7 @@ private final class PaneBackgroundRows: NSObject, NSTableViewDataSource, NSTable
     let view = FileTableView(pane: pane, app: app, navigationGeneration: pane.navigationGeneration,
                              fileMetadataRevision: pane.fileMetadataRevision, metadataSources: [source], scriptHelpers: "",
                              items: items, selection: [], renameRequest: nil, folderToReveal: nil,
-                             selectionColor: nil, sortOrder: pane.sortOrder, nameLeadingInset: 0, scale: 1,
+                             selectionColor: nil, sort: pane.currentSort, nameLeadingInset: 0, scale: 1,
                              striped: false, compact: false, iconSize: 17, showExtensions: true,
                              previews: false, themed: false, tint: FolderTint("multi"), loading: [])
     let coordinator = view.makeCoordinator()
@@ -531,6 +530,8 @@ private final class PaneBackgroundRows: NSObject, NSTableViewDataSource, NSTable
     table.dataSource = coordinator
     table.delegate = coordinator
     coordinator.updateMetadataColumns(in: table)
+    coordinator.updateMetadataSortAvailability(in: table)
+    #expect(table.tableColumns.first?.sortDescriptorPrototype?.key == source.columnID(for: field))
     let window = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
     window.contentView = table.makePaneScrollView()
@@ -553,6 +554,152 @@ private final class PaneBackgroundRows: NSObject, NSTableViewDataSource, NSTable
     #expect(results[items[1].url]?["label"]?.display == "second ready")
     try await Task.sleep(for: .milliseconds(100))
     #expect(second.textField?.stringValue == "—")
+}
+
+@Test @MainActor func metadataSortReordersWhileReadingAndCanBeStoppedAndResumed() async throws {
+    let root = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let suite = "FiletorTests.MetadataSort.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let store = MetadataSourceStore(defaults: defaults)
+    var source = MetadataSourceDefinition()
+    source.name = "Sort fixture"
+    source.extensions = "txt"
+    let field = MetadataSourceDefinition.Field(key: "rating", name: "Rating", type: .integer)
+    source.fields = [field]
+    source.script = #"""
+    extract_sort_fixture() {
+        case "${1:t}" in
+            a.txt) filetor_meta_set rating 10 ;;
+            b.txt) filetor_meta_set rating 2 ;;
+            z.txt)
+                for attempt in {1..300}; do
+                    [[ -f "${1:h}/resume" ]] && break
+                    /bin/sleep 0.02
+                done
+                [[ -f "${1:h}/resume" ]] || return 1
+                filetor_meta_set rating 1 ;;
+        esac
+    }
+    filetor_meta_each extract_sort_fixture
+    """#
+    store.save(source)
+
+    let names = ["a.txt", "b.txt", "z.txt"] + (0..<18).map { "missing-\($0).txt" }
+    for name in names { try Data().write(to: root.appending(path: name)) }
+    let pane = PaneModel(url: root, fileSystems: FileSystems(), metadataSources: store,
+                         externalTools: ExternalToolStore(defaults: defaults), sortDefaults: defaults)
+    try #require(try await waitForPane { pane.items.count == names.count })
+    let selected = try #require(pane.items.first { $0.name == "a.txt" }).url
+    pane.selection = [selected]
+    let column = source.columnID(for: field)
+    pane.sort(by: column, ascending: true)
+    let request = try #require(pane.metadataSortRequest)
+    #expect(Set(request.files.map(\.name)) == Set(names))
+    // Keep the delayed file after the first two results regardless of directory enumeration order.
+    let files = request.files.sorted { $0.name < $1.name }
+    let task = Task { await pane.readMetadataSort(.init(scope: request.scope, files: files, attempt: request.attempt)) }
+    defer { task.cancel() }
+    try #require(try await waitForPane { pane.visibleFiles().prefix(2).map(\.name) == ["b.txt", "a.txt"] })
+    #expect(pane.readingMetadataSort)
+    #expect(pane.selection == [selected])
+
+    pane.stopMetadataSort()
+    await task.value
+    #expect(!pane.readingMetadataSort)
+    #expect(pane.metadataSortRequest == nil)
+    #expect(pane.visibleFiles().prefix(2).map(\.name) == ["b.txt", "a.txt"])
+
+    pane.sort(by: column, ascending: false)
+    let resumed = try #require(pane.metadataSortRequest)
+    #expect(pane.currentSort.ascending)
+    try Data().write(to: root.appending(path: "resume"))
+    await pane.readMetadataSort(resumed)
+    #expect(pane.visibleFiles().prefix(3).map(\.name) == ["z.txt", "b.txt", "a.txt"])
+    pane.sort(by: column, ascending: false)
+    #expect(pane.visibleFiles().prefix(3).map(\.name) == ["a.txt", "b.txt", "z.txt"])
+    #expect(pane.selection == [selected])
+}
+
+@Test @MainActor func metadataSortComparesTimeZoneOffsetsAndFractionsByInstant() throws {
+    let local = try #require(FileMetadataSortKey(FileMetadataValue("Local", value: .localDateTime("2026-03-14T10:00:00.5")),
+                                                 type: .localDateTime))
+    let offset = try #require(FileMetadataSortKey(FileMetadataValue("Offset", value: .dateTime("2026-03-14T13:00:00+03:00")),
+                                                  type: .dateTime))
+    let earlier = try #require(FileMetadataSortKey(FileMetadataValue("UTC", value: .dateTime("2026-03-14T09:30:00Z")),
+                                                   type: .dateTime))
+    #expect(local.compare(to: offset) == .orderedDescending)
+    #expect(offset.compare(to: earlier) == .orderedDescending)
+}
+
+@Test @MainActor func metadataSortIgnoresAReadThatFinishesAfterNavigation() async throws {
+    let root = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let old = root.appending(path: "old", directoryHint: .isDirectory)
+    let new = root.appending(path: "new", directoryHint: .isDirectory)
+    for folder in [old, new] {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        for name in ["a.txt", "b.txt"] { try Data().write(to: folder.appending(path: name)) }
+    }
+    let entered = old.appending(path: "entered")
+    let resume = old.appending(path: "resume")
+    let suite = "FiletorTests.MetadataSortNavigation.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let store = MetadataSourceStore(defaults: defaults)
+    var source = MetadataSourceDefinition()
+    source.name = "Sort navigation fixture"
+    source.extensions = "txt"
+    let field = MetadataSourceDefinition.Field(key: "rating", name: "Rating", type: .integer)
+    source.fields = [field]
+    source.script = #"""
+    extract_sort_fixture() {
+        if [[ "${1:h:t}" == old ]]; then
+            : > "${1:h}/entered"
+            for attempt in {1..300}; do
+                [[ -f "${1:h}/resume" ]] && break
+                /bin/sleep 0.02
+            done
+            [[ -f "${1:h}/resume" ]] || return 1
+        fi
+        if [[ "${1:t}" == a.txt ]]; then filetor_meta_set rating 20
+        else filetor_meta_set rating 10
+        fi
+    }
+    filetor_meta_each extract_sort_fixture
+    """#
+    store.save(source)
+    let pane = PaneModel(url: old, fileSystems: FileSystems(), metadataSources: store,
+                         externalTools: ExternalToolStore(defaults: defaults), sortDefaults: defaults)
+    try #require(try await waitForPane { pane.items.count == 2 })
+    pane.sort(by: source.columnID(for: field), ascending: true)
+    let request = try #require(pane.metadataSortRequest)
+    let readingOld = Task { await pane.readMetadataSort(request) }
+    defer { readingOld.cancel() }
+    try #require(try await waitForPane { FileManager.default.fileExists(atPath: entered.path) })
+
+    pane.navigate(to: new)
+    try #require(try await waitForPane { pane.items.count == 2 && pane.currentURL == new })
+    try Data().write(to: resume)
+    await readingOld.value
+    #expect(pane.visibleFiles().map(\.name) == ["a.txt", "b.txt"])
+
+    let current = try #require(pane.metadataSortRequest)
+    await pane.readMetadataSort(current)
+    #expect(pane.visibleFiles().map(\.name) == ["b.txt", "a.txt"])
+    let destination = new.resolvingSymlinksInPath()
+    #expect(pane.visibleFiles().allSatisfy {
+        $0.url.deletingLastPathComponent().resolvingSymlinksInPath().path == destination.path
+    })
+
+    for scheme in ["sftp", "s3"] {
+        let url = try #require(URL(string: "\(scheme)://metadata-sort-test/"))
+        let remote = PaneModel(url: url, fileSystems: FileSystems(), metadataSources: store, sortDefaults: defaults)
+        #expect(!remote.supportsMetadataSort)
+        #expect(remote.currentSort.column == "name")
+        #expect(remote.metadataSortRequest == nil)
+    }
 }
 
 @Test @MainActor func folderLinkIconReusesTheDestinationUntilTheLinkChanges() async throws {
@@ -647,7 +794,7 @@ private final class PaneBackgroundRows: NSObject, NSTableViewDataSource, NSTable
     let view = FileTableView(pane: pane, app: app, navigationGeneration: pane.navigationGeneration,
                              fileMetadataRevision: pane.fileMetadataRevision, metadataSources: [], scriptHelpers: "",
                              items: [item], selection: [request.url], renameRequest: request, folderToReveal: nil,
-                             selectionColor: nil, sortOrder: pane.sortOrder, nameLeadingInset: 0, scale: 1,
+                             selectionColor: nil, sort: pane.currentSort, nameLeadingInset: 0, scale: 1,
                              striped: false, compact: false, iconSize: 17, showExtensions: true,
                              previews: false, themed: false, tint: FolderTint("multi"), loading: [])
     let coordinator = view.makeCoordinator()
@@ -964,7 +1111,7 @@ private final class PaneBackgroundRows: NSObject, NSTableViewDataSource, NSTable
     try Data().write(to: second.appending(path: "small.dat"))
 
     let pane = PaneModel(url: first)
-    let defaultSort = pane.sortOrder
+    let defaultSort = pane.currentSort
     let search = SavedSearch(name: "Large Files", groups: ["files"], recursive: true,
                              usesCurrentFolder: true, sort: SearchSort(column: "size", ascending: false))
     pane.showSaved(search)
@@ -981,7 +1128,7 @@ private final class PaneBackgroundRows: NSObject, NSTableViewDataSource, NSTable
     try #require(secondFinished)
     #expect(pane.visibleFiles().map(\.name) == ["nested.dat", "small.dat"])
     pane.clearTag()
-    #expect(pane.sortOrder == defaultSort)
+    #expect(pane.currentSort == defaultSort)
 }
 
 @Test @MainActor func quickFileFindPrefersPrefixesAndFallsBackToNameFragments() {

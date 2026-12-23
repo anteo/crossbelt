@@ -383,9 +383,7 @@ struct AppCommand: Identifiable {
                 let ascending = c.flag ?? (column != current.column || !current.ascending)
                 network.viewState.sort = NetworkServerSort(column: column, ascending: ascending)
             } else {
-                let current = c.pane.sortOrder.first
-                let ascending = c.flag ?? (current.map { FileTableView.Coordinator.key(for: $0) } != column || current?.order == .reverse)
-                c.pane.sortOrder = [FileTableView.Coordinator.comparator(for: column, ascending: ascending)]
+                c.pane.sort(by: column, ascending: c.flag)
             }
         }),
         fileViewOption("foldersFirst", L10n.text("Keep Folders on Top"), \.foldersFirst, group: 2),

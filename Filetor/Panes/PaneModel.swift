@@ -5,6 +5,9 @@ import Observation
 final class PaneModel: Identifiable {
     let id = UUID()
     let fileSystems: FileSystems
+    let metadataSources: MetadataSourceStore
+    let externalTools: ExternalToolStore
+    private let sortDefaults: UserDefaults
     private let folderLocation: PaneLocation
     private(set) var location: PaneLocation
     let columns = FileColumnState()
@@ -56,11 +59,10 @@ final class PaneModel: Identifiable {
         return enclosingFolderSelection
     }
     /// Kept between launches: the sort stays as the user last set it, in every pane and tab.
-    private var folderSortOrder: [KeyPathComparator<FileItem>] = PaneModel.savedSortOrder() {
+    private var folderSort: SearchSort {
         didSet {
-            guard let first = folderSortOrder.first else { return }
-            UserDefaults.standard.set(FileTableView.Coordinator.key(for: first), forKey: "sortKey")
-            UserDefaults.standard.set(first.order == .forward, forKey: "sortAscending")
+            sortDefaults.set(folderSort.column, forKey: "sortKey")
+            sortDefaults.set(folderSort.ascending, forKey: "sortAscending")
         }
     }
 
@@ -69,26 +71,140 @@ final class PaneModel: Identifiable {
         return tagFilter == nil && !currentSearch.isEmpty ? searchCriteria.sort : nil
     }
 
-    var sortOrder: [KeyPathComparator<FileItem>] {
-        get {
-            guard let sort = resultSort else { return folderSortOrder }
-            return [FileTableView.Coordinator.comparator(for: sort.column, ascending: sort.ascending)]
+    private var preferredSort: SearchSort { resultSort ?? folderSort }
+
+    var currentSort: SearchSort {
+        let sort = preferredSort
+        if sort.column.hasPrefix("metadata."), metadataColumn(sort.column) == nil { return SearchSort(column: "name", ascending: true) }
+        return sort
+    }
+
+    func sort(by column: String, ascending: Bool?) {
+        if column.hasPrefix("metadata."), metadataColumn(column) == nil { return }
+        let current = currentSort
+        let resuming = column == current.column && stoppedMetadataSort != nil && stoppedMetadataSort == metadataSortScope
+        if stoppedMetadataSort != nil {
+            stoppedMetadataSort = nil
+            metadataSortAttempt += 1
         }
-        set {
-            guard resultSort != nil, let first = newValue.first else {
-                folderSortOrder = newValue
-                return
-            }
-            let sort = SearchSort(column: FileTableView.Coordinator.key(for: first), ascending: first.order == .forward)
-            if savedSearchID != nil { savedSearchSort = sort }
-            else { searchCriteria.sort = sort }
+        let direction = resuming ? current.ascending : (ascending ?? (column != current.column || !current.ascending))
+        let sort = SearchSort(column: column, ascending: direction)
+        if resultSort == nil { folderSort = sort }
+        else if savedSearchID != nil { savedSearchSort = sort }
+        else { searchCriteria.sort = sort }
+    }
+
+    struct MetadataSortScope: Equatable {
+        let generation: Int
+        let revision: Int
+        let source: MetadataSourceDefinition
+        let field: MetadataSourceDefinition.Field
+        let helpers: String
+    }
+
+    struct MetadataSortRequest: Equatable {
+        let scope: MetadataSortScope
+        let files: [FileItem]
+        let attempt: Int
+    }
+
+    private struct MetadataSortResults {
+        let scope: MetadataSortScope
+        var values: [FileItem: FileMetadataSortKey] = [:]
+    }
+
+    private var metadataSortResults: MetadataSortResults?
+    private var stoppedMetadataSort: MetadataSortScope?
+    private var metadataSortAttempt = 0
+    private(set) var readingMetadataSort = false
+    @ObservationIgnored private var metadataSortTask: Task<Void, Never>?
+    @ObservationIgnored private var metadataSortRun: UUID?
+
+    var supportsMetadataSort: Bool { viewMode == 0 && fileDirectory?.isFileURL == true }
+
+    private func metadataColumn(_ column: String) -> (MetadataSourceDefinition, MetadataSourceDefinition.Field)? {
+        guard supportsMetadataSort else { return nil }
+        for source in metadataSources.sources {
+            if let field = source.fields.first(where: { source.columnID(for: $0) == column }) { return (source, field) }
+        }
+        return nil
+    }
+
+    private var metadataSortScope: MetadataSortScope? {
+        let column = preferredSort.column
+        guard column.hasPrefix("metadata."), let (source, field) = metadataColumn(column) else { return nil }
+        return MetadataSortScope(generation: navigationGeneration, revision: fileMetadataRevision,
+                                 source: source, field: field, helpers: externalTools.scriptHelpers)
+    }
+
+    var metadataSortRequest: MetadataSortRequest? {
+        guard let scope = metadataSortScope, stoppedMetadataSort != scope else { return nil }
+        let files = visibleFiles(ordered: false).filter { $0.url.isFileURL && !$0.isDirectory && !$0.isLink }
+        guard !files.isEmpty else { return nil }
+        return MetadataSortRequest(scope: scope, files: files, attempt: metadataSortAttempt)
+    }
+
+    func stopMetadataSort() {
+        stoppedMetadataSort = metadataSortScope
+        metadataSortTask?.cancel()
+        readingMetadataSort = false
+    }
+
+    func readMetadataSort(_ request: MetadataSortRequest) async {
+        let scope = request.scope
+        guard !Task.isCancelled, metadataSortScope == scope, stoppedMetadataSort != scope else { return }
+        metadataSortTask?.cancel()
+        let run = UUID()
+        metadataSortRun = run
+        readingMetadataSort = true
+        let task = Task { [weak self] in
+            guard let self else { return }
+            await self.collectMetadataSort(request)
+        }
+        metadataSortTask = task
+        await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
+        if metadataSortRun == run {
+            metadataSortTask = nil
+            readingMetadataSort = false
         }
     }
 
-    private static func savedSortOrder() -> [KeyPathComparator<FileItem>] {
-        let key = UserDefaults.standard.string(forKey: "sortKey") ?? "name"
-        let ascending = UserDefaults.standard.object(forKey: "sortAscending") as? Bool ?? true
-        return [FileTableView.Coordinator.comparator(for: key, ascending: ascending)]
+    private func collectMetadataSort(_ request: MetadataSortRequest) async {
+        let scope = request.scope
+        if let result = metadataSortResults, result.scope == scope {
+            let files = Set(request.files)
+            metadataSortResults = MetadataSortResults(scope: scope, values: result.values.filter { files.contains($0.key) })
+        } else {
+            metadataSortResults = MetadataSortResults(scope: scope)
+        }
+        let items = Dictionary(request.files.map { ($0.url, $0) }, uniquingKeysWith: { first, _ in first })
+        var pending: [FileItem: FileMetadataSortKey] = [:]
+        var flushTask: Task<Void, Never>?
+        defer { flushTask?.cancel() }
+
+        func flush() {
+            guard !Task.isCancelled, !pending.isEmpty, metadataSortScope == scope, stoppedMetadataSort != scope else { return }
+            metadataSortResults?.values.merge(pending) { _, latest in latest }
+            pending.removeAll(keepingCapacity: true)
+        }
+
+        let updates = await fileSystems.fileMetadataUpdates(for: request.files, using: scope.source, helpers: scope.helpers,
+                                                            priority: .background, cancelUnsharedReads: true)
+        for await update in updates {
+            guard !Task.isCancelled else { return }
+            guard let item = items[update.url], let value = update.fields[scope.field.key],
+                  let key = FileMetadataSortKey(value, type: scope.field.type) else { continue }
+            pending[item] = key
+            if flushTask == nil {
+                flushTask = Task {
+                    try? await Task.sleep(for: .milliseconds(100))
+                    guard !Task.isCancelled else { return }
+                    flush()
+                    flushTask = nil
+                }
+            }
+        }
+        flush()
     }
     var filter = "" {
         didSet {
@@ -400,7 +516,26 @@ final class PaneModel: Identifiable {
     }
 
     private func ordered(_ list: [FileItem]) -> [FileItem] {
-        let sorted = list.sorted(using: sortOrder)
+        let sort = currentSort
+        let sorted: [FileItem]
+        if let scope = metadataSortScope {
+            let values = metadataSortResults?.scope == scope ? metadataSortResults?.values ?? [:] : [:]
+            let direction: ComparisonResult = sort.ascending ? .orderedAscending : .orderedDescending
+            let entries = list.map { (item: $0, value: values[$0]) }
+            sorted = entries.sorted { lhs, rhs in
+                switch (lhs.value, rhs.value) {
+                case (let left?, let right?):
+                    let result = left.compare(to: right)
+                    if result != .orderedSame { return result == direction }
+                case (_?, nil): return true
+                case (nil, _?): return false
+                case (nil, nil): break
+                }
+                return lhs.item.name.localizedStandardCompare(rhs.item.name) == .orderedAscending
+            }.map(\.item)
+        } else {
+            sorted = list.sorted(using: FileTableView.Coordinator.comparator(for: sort.column, ascending: sort.ascending))
+        }
         guard FileViewPreferences.shared.foldersFirst else { return sorted }
         return sorted.filter { $0.isDirectory } + sorted.filter { !$0.isDirectory }
     }
@@ -478,8 +613,15 @@ final class PaneModel: Identifiable {
         selection = selection.filter { !$0.path.hasPrefix(prefix) }
     }
 
-    init(url: URL? = nil, fileSystems: FileSystems = .shared) {
+    init(url: URL? = nil, fileSystems: FileSystems = .shared,
+         metadataSources: MetadataSourceStore = .shared, externalTools: ExternalToolStore = .shared,
+         sortDefaults: UserDefaults = .standard) {
         self.fileSystems = fileSystems
+        self.metadataSources = metadataSources
+        self.externalTools = externalTools
+        self.sortDefaults = sortDefaults
+        folderSort = SearchSort(column: sortDefaults.string(forKey: "sortKey") ?? "name",
+                                ascending: sortDefaults.object(forKey: "sortAscending") as? Bool ?? true)
         let folders = PaneLocation()
         folderLocation = folders
         location = folders

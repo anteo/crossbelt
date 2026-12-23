@@ -175,8 +175,7 @@ struct FiletorCommands: Commands {
 
     private func sortMenu(_ command: AppCommand, context: CommandContext) -> some View {
         let network = context.pane.location as? NetworkPane
-        let current = network?.viewState.sort.column
-            ?? context.pane.sortOrder.first.map { FileTableView.Coordinator.key(for: $0) }
+        let current = network?.viewState.sort.column ?? context.pane.currentSort.column
         let fields: [(id: String, title: String)] = network == nil
             ? [("name", L10n.text("Name"))] + FileTableView.Coordinator.optionalColumns
             : [("name", L10n.text("Name")), ("protocol", L10n.text("Protocol"))]

@@ -16,7 +16,7 @@ struct FileTableView: NSViewRepresentable {
     let renameRequest: PaneRenameRequest?
     let folderToReveal: URL?
     let selectionColor: Color?
-    let sortOrder: [KeyPathComparator<FileItem>]
+    let sort: SearchSort
     let nameLeadingInset: CGFloat
     let scale: CGFloat
     let striped: Bool
@@ -69,6 +69,7 @@ struct FileTableView: NSViewRepresentable {
         add("owner", L10n.text("Owner"), 108, min: 55)
         add("group", L10n.text("Group"), 108, min: 55)
         c.updateMetadataColumns(in: table)
+        c.updateMetadataSortAvailability(in: table)
         let visible = Coordinator.visibleColumns()
         for col in table.tableColumns { col.isHidden = col.identifier.rawValue != "name" && !visible.contains(col.identifier.rawValue) }
         // Saved column order; Name always stays first.
@@ -128,6 +129,7 @@ struct FileTableView: NSViewRepresentable {
         c.loading = loading
         c.items = items
         if c.updateMetadataColumns(in: table) { c.applyLayout() }
+        c.updateMetadataSortAvailability(in: table)
 
         // A larger icon makes the row taller. At the default size the rows stay as they were.
         // The row grows with the icon and keeps some air above and below: 8 pt at the default size, 0.4 pt more per extra point.
@@ -139,8 +141,7 @@ struct FileTableView: NSViewRepresentable {
             fc.isHidden = !showFolder
             c.fitName(force: true)
         }
-        let sort = sortOrder.first
-        table.updatePaneHeader(column: sort.map { Coordinator.key(for: $0) }, ascending: sort?.order == .forward,
+        table.updatePaneHeader(column: sort.column, ascending: sort.ascending,
                                rowFont: c.rowFont, nameIconLeadingInset: c.nameIconLeadingInset)
         let metadataColumns = table.tableColumns.indices.filter { index in
             let column = table.tableColumns[index]
@@ -251,12 +252,22 @@ struct FileTableView: NSViewRepresentable {
                 } else {
                     let column = table.addPaneColumn(id, title: info.field.name, width: Self.savedWidth(id) ?? 150,
                                                      minWidth: 72, alignment: info.alignment)
-                    column.sortDescriptorPrototype = nil
                     column.resizingMask = .userResizingMask
                 }
             }
             metadataColumns = updated
             return true
+        }
+
+        func updateMetadataSortAvailability(in table: NSTableView) {
+            let supportsSorting = pane.supportsMetadataSort
+            for column in table.tableColumns where isMetadataColumn(column.identifier.rawValue) {
+                if supportsSorting, column.sortDescriptorPrototype == nil {
+                    column.sortDescriptorPrototype = NSSortDescriptor(key: column.identifier.rawValue, ascending: true)
+                } else if !supportsSorting, column.sortDescriptorPrototype != nil {
+                    column.sortDescriptorPrototype = nil
+                }
+            }
         }
 
         @objc func visibleRowsChanged() {
@@ -464,21 +475,6 @@ struct FileTableView: NSViewRepresentable {
         }
 
         init(_ parent: FileTableView) { self.parent = parent }
-
-        static func key(for c: KeyPathComparator<FileItem>) -> String {
-            if c.keyPath == \FileItem.modified as PartialKeyPath<FileItem> { return "modified" }
-            if c.keyPath == \FileItem.created as PartialKeyPath<FileItem> { return "created" }
-            if c.keyPath == \FileItem.lastOpened as PartialKeyPath<FileItem> { return "lastOpened" }
-            if c.keyPath == \FileItem.added as PartialKeyPath<FileItem> { return "added" }
-            if c.keyPath == \FileItem.size as PartialKeyPath<FileItem> { return "size" }
-            if c.keyPath == \FileItem.kind as PartialKeyPath<FileItem> { return "kind" }
-            if c.keyPath == \FileItem.folder as PartialKeyPath<FileItem> { return "folder" }
-            if c.keyPath == \FileItem.tagsText as PartialKeyPath<FileItem> { return "tags" }
-            if c.keyPath == \FileItem.permissionBits as PartialKeyPath<FileItem> { return "permissions" }
-            if c.keyPath == \FileItem.ownerName as PartialKeyPath<FileItem> { return "owner" }
-            if c.keyPath == \FileItem.groupName as PartialKeyPath<FileItem> { return "group" }
-            return "name"
-        }
 
         func numberOfRows(in tableView: NSTableView) -> Int { items.count }
 

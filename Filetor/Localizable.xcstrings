@@ -12734,6 +12734,17 @@
         }
       }
     },
+    "Reading metadata…" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Чтение метаданных…"
+          }
+        }
+      }
+    },
     "Insert Shell Example" : {
       "extractionState" : "manual",
       "localizations" : {

@@ -211,6 +211,50 @@ struct FileContentMetadataTests {
         _ = await backgroundRead.value
     }
 
+    @Test @MainActor func stoppingMetadataSortCancelsOnlyReadsWithoutOtherConsumers() async throws {
+        let cache = FileMetadataCache()
+        let exclusive = sampleItem("exclusive")
+        let shared = sampleItem("shared")
+        let privateGate = AsyncStream<Void>.makeStream()
+        let sharedGate = AsyncStream<Void>.makeStream()
+        let cancellations = AsyncStream<URL>.makeStream()
+        var cancelled = Set<URL>()
+        let observer = Task {
+            for await url in cancellations.stream { cancelled.insert(url) }
+        }
+        defer {
+            privateGate.continuation.finish()
+            sharedGate.continuation.finish()
+            cancellations.continuation.finish()
+            observer.cancel()
+        }
+        let extractor = FileMetadataExtractor(id: .script(UUID(), revision: 1, helpers: "")) { items, emit in
+            guard let item = items.first else { return }
+            let gate = item.url == exclusive.url ? privateGate.stream : sharedGate.stream
+            await withTaskCancellationHandler {
+                for await _ in gate { break }
+                if !Task.isCancelled { await emit((item.url, ["name": FileMetadataValue(item.name)])) }
+            } onCancel: {
+                cancellations.continuation.yield(item.url)
+            }
+        }
+        let exclusiveSort = await cache.updates(for: [exclusive], using: extractor, priority: .background, cancelUnsharedReads: true)
+        let sharedSort = await cache.updates(for: [shared], using: extractor, priority: .background, cancelUnsharedReads: true)
+        let visible = await cache.updates(for: [shared], using: extractor, priority: .visible)
+        let exclusiveRead = Task { for await _ in exclusiveSort {} }
+        let sharedRead = Task { for await _ in sharedSort {} }
+        exclusiveRead.cancel()
+        sharedRead.cancel()
+        await exclusiveRead.value
+        await sharedRead.value
+        try #require(try await waitForPane { cancelled.contains(exclusive.url) })
+
+        sharedGate.continuation.finish()
+        var visibleUpdates = visible.makeAsyncIterator()
+        #expect(await visibleUpdates.next()?.fields["name"]?.display == "shared")
+        #expect(!cancelled.contains(shared.url))
+    }
+
     @Test func filetorCLIReadsPathsWithSpacesAndPreservesPacketIDs() throws {
         let root = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
