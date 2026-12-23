@@ -370,15 +370,18 @@ final class AppModel {
         guard let attempt = undoAttempt else { return }
         let actions = attempt.remaining
         let undoing = attempt.undoing
+        let title = L10n.format(undoing ? "Undoing %@" : "Redoing %@", attempt.step.title)
         Task {
-            let result = await Task.detached(priority: .userInitiated) { () -> (completed: Int, error: String?, item: FileErrorItem?) in
-                for (index, action) in actions.reversed().enumerated() {
-                    if let error = action.perform(undoing: undoing) {
-                        return (index, error, action.describe(undoing: undoing))
+            let result = await transfers.trackOperation(title) {
+                await Task.detached(priority: .userInitiated) { () -> (completed: Int, error: String?, item: FileErrorItem?) in
+                    for (index, action) in actions.reversed().enumerated() {
+                        if let error = action.perform(undoing: undoing) {
+                            return (index, error, action.describe(undoing: undoing))
+                        }
                     }
-                }
-                return (actions.count, nil, nil)
-            }.value
+                    return (actions.count, nil, nil)
+                }.value
+            }
             guard var current = undoAttempt, current.id == attempt.id else { return }
             current.completed.append(contentsOf: current.remaining.suffix(result.completed).reversed())
             current.remaining.removeLast(result.completed)

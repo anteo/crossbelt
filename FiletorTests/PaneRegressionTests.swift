@@ -78,6 +78,30 @@ func waitForPane(_ condition: () -> Bool) async throws -> Bool {
     #expect(pane.browsingDirectory == listedGrandchild)
 }
 
+@Test @MainActor func longUndoAndRedoAppearInTheOperationsListUntilCompletion() async throws {
+    let app = AppModel()
+    let undoGate = DispatchSemaphore(value: 0)
+    let redoGate = DispatchSemaphore(value: 0)
+    defer { undoGate.signal(); redoGate.signal() }
+    let title = "Fixture"
+    let undo: @Sendable () -> String? = { undoGate.wait(timeout: .now() + 8) == .success ? nil : "Timed out waiting to undo" }
+    let redo: @Sendable () -> String? = { redoGate.wait(timeout: .now() + 8) == .success ? nil : "Timed out waiting to redo" }
+    app.pushUndo(title, work: FileUndoWork(undo: undo, redo: redo))
+
+    for (undoing, key, gate) in [(true, "Undoing %@", undoGate), (false, "Redoing %@", redoGate)] {
+        app.performHistoryStep(undoing: undoing)
+        try #require(await waitForPane { app.transfers.hasVisibleActive })
+        let job = try #require(app.transfers.runningJobs.first)
+        #expect(job.title == L10n.format(key, title))
+        #expect(!job.canCancel)
+        gate.signal()
+        try #require(await waitForPane {
+            let historyUpdated = undoing ? app.redoSteps.last?.title == title : app.undoSteps.last?.title == title
+            return historyUpdated && app.transfers.runningJobs.isEmpty
+        })
+    }
+}
+
 @Test @MainActor func paneRecognizesDedicatedAndFnNavigationKeys() throws {
     let keys: [(character: Int, dedicated: UInt16, arrow: UInt16, key: PaneNavigationKey)] = [
         (NSHomeFunctionKey, 115, 123, .home),
