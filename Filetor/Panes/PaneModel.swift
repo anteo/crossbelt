@@ -111,6 +111,12 @@ final class PaneModel: Identifiable {
     private struct MetadataSortResults {
         let scope: MetadataSortScope
         var values: [FileItem: FileMetadataSortKey] = [:]
+        private(set) var version = UUID()
+
+        mutating func merge(_ updates: [FileItem: FileMetadataSortKey]) {
+            values.merge(updates) { _, latest in latest }
+            version = UUID()
+        }
     }
 
     private var metadataSortResults: MetadataSortResults?
@@ -184,7 +190,7 @@ final class PaneModel: Identifiable {
 
         func flush() {
             guard !Task.isCancelled, !pending.isEmpty, metadataSortScope == scope, stoppedMetadataSort != scope else { return }
-            metadataSortResults?.values.merge(pending) { _, latest in latest }
+            metadataSortResults?.merge(pending)
             pending.removeAll(keepingCapacity: true)
         }
 
@@ -515,11 +521,35 @@ final class PaneModel: Identifiable {
         return rows
     }
 
-    private func ordered(_ list: [FileItem]) -> [FileItem] {
+    private struct FileOrdering: Equatable {
+        let sort: SearchSort
+        let foldersFirst: Bool
+        let metadataVersion: UUID?
+    }
+
+    private struct OrderedRows {
+        let input: [FileItem]
+        let output: [FileItem]
+    }
+
+    @ObservationIgnored private var currentOrdering: FileOrdering?
+    @ObservationIgnored private var orderedRows: [URL?: OrderedRows] = [:]
+
+    private func ordered(_ list: [FileItem], parent: URL? = nil) -> [FileItem] {
         let sort = currentSort
+        let scope = metadataSortScope
+        let metadata = scope.flatMap { metadataSortResults?.scope == $0 ? metadataSortResults : nil }
+        let ordering = FileOrdering(sort: sort, foldersFirst: FileViewPreferences.shared.foldersFirst,
+                                    metadataVersion: metadata?.version)
+        if currentOrdering != ordering {
+            orderedRows.removeAll()
+            currentOrdering = ordering
+        }
+        if let rows = orderedRows[parent], rows.input == list { return rows.output }
+
         let sorted: [FileItem]
-        if let scope = metadataSortScope {
-            let values = metadataSortResults?.scope == scope ? metadataSortResults?.values ?? [:] : [:]
+        if scope != nil {
+            let values = metadata?.values ?? [:]
             let direction: ComparisonResult = sort.ascending ? .orderedAscending : .orderedDescending
             let entries = list.map { (item: $0, value: values[$0]) }
             sorted = entries.sorted { lhs, rhs in
@@ -536,8 +566,9 @@ final class PaneModel: Identifiable {
         } else {
             sorted = list.sorted(using: FileTableView.Coordinator.comparator(for: sort.column, ascending: sort.ascending))
         }
-        guard FileViewPreferences.shared.foldersFirst else { return sorted }
-        return sorted.filter { $0.isDirectory } + sorted.filter { !$0.isDirectory }
+        let rows = ordering.foldersFirst ? sorted.filter(\.isDirectory) + sorted.filter { !$0.isDirectory } : sorted
+        orderedRows[parent] = OrderedRows(input: list, output: rows)
+        return rows
     }
 
     // MARK: Folders opened in place (list view)
@@ -570,7 +601,7 @@ final class PaneModel: Identifiable {
             visit(item, parent)
             if item.expandable, expanded.contains(item.url), let kids = children[item.url]?.items {
                 let rows = includeSizes ? applyingFolderSizes(to: kids) : kids
-                visitTree(shouldSort ? ordered(rows) : rows, parent: item.url, ordered: shouldSort,
+                visitTree(shouldSort ? ordered(rows, parent: item.url) : rows, parent: item.url, ordered: shouldSort,
                           includeSizes: includeSizes, visit: visit)
             }
         }
@@ -592,6 +623,7 @@ final class PaneModel: Identifiable {
         }
         treeParents = parents
         if visible != expandedDirectories { expandedDirectories = visible }
+        orderedRows = orderedRows.filter { parent, _ in parent.map(visible.contains) ?? true }
     }
 
     func toggleExpanded(_ url: URL) {

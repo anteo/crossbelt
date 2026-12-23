@@ -401,7 +401,7 @@ private final class PaneBackgroundRows: NSObject, NSTableViewDataSource, NSTable
     let app = AppModel()
     let pane = app.active
     pane.viewMode = 0
-    let items = (0..<120).map {
+    let items = (0..<565).map {
         FileItem(reference: FileReference(URL(filePath: "/test/photo-\($0).jpg")), isDirectory: false)
     }
     let view = FileTableView(pane: pane, app: app, navigationGeneration: pane.navigationGeneration,
@@ -432,8 +432,8 @@ private final class PaneBackgroundRows: NSObject, NSTableViewDataSource, NSTable
     table.selectRowIndexes([0], byExtendingSelection: false)
     let header = try #require(table.headerView)
 
-    func key(_ keyCode: UInt16, character: String, repeated: Bool = false) throws -> NSEvent {
-        try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+    func key(_ keyCode: UInt16, character: String, modifiers: NSEvent.ModifierFlags = [], repeated: Bool = false) throws -> NSEvent {
+        try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0,
                                      windowNumber: window.windowNumber, context: nil, characters: character,
                                      charactersIgnoringModifiers: character, isARepeat: repeated, keyCode: keyCode))
     }
@@ -456,6 +456,27 @@ private final class PaneBackgroundRows: NSObject, NSTableViewDataSource, NSTable
     move(with: up, to: 0)
     for row in 1...35 { move(with: down, to: row) }
     for row in (0..<35).reversed() { move(with: up, to: row) }
+
+    let fnDown = try key(125, character: "\u{F72D}", modifiers: .function)
+    let fnUp = try key(126, character: "\u{F72C}", modifiers: .function)
+    let fnRight = try key(124, character: "\u{F72B}", modifiers: .function)
+    let fnLeft = try key(123, character: "\u{F729}", modifiers: .function)
+    table.keyDown(with: fnDown)
+    #expect(table.selectedRow > 1)
+    move(with: fnUp, to: 0)
+    move(with: fnRight, to: items.count - 1)
+    move(with: fnLeft, to: 0)
+}
+
+@Test @MainActor func closedQuickLookDoesNotResolveSelectedFiles() {
+    let commands = FilePaneCommands()
+    var targetLookups = 0
+    commands.target = {
+        targetLookups += 1
+        return nil
+    }
+    commands.reloadPreview()
+    #expect(targetLookups == 0)
 }
 
 @Test @MainActor func fileTableUpdatesMetadataWithoutReloadingIcons() throws {
@@ -600,7 +621,7 @@ private final class PaneBackgroundRows: NSObject, NSTableViewDataSource, NSTable
     """#
     store.save(source)
 
-    let names = ["a.txt", "b.txt", "z.txt"] + (0..<18).map { "missing-\($0).txt" }
+    let names = ["a.txt", "b.txt", "z.txt"] + (0..<562).map { "missing-\($0).txt" }
     for name in names { try Data().write(to: root.appending(path: name)) }
     let pane = PaneModel(url: root, fileSystems: FileSystems(), metadataSources: store,
                          externalTools: ExternalToolStore(defaults: defaults), sortDefaults: defaults)
@@ -631,9 +652,16 @@ private final class PaneBackgroundRows: NSObject, NSTableViewDataSource, NSTable
     try Data().write(to: root.appending(path: "resume"))
     await pane.readMetadataSort(resumed)
     #expect(pane.visibleFiles().prefix(3).map(\.name) == ["z.txt", "b.txt", "a.txt"])
+    let ordered = pane.visibleFiles()
+    let nextSelection = try #require(ordered.first).url
+    pane.selection = [nextSelection]
+    let sameOrder = pane.visibleFiles()
+    #expect(ordered.withUnsafeBufferPointer { previous in
+        sameOrder.withUnsafeBufferPointer { $0.baseAddress == previous.baseAddress }
+    })
     pane.sort(by: column, ascending: false)
     #expect(pane.visibleFiles().prefix(3).map(\.name) == ["a.txt", "b.txt", "z.txt"])
-    #expect(pane.selection == [selected])
+    #expect(pane.selection == [nextSelection])
 }
 
 @Test @MainActor func metadataSortComparesTimeZoneOffsetsAndFractionsByInstant() throws {

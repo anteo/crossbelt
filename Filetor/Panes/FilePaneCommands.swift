@@ -211,10 +211,13 @@ final class FilePaneCommands: NSObject, QLPreviewPanelDataSource, QLPreviewPanel
     }
 
     func reloadPreview() {
+        let panel = QLPreviewPanel.sharedPreviewPanelExists() ? QLPreviewPanel.shared() : nil
+        let isShowingPreview = panel?.isVisible == true && panel?.dataSource === self
+        guard isShowingPreview || previewDownload != nil else { return }
+
         let files = previewFiles
         if previewDownload != nil, files.map(\.url) != previewDownloadURLs { cancelPreviewDownload() }
-        guard QLPreviewPanel.sharedPreviewPanelExists(), let panel = QLPreviewPanel.shared(),
-              panel.isVisible, panel.dataSource === self else { return }
+        guard isShowingPreview, let panel else { return }
         let retained = Set(files.map(\.url))
         let oldCopies = previewCopies
         previewCopies = previewCopies.filter { retained.contains($0.key) }
