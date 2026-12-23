@@ -187,6 +187,7 @@ struct SidebarView: View {
         .onAppear {
             tree.reveal(app.active.currentURL, showHidden: app.active.showHidden)
             tree.setChildren(app.active.folderList)
+            tree.loadOpen(showHidden: app.active.showHidden)
         }
         .onChange(of: app.active.currentURL) { _, url in tree.reveal(url, showHidden: app.active.showHidden) }
         .onChange(of: app.active.folderList) { _, list in tree.setChildren(list) }

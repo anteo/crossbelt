@@ -74,6 +74,11 @@ final class FolderTree {
         save()
     }
 
+    /// Reads every open folder that has not been read yet, so an open folder never shows empty.
+    func loadOpen(showHidden: Bool) {
+        for u in expanded where children[u] == nil { load(u, showHidden: showHidden) }
+    }
+
     /// The subfolders of the folder a pane has just read, so the tree needs no read of its own for it.
     func setChildren(_ list: FolderList) {
         children[list.parent.standardizedFileURL] = list.folders
