@@ -172,6 +172,79 @@ import UniformTypeIdentifiers
     let standard = FileContextMenu.openWith(in: context, systemApplications: [textEdit], toolStore: store)
     let textEditName = FileManager.default.displayName(atPath: textEdit.path)
     #expect(standard?.submenu?.items.map(\.title) == [(textEditName as NSString).deletingPathExtension])
+
+    for application in store.items where application.kind == .application {
+        var tool = application
+        tool.showsInContextMenu = false
+        store.save(tool)
+    }
+    #expect(FileContextMenu.openWith(in: context, systemApplications: [], toolStore: store) == nil)
+}
+
+@Test @MainActor func fileContextVisibilityKeepsCommandsAvailableElsewhere() throws {
+    let suite = "ExternalToolTests.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let root = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let file = root.appending(path: "notes.txt")
+    try Data().write(to: file)
+    let app = AppModel()
+    let store = ExternalToolStore(defaults: defaults)
+    let enabled = ExternalTool(name: "Shown tool", kind: .script, script: "true")
+    var hidden = ExternalTool(name: "Hidden tool", kind: .script, script: "true")
+    hidden.showsInContextMenu = false
+    store.save(enabled)
+    store.save(hidden)
+    let savedTools = ExternalToolStore(defaults: defaults)
+    let pane = PaneModel(url: root, fileSystems: app.fileSystems, externalTools: savedTools, sortDefaults: defaults)
+    let items = [FileItem(url: file)]
+    let context = CommandContext(app: app, sourcePane: pane, selection: items)
+    let getInfo = CommandCatalog["getInfo"]
+    let open = CommandCatalog["open"]
+    defaults.set("getInfo,open", forKey: FileContextMenu.hiddenCommandsKey)
+
+    let menu = FileContextMenu.make(app: app, pane: pane, items: items, defaults: defaults)
+    let titles = menu.items.map(\.title)
+    #expect(titles.contains(open.title(in: context)))
+    #expect(!titles.contains(getInfo.title(in: context)))
+    #expect(titles.contains(enabled.name))
+    #expect(!titles.contains(hidden.name))
+    #expect(getInfo.canRun(in: context))
+    #expect(CommandCatalog.externalTool(hidden, store: savedTools).canRun(in: context))
+}
+
+@Test(arguments: [false, true])
+@MainActor func externalFolderTransferUsesTheRegularTransferAndUndo(move: Bool) async throws {
+    let suite = "ExternalToolTests.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let store = ExternalToolStore(defaults: defaults)
+    let root = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let source = root.appending(path: "source.txt")
+    let destination = root.appending(path: "Archive", directoryHint: .isDirectory)
+    let output = destination.appending(path: source.lastPathComponent)
+    let data = Data("Fixture".utf8)
+    try data.write(to: source)
+    try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: false)
+    let app = AppModel()
+    let tool = ExternalTool(name: "To Archive", kind: move ? .moveToFolder : .copyToFolder, destinationFolder: destination)
+    store.save(tool)
+    let savedTools = ExternalToolStore(defaults: defaults)
+    let command = CommandCatalog.externalTool(tool, store: savedTools)
+    let context = CommandContext(app: app, selection: [FileItem(url: source)])
+    let selfTransfer = CommandContext(app: app, selection: [FileItem(url: destination)])
+    #expect(!command.canRun(in: selfTransfer))
+    try #require(command.perform(in: context))
+    try #require(await waitForPane { app.undoTitle != nil })
+    #expect(try Data(contentsOf: output) == data)
+    #expect(FileManager.default.fileExists(atPath: source.path) == !move)
+
+    app.performHistoryStep(undoing: true)
+    try #require(await waitForPane { app.redoTitle != nil })
+    #expect(!FileManager.default.fileExists(atPath: output.path))
+    #expect(try Data(contentsOf: source) == data)
 }
 
 @Test @MainActor func conversionPresetsAreSeededOnceAndKeepExistingFiles() throws {

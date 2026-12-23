@@ -1,41 +1,72 @@
 import AppKit
 
 enum FileContextMenu {
-    static func make(app: AppModel, pane: PaneModel, items: [FileItem]) -> NSMenu {
+    static let hiddenCommandsKey = "hiddenFileContextCommands"
+    static let configurableCommands = [
+        "openWith", "quickLook", "editWithTool", "archiveProject",
+        "copyToPane", "moveToPane", "addToDropStack", "createLink", "optimize",
+        "tags", "copyPath", "touch", "getInfo", "calculateFolderSizes",
+        "share", "revealInFinder", "terminal", "favorites", "showInFolder", "deleteNow"
+    ]
+
+    static func title(for id: String) -> String {
+        switch id {
+        case "createLink": L10n.text("Create Link")
+        case "tags": L10n.text("Tags")
+        default: CommandCatalog[id].title
+        }
+    }
+
+    static func hiddenCommands(from value: String) -> Set<String> {
+        Set(value.split(separator: ",").map(String.init)).intersection(configurableCommands)
+    }
+
+    static func make(app: AppModel, pane: PaneModel, items: [FileItem], defaults: UserDefaults = .standard) -> NSMenu {
         let menu = NSMenu()
-        populate(menu, app: app, pane: pane, items: items)
+        populate(menu, app: app, pane: pane, items: items, defaults: defaults)
         return menu
     }
 
-    static func populate(_ menu: NSMenu, app: AppModel, pane: PaneModel, items: [FileItem]) {
+    static func populate(_ menu: NSMenu, app: AppModel, pane: PaneModel, items: [FileItem],
+                         defaults: UserDefaults = .standard) {
         let context = CommandContext(app: app, sourcePane: pane, selection: items)
+        let hidden = hiddenCommands(from: defaults.string(forKey: hiddenCommandsKey) ?? "")
+        func actions(_ ids: [String]) -> [NSMenuItem] {
+            ids.filter { !hidden.contains($0) }.compactMap { action(CommandCatalog[$0], in: context) }
+        }
+
         if items.isEmpty {
-            addGroup(actions(["newFolder", "newFile", "projectFolder"], in: context), to: menu)
+            addGroup(actions(["newFolder", "newFile", "projectFolder"]), to: menu)
             return
         }
 
-        let applicationMenu = openWith(in: context, systemApplications: app.openApps(for: context.urls), toolStore: .shared)
-        addGroup(actions(["open"], in: context)
+        let toolStore = pane.externalTools
+        let applicationMenu = hidden.contains("openWith") ? nil
+            : openWith(in: context, systemApplications: app.openApps(for: context.urls), toolStore: toolStore)
+        addGroup(actions(["open"])
                  + [applicationMenu].compactMap { $0 }
-                 + actions(["quickLook", "editWithTool"], in: context), to: menu)
-        let tools = CommandCatalog.externalTools.compactMap { action($0, in: context) }
-        addGroup(tools + actions(["archiveProject"], in: context), to: menu)
-        let linkActions = actions(["makeAliasHere", "makeAliasInOtherPane", "makeSymlinkHere", "makeSymlinkInOtherPane"], in: context)
-        let links = submenu(L10n.text("Create Link"), items: linkActions)
-        addGroup(actions(["rename", "copyToPane", "moveToPane", "addToDropStack"], in: context)
+                 + actions(["quickLook", "editWithTool"]), to: menu)
+        let tools = toolStore.items.filter(\.showsInContextMenu).compactMap {
+            action(CommandCatalog.externalTool($0, store: toolStore), in: context)
+        }
+        addGroup(tools + actions(["archiveProject"]), to: menu)
+        let links = hidden.contains("createLink") ? nil : submenu(L10n.text("Create Link"),
+            items: actions(["makeAliasHere", "makeAliasInOtherPane", "makeSymlinkHere", "makeSymlinkInOtherPane"]))
+        addGroup(actions(["rename", "copyToPane", "moveToPane", "addToDropStack"])
                  + [links].compactMap { $0 }, to: menu)
 
-        addGroup(actions(["optimize"], in: context), to: menu)
+        addGroup(actions(["optimize"]), to: menu)
 
         let canTag = PaneCommandRequirement.localSelection.allows(app, in: pane, items: items)
             && PaneCommandRequirement.selection(.write).allows(app, in: pane, items: items)
-        let tagMenu = canTag ? tags(in: context) : nil
+        let tagMenu = canTag && !hidden.contains("tags") ? tags(in: context) : nil
+        let shareMenu = hidden.contains("share") ? nil : share(in: context)
         addGroup([tagMenu].compactMap { $0 }
-                 + actions(["copyPath", "touch", "getInfo", "calculateFolderSizes"], in: context)
-                 + [share(in: context)].compactMap { $0 }
-                 + actions(["revealInFinder", "terminal", "favorites", "showInFolder"], in: context), to: menu)
+                 + actions(["copyPath", "touch", "getInfo", "calculateFolderSizes"])
+                 + [shareMenu].compactMap { $0 }
+                 + actions(["revealInFinder", "terminal", "favorites", "showInFolder"]), to: menu)
         let removal = pane.fileSystems.canDeleteWithoutTrash(context.urls)
-            ? actions(["trash"], in: context) : actions(["trash", "deleteNow"], in: context)
+            ? actions(["trash"]) : actions(["trash", "deleteNow"])
         addGroup(removal, to: menu)
     }
 
@@ -86,7 +117,7 @@ enum FileContextMenu {
         }
         if let menu = submenu(command.title, items: applicationItems(systemApplications)) { return menu }
         let configuredApplications = toolStore.items.compactMap { tool in
-            tool.kind == .application && tool.isConfigured ? tool.application : nil
+            tool.kind == .application && tool.isConfigured && tool.showsInContextMenu ? tool.application : nil
         }
         return submenu(command.title, items: applicationItems(configuredApplications))
     }

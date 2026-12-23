@@ -221,7 +221,7 @@ private struct ExternalToolsTable: NSViewRepresentable {
             case "name":
                 let application = tool.kind == .application ? tool.application : nil
                 let actionTitle = application.map { L10n.format("Open In %@", $0.deletingPathExtension().lastPathComponent) }
-                    ?? tool.kind.title
+                    ?? tool.transferTitle ?? tool.kind.title
                 HStack(spacing: parent.iconSpacing) {
                     Group {
                         if let application, FileManager.default.fileExists(atPath: application.path) {
@@ -343,7 +343,6 @@ struct ExternalToolEditor: View {
             SettingsPageScrollView { fields }
 
             HStack(spacing: 10 * scale) {
-                Toggle(L10n.text("Use for Edit"), isOn: $tool.useForEdit)
                 Spacer(minLength: 0)
                 Button(L10n.text("Cancel"), action: cancel)
                     .buttonStyle(PathsButtonStyle(scale: scale))
@@ -351,6 +350,7 @@ struct ExternalToolEditor: View {
                     .fixedSize()
                 Button(L10n.text("Save")) {
                     tool.name = tool.name.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if tool.kind.isTransfer { tool.useForEdit = false }
                     finish(tool)
                 }
                 .buttonStyle(PathsButtonStyle(scale: scale, prominent: true))
@@ -367,12 +367,19 @@ struct ExternalToolEditor: View {
                     .textFieldStyle(PathsTextFieldStyle(scale: scale))
             }
             field(L10n.text("Action")) {
-                Picker(L10n.text("Action"), selection: $tool.kind) {
+                Picker(L10n.text("Action"), selection: kind) {
                     ForEach(ExternalTool.Kind.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
-                .pickerStyle(.segmented)
+                .neutralMenuStyle()
                 .labelsHidden()
             }
+            VStack(alignment: .leading, spacing: 6 * scale) {
+                Toggle(L10n.text("Show in Context Menu"), isOn: $tool.showsInContextMenu)
+                if !tool.kind.isTransfer {
+                    Toggle(L10n.text("Use for Edit"), isOn: $tool.useForEdit)
+                }
+            }
+            .padding(.leading, 100 * scale)
             field(L10n.text("Extensions")) {
                 TextField(L10n.text("Extensions"), text: $tool.extensions, prompt: Text(verbatim: "md, txt"))
                     .textFieldStyle(PathsTextFieldStyle(scale: scale))
@@ -383,7 +390,9 @@ struct ExternalToolEditor: View {
                         .textFieldStyle(PathsTextFieldStyle(scale: scale))
                     VStack(alignment: .leading, spacing: 3 * scale) {
                         Text(L10n.text("Use commas or spaces. Either field can match. Leave both blank for any type."))
-                        Text(L10n.text("Edit prefers matching filters. List order breaks ties."))
+                        if !tool.kind.isTransfer {
+                            Text(L10n.text("Edit prefers matching filters. List order breaks ties."))
+                        }
                     }
                     .font(.system(size: 11 * scale))
                     .foregroundStyle(.secondary)
@@ -391,16 +400,36 @@ struct ExternalToolEditor: View {
                 }
             }
 
-            if tool.kind == .application {
+            switch tool.kind {
+            case .application:
                 field(L10n.text("Application")) {
                     if let url = tool.application { Text(url.deletingPathExtension().lastPathComponent).lineLimit(1) }
                     Button(L10n.text("Choose…"), action: chooseApplication)
                         .buttonStyle(PathsButtonStyle(scale: scale))
                 }
-            } else {
+            case .script:
                 scriptEditor
+            case .copyToFolder, .moveToFolder:
+                field(L10n.text("Folder")) {
+                    if let url = tool.destinationFolder {
+                        Text((url.path as NSString).abbreviatingWithTildeInPath)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .help(url.path)
+                    }
+                    Button(L10n.text("Choose…"), action: chooseDestination)
+                        .buttonStyle(PathsButtonStyle(scale: scale))
+                }
             }
         }
+    }
+
+    private var kind: Binding<ExternalTool.Kind> {
+        Binding(get: { tool.kind }, set: { kind in
+            let suggestedTitle = tool.transferTitle
+            tool.kind = kind
+            if tool.name.isEmpty || tool.name == suggestedTitle { tool.name = tool.transferTitle ?? "" }
+        })
     }
 
     private var mimeTypes: Binding<String> {
@@ -523,6 +552,20 @@ struct ExternalToolEditor: View {
         if panel.runModal() == .OK, let url = panel.url {
             tool.application = url
             if tool.name.isEmpty { tool.name = url.deletingPathExtension().lastPathComponent }
+        }
+    }
+
+    private func chooseDestination() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.directoryURL = tool.destinationFolder
+        panel.prompt = L10n.text("Choose")
+        if panel.runModal() == .OK, let url = panel.url {
+            let suggestedTitle = tool.transferTitle
+            tool.destinationFolder = url
+            if tool.name.isEmpty || tool.name == suggestedTitle, let title = tool.transferTitle { tool.name = title }
         }
     }
 }

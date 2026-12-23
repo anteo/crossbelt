@@ -14,6 +14,14 @@
 
 - Start a selection rectangle in the space around or between icons and filenames, including the empty parts of a selected icon’s background. Icons and names are highlighted separately.
 
+### Adapted from upstream Filetor 1.4.1
+
+- Filetor+ remembers the view and sort order for each local folder and restores open column-view branches on launch.
+- Enable **Folders** from the sidebar’s context menu or **Settings → Window** to browse the home folder as a tree. The tree reveals the active pane’s folder and remembers expanded branches. The section is hidden by default.
+- Use **Settings → Context Menu** to hide optional built-in items. Each external tool can also be hidden from the context menu. Add **Copy to Folder** or **Move to Folder** actions in **External Tools** to transfer selected files to a preset destination with progress and Undo.
+- Long Undo and Redo operations appear in Transfers while they run.
+- Full Disk Access instructions explain how to add Filetor+ with the **+** button in macOS Privacy & Security settings.
+
 ## 1.5.0
 
 ### Features

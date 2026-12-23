@@ -5,7 +5,8 @@ import UniformTypeIdentifiers
 
 enum SettingsPage: String, CaseIterable, Identifiable {
     case general = "General", appearance = "Appearance", rows = "Rows", window = "Window"
-    case shortcuts = "Shortcuts", externalTools = "External Tools", metadataSources = "Metadata Sources", sorting = "Sorting"
+    case shortcuts = "Shortcuts", contextMenu = "Context Menu", externalTools = "External Tools"
+    case metadataSources = "Metadata Sources", sorting = "Sorting"
     case folderAccess = "Folder Access", ai = "AI Search", about = "About"
     var id: String { rawValue }
     var title: String { L10n.text(rawValue) }
@@ -13,6 +14,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         switch self {
         case .general: "gearshape"
         case .shortcuts: "command"
+        case .contextMenu: "list.bullet.rectangle"
         case .externalTools: "wrench.and.screwdriver"
         case .metadataSources: "doc.text.magnifyingglass"
         case .appearance: "circle.lefthalf.filled"
@@ -41,6 +43,7 @@ struct SettingsSheet: View {
     @AppStorage("showSidebar") private var showSidebar = true
     @AppStorage("hiddenSidebarSections") private var hiddenSections = ""
     @AppStorage(SidebarFolderTree.visibilityKey) private var showFolderTree = false
+    @AppStorage(FileContextMenu.hiddenCommandsKey) private var hiddenContextCommands = ""
     @AppStorage("showHidden") private var showHidden = false
     @AppStorage(FilePaneDrop.moveByDefaultKey) private var moveFilesOnDrop = false
     @AppStorage("sortDownloads") private var sortDownloads = false
@@ -357,6 +360,19 @@ struct SettingsSheet: View {
         switch page {
         case .shortcuts, .externalTools, .metadataSources:
             EmptyView()
+        case .contextMenu:
+            group(L10n.text("Built-in Commands")) {
+                let commands = FileContextMenu.configurableCommands
+                ForEach(Array(commands.enumerated()), id: \.element) { index, id in
+                    switchRow(FileContextMenu.title(for: id), isOn: Binding(
+                        get: { !FileContextMenu.hiddenCommands(from: hiddenContextCommands).contains(id) },
+                        set: { visible in
+                            var hidden = FileContextMenu.hiddenCommands(from: hiddenContextCommands)
+                            if visible { hidden.remove(id) } else { hidden.insert(id) }
+                            hiddenContextCommands = hidden.sorted().joined(separator: ",")
+                        }), last: index == commands.count - 1)
+                }
+            }
         case .general:
             group {
                 row(L10n.text("Language"), AppLanguage.current.title) {

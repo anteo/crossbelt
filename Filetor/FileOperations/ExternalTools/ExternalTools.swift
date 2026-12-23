@@ -6,19 +6,34 @@ import UniformTypeIdentifiers
 
 nonisolated struct ExternalTool: Codable, Equatable, Identifiable, Sendable {
     enum Kind: String, Codable, CaseIterable {
-        case application, script
+        case application, script, copyToFolder, moveToFolder
 
         var title: String {
-            L10n.text(self == .application ? "Open in Application" : "Run Script")
+            switch self {
+            case .application: L10n.text("Open in Application")
+            case .script: L10n.text("Run Script")
+            case .copyToFolder: L10n.text("Copy to Folder")
+            case .moveToFolder: L10n.text("Move to Folder")
+            }
         }
 
-        var symbol: String { self == .application ? "app" : "terminal" }
+        var symbol: String {
+            switch self {
+            case .application: "app"
+            case .script: "terminal"
+            case .copyToFolder: "doc.on.doc"
+            case .moveToFolder: "arrow.right.doc.on.clipboard"
+            }
+        }
+
+        var isTransfer: Bool { self == .copyToFolder || self == .moveToFolder }
     }
 
     var id = UUID()
     var name = ""
     var kind = Kind.application
     var application: URL?
+    var destinationFolder: URL?
     var script = ""
     var arguments: [ExternalToolArgument] = [.init(parameter: .selection)]
     var extensions = ""
@@ -26,6 +41,17 @@ nonisolated struct ExternalTool: Codable, Equatable, Identifiable, Sendable {
     var useForEdit = false
     var runPerFile = false
     var showOutput = false
+    var hiddenInContextMenu: Bool? = nil
+
+    var showsInContextMenu: Bool {
+        get { hiddenInContextMenu != true }
+        set { hiddenInContextMenu = newValue ? nil : true }
+    }
+
+    var transferTitle: String? {
+        guard kind.isTransfer, let folder = destinationFolder else { return nil }
+        return L10n.format(kind == .moveToFolder ? "Move to %@" : "Copy to %@", folder.lastPathComponent)
+    }
 
     var commandID: String { "externalTool:" + id.uuidString }
     var allowedExtensions: Set<String> {
@@ -40,8 +66,11 @@ nonisolated struct ExternalTool: Codable, Equatable, Identifiable, Sendable {
 
     var isConfigured: Bool {
         guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
-        return kind == .application ? application?.isFileURL == true
-            : !script.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        switch kind {
+        case .application: return application?.isFileURL == true
+        case .script: return !script.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        case .copyToFolder, .moveToFolder: return destinationFolder?.isFileURL == true
+        }
     }
 }
 
@@ -195,7 +224,7 @@ final class ExternalToolStore {
         guard !selection.isEmpty, selection.allSatisfy({ item in
             systems.nativeURL(at: item.url) != nil || systems.remoteEditor(for: item) != nil
         }) else { return nil }
-        let matches = items.filter { $0.useForEdit && $0.canRun(in: context) }
+        let matches = items.filter { $0.useForEdit && !$0.kind.isTransfer && $0.canRun(in: context) }
         return matches.first { $0.hasFileTypeFilter } ?? matches.first
     }
 }
@@ -212,6 +241,10 @@ extension ExternalTool {
             return context.pane.fileSystems.canOpenInApplication(items)
         case .script:
             return scriptRuns(in: context, items: items) != nil
+        case .copyToFolder, .moveToFolder:
+            guard let directory = destinationFolder else { return false }
+            return context.pane.fileSystems.allowsTransfer(items.map(\.url), to: directory,
+                                                            move: kind == .moveToFolder, knownItems: items)
         }
     }
 
@@ -253,9 +286,12 @@ extension ExternalTool {
     func run(in context: CommandContext) {
         guard let items = runnableItems(in: context) else { return }
         let app = context.app
-        if kind == .application, let application {
+        switch kind {
+        case .application:
+            guard let application else { return }
             app.open(items, with: application)
-        } else if let execution = scriptRuns(in: context, items: items, helpers: ExternalToolStore.shared.scriptHelpers) {
+        case .script:
+            guard let execution = scriptRuns(in: context, items: items, helpers: ExternalToolStore.shared.scriptHelpers) else { return }
             Task {
                 let result = await Task.detached(priority: .userInitiated) { execution.run() }.value
                 if filePreset != nil { app.refresh() }
@@ -263,6 +299,10 @@ extension ExternalTool {
                     app.externalToolOutputs.append(ExternalToolOutput(title: name, result: result))
                 }
             }
+        case .copyToFolder, .moveToFolder:
+            guard let directory = destinationFolder else { return }
+            let urls = items.map(\.url).sorted { $0.path < $1.path }
+            app.dropTransfer(urls, into: directory, move: kind == .moveToFolder)
         }
     }
 

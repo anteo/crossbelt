@@ -2865,6 +2865,17 @@
         }
       }
     },
+    "Built-in Commands" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Встроенные команды"
+          }
+        }
+      }
+    },
     "By contents" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -3778,6 +3789,17 @@
         }
       }
     },
+    "Context Menu" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Контекстное меню"
+          }
+        }
+      }
+    },
     "Copy" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -3818,6 +3840,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Скопировать путь"
+          }
+        }
+      }
+    },
+    "Copy to %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Копировать в «%@»"
+          }
+        }
+      }
+    },
+    "Copy to Folder" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Копировать в папку"
           }
         }
       }
@@ -6875,6 +6919,28 @@
         }
       }
     },
+    "Move to %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Переместить в «%@»"
+          }
+        }
+      }
+    },
+    "Move to Folder" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Переместить в папку"
+          }
+        }
+      }
+    },
     "Move to Other Pane" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -9858,6 +9924,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Показать миниатюры"
+          }
+        }
+      }
+    },
+    "Show in Context Menu" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Показывать в контекстном меню"
           }
         }
       }
