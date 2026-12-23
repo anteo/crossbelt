@@ -10,6 +10,7 @@ struct FileListView: View {
     @AppStorage("statusBar") private var statusBar = true
     @AppStorage("listIconSize") private var listIconSize = 17.0
     @AppStorage("showExtensions") private var showExtensions = true
+    @AppStorage("truncateMiddle") private var truncateMiddle = true
     @AppStorage("iconPreviews") private var iconPreviews = false
     @AppStorage("themedFolders") private var themedFolders = false
     @AppStorage("folderColor") private var folderColor = "multi"
@@ -98,6 +99,7 @@ struct FileListView: View {
             compact: false,
             iconSize: CGFloat(min(listIconSize, 40)),
             showExtensions: showExtensions,
+            truncateMiddle: truncateMiddle,
             previews: iconPreviews,
             themed: themedFolders,
             tint: FolderTint.index(folderColor),

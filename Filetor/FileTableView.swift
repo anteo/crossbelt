@@ -16,6 +16,7 @@ struct FileTableView: NSViewRepresentable {
     let compact: Bool
     let iconSize: CGFloat
     let showExtensions: Bool
+    let truncateMiddle: Bool
     let previews: Bool
     let themed: Bool
     let tint: Int
@@ -106,7 +107,7 @@ struct FileTableView: NSViewRepresentable {
         c.parent = self
         guard let table = c.table else { return }
 
-        let settings = [scale, striped ? 1 : 0, compact ? 1 : 0, iconSize, showExtensions ? 1 : 0, previews ? 1 : 0, themed ? 1 : 0, CGFloat(tint)]
+        let settings = [scale, striped ? 1 : 0, compact ? 1 : 0, iconSize, showExtensions ? 1 : 0, previews ? 1 : 0, themed ? 1 : 0, CGFloat(tint), truncateMiddle ? 1 : 0]
         let settingsChanged = settings != c.lastSettings
         let itemsChanged = items != c.items
         c.lastSettings = settings
@@ -471,6 +472,7 @@ struct FileTableView: NSViewRepresentable {
                 cell.addSubview(icon)
                 cell.imageView = icon
                 text.stringValue = item.displayName(showExtension: parent.showExtensions)
+                text.lineBreakMode = parent.truncateMiddle ? .byTruncatingMiddle : .byTruncatingTail
                 // In the plain list, folders open in place: a small arrow in front of the icon, one step in per level.
                 var iconLeading: CGFloat = 8
                 if parent.pane.treeActive {
@@ -1074,7 +1076,18 @@ final class QLTableView: NSTableView {
             if event.keyCode == 123, qlSource?.collapseSelected() == true { return }
         }
         if event.keyCode == 36, event.modifierFlags.intersection([.command, .option, .control]).isEmpty {
-            qlSource?.renameSelection()
+            if UserDefaults.standard.bool(forKey: "returnOpens"), let source = qlSource {
+                let pane = source.parent.pane
+                if !pane.selection.isEmpty { pane.open(pane.selection) }
+            } else {
+                qlSource?.renameSelection()
+            }
+            return
+        }
+        if [51, 117].contains(event.keyCode), event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
+           UserDefaults.standard.bool(forKey: "deleteKeyTrashes"), let source = qlSource {
+            let selection = source.parent.pane.selection
+            if !selection.isEmpty { source.parent.app.trash(selection) }
             return
         }
         if event.charactersIgnoringModifiers == " ", event.modifierFlags.intersection([.command, .option, .control]).isEmpty {

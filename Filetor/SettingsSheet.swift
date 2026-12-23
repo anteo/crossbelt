@@ -29,6 +29,9 @@ struct SettingsSheet: View {
     @AppStorage("textSize") private var textSize = 1
     @AppStorage("listIconSize") private var listIconSize = 17.0
     @AppStorage("showExtensions") private var showExtensions = true
+    @AppStorage("truncateMiddle") private var truncateMiddle = true
+    @AppStorage("returnOpens") private var returnOpens = false
+    @AppStorage("deleteKeyTrashes") private var deleteKeyTrashes = false
     @AppStorage("iconPreviews") private var iconPreviews = false
     @AppStorage("themedFolders") private var themedFolders = false
     @AppStorage("folderColor") private var folderColor = "multi"
@@ -419,6 +422,21 @@ struct SettingsSheet: View {
                 switchRow("Calculate all folder sizes", isOn: $calcFolderSizes)
                 switchRow("Show file extensions", isOn: $showExtensions)
                 switchRow("Show icon previews", isOn: $iconPreviews, last: true)
+            }
+            group("File names") {
+                row("Shorten long names", last: true) {
+                    SegmentedChoice(options: ["At the end", "In the middle"],
+                                    selection: Binding(get: { truncateMiddle ? 1 : 0 }, set: { truncateMiddle = $0 == 1 }),
+                                    scale: s)
+                }
+            }
+            group("Keyboard") {
+                row("Return key") {
+                    SegmentedChoice(options: ["Renames", "Opens"],
+                                    selection: Binding(get: { returnOpens ? 1 : 0 }, set: { returnOpens = $0 == 1 }),
+                                    scale: s)
+                }
+                switchRow("Delete key moves to Trash", isOn: $deleteKeyTrashes, last: true)
             }
         case .window:
             group {
