@@ -381,6 +381,12 @@ final class AppModel {
         for g in groups { g.current.load() }
     }
 
+    /// Re-reads every pane's folder off the main thread, keeping the selection. For changes made in the app,
+    /// where a read on the main thread freezes the window (spinning wheel) on a big folder or a slow disk.
+    func refreshInBackground() {
+        for g in groups { g.current.refreshInBackground() }
+    }
+
     private func sourceIndex(for urls: Set<URL>) -> Int {
         guard let first = urls.first else { return activeIndex }
         let parent = first.deletingLastPathComponent().standardizedFileURL.path
@@ -505,7 +511,7 @@ final class AppModel {
                 return errors.isEmpty ? nil : errors.joined(separator: "\n")
             })
         }
-        refresh()
+        refreshInBackground()
         if !failed.isEmpty { alert = failed.joined(separator: "\n") }
     }
 
