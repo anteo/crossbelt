@@ -256,7 +256,8 @@ private struct MetadataSourceEditor: View {
     }
 
     private var scriptEditor: some View {
-        VStack(alignment: .leading, spacing: 8 * scale) {
+        let example = source.shellExample
+        return VStack(alignment: .leading, spacing: 8 * scale) {
             Text(L10n.text("Use filetor_meta_each to visit files, filetor_meta_set for one value, and filetor_meta_add for list items."))
                 .font(.system(size: 11 * scale)).foregroundStyle(.secondary)
             Text(L10n.text("Use filetor_cli metadata --stdin to read the native fields defined in this source."))
@@ -264,23 +265,15 @@ private struct MetadataSourceEditor: View {
             ExternalScriptField(text: $source.script, scale: scale, title: L10n.text("Script"), scrolls: true, cancel: cancel)
             HStack {
                 Button(L10n.text("Test on Files…"), action: testScript)
-                Button(L10n.text("Insert Shell Example")) { source.script = Self.shellExample }
-                    .disabled(!source.script.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                Button(L10n.text("Insert Shell Example")) {
+                    if let example { source.script = example }
+                }
+                .disabled(example == nil)
                 Button(L10n.text("Check Output…")) { showsOutputCheck = true }
             }
             .buttonStyle(PathsButtonStyle(scale: scale))
         }
     }
-
-    private static let shellExample = #"""
-    # Define a Text field with the key extension.
-    extract() {
-        local file_path="$1"
-        filetor_meta_set extension "${file_path:e}"
-    }
-
-    filetor_meta_each extract
-    """#
 
     private func testScript() {
         saveProblem = source.normalized.configurationProblem

@@ -336,6 +336,34 @@ struct FileContentMetadataTests {
         #expect(results[audio.url]?["duration"]?.value == duration?.value)
     }
 
+    @Test @MainActor func photoAndAudioShellExamplesPreserveNativeMetadata() async throws {
+        let suite = "FiletorTests.MetadataShellExample.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = MetadataSourceStore(defaults: defaults)
+        let systems = FileSystems()
+        let samples = [(mime: "image/*", name: "metadata-photo", ext: "jpg", key: "cameraModel"),
+                       (mime: "audio/*", name: "metadata-tagged", ext: "mp3", key: "artist")]
+        for sample in samples {
+            let source = try #require(store.sources.first { $0.mimeTypes == sample.mime })
+            var draft = source
+            draft.script = try #require(source.shellExample)
+            #expect(draft.script != source.script)
+            #expect(draft.shellExample == nil)
+            #expect(store.sources.first { $0.id == source.id }?.script == source.script)
+
+            let item = try await systems.item(at: fixture(sample.name, sample.ext))
+            let expected = await systems.fileMetadata(for: [item], using: source, helpers: "")
+            try #require(expected[item.url]?[sample.key] != nil)
+            draft.revision += 1
+            let actual = await systems.fileMetadata(for: [item], using: draft, helpers: "")
+            #expect(actual == expected)
+
+            draft.script = source.script + "\n# My changes"
+            #expect(draft.shellExample == nil)
+        }
+    }
+
     @Test func metadataCLIStreamReachesTheCacheBeforeTheScriptFinishes() async throws {
         let root = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }

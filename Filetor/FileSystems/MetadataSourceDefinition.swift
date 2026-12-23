@@ -105,6 +105,8 @@ nonisolated enum MetadataSourceValueType: String, CaseIterable, Codable, Identif
 }
 
 nonisolated struct MetadataSourceDefinition: Codable, Equatable, Identifiable, Sendable {
+    static let nativeMetadataScript = "filetor_cli metadata --stdin"
+
     struct Field: Codable, Equatable, Identifiable, Sendable {
         struct Choice: Codable, Equatable, Identifiable, Sendable {
             var id = UUID()
@@ -239,6 +241,31 @@ nonisolated struct MetadataSourceDefinition: Codable, Equatable, Identifiable, S
         if let schemaProblem { return schemaProblem }
         guard !script.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return L10n.text("Enter an extraction script.") }
         return nil
+    }
+
+    var shellExample: String? {
+        switch script.trimmingCharacters(in: .whitespacesAndNewlines) {
+        case "":
+            return #"""
+            # Define a Text field with the key extension.
+            extract() {
+                local file_path="$1"
+                filetor_meta_set extension "${file_path:e}"
+            }
+
+            filetor_meta_each extract
+            """#
+        case Self.nativeMetadataScript:
+            return #"""
+            setopt pipefail
+            \#(Self.nativeMetadataScript) | while IFS= read -r line; do
+                # Transform the JSON result here before returning it.
+                print -r -- "$line"
+            done
+            """#
+        default:
+            return nil
+        }
     }
 
     var exampleResponse: String? {
@@ -440,7 +467,7 @@ final class MetadataSourceStore {
             return MetadataSourceDefinition.Field(key: field.scriptKey, name: field.title, type: type, migratedColumn: field)
         }
         return MetadataSourceDefinition(id: id, name: name, mimeTypes: mime, fields: fields,
-                                        script: "filetor_cli metadata --stdin")
+                                        script: MetadataSourceDefinition.nativeMetadataScript)
     }
 
     func save(_ draft: MetadataSourceDefinition) {
