@@ -13,6 +13,40 @@ func waitForPane(_ condition: () -> Bool) async throws -> Bool {
     return true
 }
 
+@Test @MainActor func paneRestoresTheViewAndSortOfEachLocalFolder() throws {
+    let suite = "FiletorTests.FolderView.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let root = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let first = root.appending(path: "First", directoryHint: .isDirectory)
+    let second = root.appending(path: "Second", directoryHint: .isDirectory)
+    for folder in [first, second] {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+    }
+
+    let pane = PaneModel(url: first, fileSystems: FileSystems(), sortDefaults: defaults)
+    pane.viewMode = 2
+    pane.sort(by: "modified", ascending: false)
+    let firstSort = pane.currentSort
+    pane.navigate(to: second)
+    pane.viewMode = 1
+    pane.sort(by: "size", ascending: true)
+    let secondSort = pane.currentSort
+
+    pane.goBack()
+    #expect(pane.viewMode == 2)
+    #expect(pane.currentSort == firstSort)
+    #expect(defaults.string(forKey: "sortKey") == secondSort.column)
+    pane.goForward()
+    #expect(pane.viewMode == 1)
+    #expect(pane.currentSort == secondSort)
+
+    let reopened = PaneModel(url: first, fileSystems: FileSystems(), sortDefaults: defaults)
+    #expect(reopened.viewMode == 2)
+    #expect(reopened.currentSort == firstSort)
+}
+
 @Test @MainActor func paneRecognizesDedicatedAndFnNavigationKeys() throws {
     let keys: [(character: Int, dedicated: UInt16, arrow: UInt16, key: PaneNavigationKey)] = [
         (NSHomeFunctionKey, 115, 123, .home),

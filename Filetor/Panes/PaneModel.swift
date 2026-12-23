@@ -59,12 +59,49 @@ final class PaneModel: Identifiable {
         guard let enclosingFolderSelection, selection.contains(enclosingFolderSelection) else { return nil }
         return enclosingFolderSelection
     }
-    /// Kept between launches: the sort stays as the user last set it, in every pane and tab.
+    private struct FolderView: Codable {
+        let path: String
+        let mode: Int
+        let sort: SearchSort
+    }
+
+    private static let folderViewsKey = "folderViewPreferences"
+    private static let folderViewsLimit = 500
+    @ObservationIgnored private var applyingFolderView = false
+
+    /// The last sort also supplies the default for a pane that has no saved folder view.
     private var folderSort: SearchSort {
         didSet {
+            guard !applyingFolderView else { return }
             sortDefaults.set(folderSort.column, forKey: "sortKey")
             sortDefaults.set(folderSort.ascending, forKey: "sortAscending")
+            rememberFolderView()
         }
+    }
+
+    private var folderViews: [FolderView] {
+        guard let data = sortDefaults.data(forKey: Self.folderViewsKey) else { return [] }
+        return (try? JSONDecoder().decode([FolderView].self, from: data)) ?? []
+    }
+
+    private func rememberFolderView() {
+        guard !applyingFolderView, currentURL.isFileURL, isFolderLocation, fileContent == .folder else { return }
+        let path = FileReference(currentURL).path
+        var saved = folderViews.filter { $0.path != path }
+        saved.append(FolderView(path: path, mode: viewMode, sort: folderSort))
+        if let data = try? JSONEncoder().encode(Array(saved.suffix(Self.folderViewsLimit))) {
+            sortDefaults.set(data, forKey: Self.folderViewsKey)
+        }
+    }
+
+    private func applyFolderView() {
+        guard currentURL.isFileURL,
+              let saved = folderViews.last(where: { $0.path == FileReference(currentURL).path }),
+              (0...2).contains(saved.mode) else { return }
+        applyingFolderView = true
+        defer { applyingFolderView = false }
+        viewMode = saved.mode
+        folderSort = saved.sort
     }
 
     private var resultSort: SearchSort? {
@@ -493,7 +530,11 @@ final class PaneModel: Identifiable {
     }
     /// 0 = list, 1 = icons, 2 = columns.
     var viewMode = 0 {
-        didSet { if viewMode != oldValue { resetFileViewState() } }
+        didSet {
+            guard viewMode != oldValue else { return }
+            resetFileViewState()
+            rememberFolderView()
+        }
     }
     var quickFileFind: QuickFileFind?
     var browsingDirectory: URL { viewMode == 2 ? columns.directory(at: currentURL) : currentURL }
@@ -702,6 +743,7 @@ final class PaneModel: Identifiable {
         folderLocation = folders
         location = folders
         folder = FolderContents(url: url ?? FileManager.default.homeDirectoryForCurrentUser)
+        applyFolderView()
         updatePathRoot()
         load()
     }
@@ -830,6 +872,7 @@ final class PaneModel: Identifiable {
         searchError = nil
         foldersScanned = 0
         resetFileViewState()
+        applyFolderView()
     }
 
     private func updatePathRoot() {
