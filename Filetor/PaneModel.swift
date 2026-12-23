@@ -231,6 +231,14 @@ final class PaneModel: Identifiable {
         }
     }
 
+    /// The subfolders of the folder shown now. Changes only when a listing is read, which the sidebar's folder tree follows.
+    private(set) var folderList = FolderList(parent: URL(fileURLWithPath: "/"), folders: [])
+
+    private func noteFolders() {
+        guard tagFilter == nil, !showsNetwork else { return }
+        folderList = FolderList(parent: currentURL, folders: items.filter(\.expandable).map(\.url))
+    }
+
     /// Set while a folder's remembered view is put on, so it is not taken for a change made by the user.
     private var applyingFolderView = false
 
@@ -358,6 +366,7 @@ final class PaneModel: Identifiable {
                 TagStore.shared.remember(items.flatMap(\.tags))
                 lastSignature = listing.signature
                 errorMessage = nil
+                noteFolders()
             }
             startFolderSizes()
             startWatching()
@@ -383,6 +392,7 @@ final class PaneModel: Identifiable {
     func addCreated(_ url: URL) {
         guard url.deletingLastPathComponent().standardizedFileURL.path == currentURL.standardizedFileURL.path else { return }
         if !items.contains(where: { $0.url == url }) { items.append(FileItem(url: url)) }
+        noteFolders()
         selection = [url]
     }
 
@@ -535,6 +545,7 @@ final class PaneModel: Identifiable {
             TagStore.shared.remember(items.flatMap(\.tags))
             lastSignature = Self.signature(of: urls)
             errorMessage = nil
+            noteFolders()
             if keepSelection {
                 for i in items.indices {
                     if let size = knownSizes[items[i].url] {
@@ -670,6 +681,7 @@ final class PaneModel: Identifiable {
         TagStore.shared.remember(items.flatMap(\.tags))
         lastSignature = listing.signature
         errorMessage = nil
+        noteFolders()
         for i in items.indices {
             if let size = knownSizes[items[i].url] {
                 items[i].size = size

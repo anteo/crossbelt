@@ -38,6 +38,7 @@ struct SettingsSheet: View {
     @AppStorage("startDual") private var startDual = true
     @AppStorage("showSidebar") private var showSidebar = true
     @AppStorage("hiddenSidebarSections") private var hiddenSections = ""
+    @AppStorage("showFolderTree") private var showFolderTree = false
     @AppStorage("showHidden") private var showHidden = false
     @AppStorage("autoUpdate") private var autoUpdate = true
     @AppStorage("networkSearch") private var networkSearch = true
@@ -420,12 +421,16 @@ struct SettingsSheet: View {
             }
             group("Sidebar sections") {
                 let items: [(id: String, title: String)] = [
-                    ("Favorites", "Favorites"), ("Cloud", "Cloud Storage"), ("Disks", "Disks"),
+                    ("Favorites", "Favorites"), ("Folders", "Folders"), ("Cloud", "Cloud Storage"), ("Disks", "Disks"),
                     ("Network", "Network"), ("Searches", "Searches"), ("Tags", "Tags")]
                 ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                     switchRow(item.title, isOn: Binding(
-                        get: { !hiddenSections.split(separator: ",").map(String.init).contains(item.id) },
+                        get: {
+                            if item.id == "Folders" { return showFolderTree }
+                            return !hiddenSections.split(separator: ",").map(String.init).contains(item.id)
+                        },
                         set: { on in
+                            if item.id == "Folders" { showFolderTree = on; return }
                             var set = Set(hiddenSections.split(separator: ",").map(String.init))
                             if on { set.remove(item.id) } else { set.insert(item.id) }
                             hiddenSections = set.sorted().joined(separator: ",")

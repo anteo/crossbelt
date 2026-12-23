@@ -26,7 +26,10 @@ struct SidebarView: View {
         collapsedRaw = set.joined(separator: ",")
     }
 
-    @AppStorage("sidebarOrder") private var orderRaw = "Favorites,Locations,Searches,Tags"
+    @AppStorage("sidebarOrder") private var orderRaw = "Favorites,Folders,Locations,Searches,Tags"
+    /// The folder tree is off until the user turns it on (Settings > Window > Sidebar sections), so the sidebar stays as it was.
+    @AppStorage("showFolderTree") private var showFolderTree = false
+    @State private var tree = FolderTree()
     @AppStorage("hiddenSidebarSections") private var hiddenRaw = ""
     @State private var draggingSection: String?
     /// Order while dragging; a plain @State so moves animate (the saved order follows).
@@ -37,18 +40,23 @@ struct SidebarView: View {
     @State private var sidebarFrame: CGRect = .zero
 
     /// Sections that can be dragged; Locations holds Cloud, Disks and Network.
-    private static let allSections = ["Favorites", "Locations", "Searches", "Tags"]
+    private static let allSections = ["Favorites", "Folders", "Locations", "Searches", "Tags"]
     /// Entry types that can be shown or hidden (Settings > Window and the right-click menu).
     private static let hideable: [(id: String, title: String)] = [
-        ("Favorites", "Favorites"), ("Cloud", "Cloud Storage"), ("Disks", "Disks"),
+        ("Favorites", "Favorites"), ("Folders", "Folders"), ("Cloud", "Cloud Storage"), ("Disks", "Disks"),
         ("Network", "Network"), ("Searches", "Searches"), ("Tags", "Tags")]
     private var locationsVisible: Bool {
         ["Cloud", "Disks", "Network"].contains { !hiddenSections.contains($0) }
     }
 
-    private var hiddenSections: Set<String> { Set(hiddenRaw.split(separator: ",").map(String.init)) }
+    private var hiddenSections: Set<String> {
+        var set = Set(hiddenRaw.split(separator: ",").map(String.init))
+        if !showFolderTree { set.insert("Folders") }
+        return set
+    }
 
     private func setHidden(_ title: String, _ hidden: Bool) {
+        if title == "Folders" { showFolderTree = !hidden; return }
         var set = hiddenSections
         if hidden { set.insert(title) } else { set.remove(title) }
         hiddenRaw = set.sorted().joined(separator: ",")
@@ -73,7 +81,10 @@ struct SidebarView: View {
         if let liveOrder { return liveOrder }
         var out: [String] = []
         for t in orderRaw.split(separator: ",").map(String.init) where Self.allSections.contains(t) && !out.contains(t) { out.append(t) }
-        for t in Self.allSections where !out.contains(t) { out.append(t) }
+        for t in Self.allSections where !out.contains(t) {
+            // A section added later (Folders) goes below Favorites, not at the very end.
+            if t == "Folders", let i = out.firstIndex(of: "Favorites") { out.insert(t, at: i + 1) } else { out.append(t) }
+        }
         return out
     }
 
@@ -135,6 +146,11 @@ struct SidebarView: View {
 
     @ViewBuilder private func sectionView(_ title: String) -> some View {
         switch title {
+        case "Folders":
+            if !hiddenSections.contains("Folders") {
+                foldersSection
+                    .onDrop(of: [.text], delegate: sectionDelegate("Folders"))
+            }
         case "Locations":
             if locationsVisible {
                 locationsSection
@@ -156,6 +172,64 @@ struct SidebarView: View {
                     .onDrop(of: [.text, .fileURL], delegate: sectionDelegate("Favorites", urls: true))
             }
         }
+    }
+
+    /// The folder tree: the home folder and the folders below it. A click opens the folder in the active pane.
+    private var foldersSection: some View {
+        VStack(alignment: .leading, spacing: 2 * s) {
+            sectionHeader("Folders")
+            if !isCollapsed("Folders") {
+                ForEach(tree.rows()) { row in
+                    folderRow(row)
+                }
+            }
+        }
+        .onAppear {
+            tree.reveal(app.active.currentURL, showHidden: app.active.showHidden)
+            tree.setChildren(app.active.folderList)
+        }
+        .onChange(of: app.active.currentURL) { _, url in tree.reveal(url, showHidden: app.active.showHidden) }
+        .onChange(of: app.active.folderList) { _, list in tree.setChildren(list) }
+        .onChange(of: app.active.showHidden) { _, hidden in tree.reloadAll(showHidden: hidden) }
+    }
+
+    private func folderRow(_ row: FolderTree.Row) -> some View {
+        let pane = app.active
+        let on = pane.tagFilter == nil && !pane.showsNetwork && pane.currentURL.standardizedFileURL.path == row.url.path
+        return HStack(spacing: 6 * s) {
+            ZStack {
+                if row.expandable {
+                    Image(systemName: row.open ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 9 * s, weight: .semibold))
+                        .foregroundStyle(Color.primary.opacity(0.5))
+                }
+            }
+            .frame(width: 12 * s, height: 16 * s)
+            .contentShape(Rectangle())
+            .onTapGesture {
+                guard row.expandable else { return }
+                withAnimation(.easeInOut(duration: 0.15)) { tree.toggle(row.url, showHidden: pane.showHidden) }
+            }
+            .help(row.expandable ? (row.open ? "Collapse" : "Expand") : "")
+            HStack(spacing: 8 * s) {
+                Image(systemName: row.level == 0 ? "house" : "folder")
+                    .font(.system(size: 12.5 * s))
+                    .foregroundStyle(Color.filetor)
+                    .frame(width: 20 * s)
+                Text(row.url.lastPathComponent)
+                    .font(.system(size: 13 * s))
+                    .foregroundStyle(Color.primary)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+        }
+        .padding(.leading, 8 + CGFloat(row.level) * 12 * s)
+        .padding(.trailing, 8)
+        .padding(.vertical, 5 * s)
+        .background(RoundedRectangle(cornerRadius: 7).fill(on ? Color.primary.opacity(0.09) : Color.clear))
+        .contentShape(Rectangle())
+        .onTapGesture { pane.navigate(to: row.url) }
+        .help(row.url.path)
     }
 
     /// One row of the Locations section: a cloud provider, a disk or Network.
