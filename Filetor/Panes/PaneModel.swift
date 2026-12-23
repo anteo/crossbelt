@@ -170,7 +170,9 @@ final class PaneModel: Identifiable {
         showsMetadataReading = false
     }
 
-    var supportsMetadataSort: Bool { viewMode == 0 && fileDirectory?.isFileURL == true }
+    var supportsMetadataSort: Bool {
+        fileDirectory?.isFileURL == true && (viewMode == 0 || resultSort?.column.hasPrefix("metadata.") == true)
+    }
 
     private func metadataColumn(_ column: String) -> (MetadataSourceDefinition, MetadataSourceDefinition.Field)? {
         guard supportsMetadataSort else { return nil }
@@ -780,7 +782,7 @@ final class PaneModel: Identifiable {
     }
     func reloadCurrentLocation() {
         location.reload(in: self)
-        guard isFolderLocation else { return }
+        guard isFolderLocation, displayedSearch?.metadataFilters.isEmpty ?? true else { return }
         let urls = Set(visibleFiles(ordered: false).map(\.url))
         guard !urls.isEmpty else { return }
         let generation = navigationGeneration
@@ -1141,9 +1143,10 @@ final class PaneModel: Identifiable {
     /// Folder to scan by hand if Spotlight cannot index its volume.
     @ObservationIgnored private var tagScanCandidate: URL?
 
-    private func startTagQuery(keepingResults: Bool = false, saved: SavedSearch? = nil) {
+    private func startTagQuery(keepingResults: Bool = false, saved: SavedSearch? = nil, refreshMetadata: Bool = false) {
         tagTask?.cancel()
         guard let name = tagFilter else { return }
+        searchError = nil
         tagSearching = true
         let generation = navigationGeneration
         if let saved = saved ?? savedSearchID.flatMap({ SavedSearchStore.shared.item($0) }) {
@@ -1152,19 +1155,23 @@ final class PaneModel: Identifiable {
                 return
             }
             let root = URL(fileURLWithPath: query.folder.isEmpty ? "/" : query.folder, isDirectory: true)
-            let stream = fileSystems.search(query, in: root, showHidden: showHidden)
+            let stream = fileSearch(query, in: root, refreshMetadata: refreshMetadata)
             tagTask = Task { [weak self] in
                 var refreshed: [FileItem] = []
+                var failure: String?
                 for await batch in stream {
                     guard let self, !Task.isCancelled, self.navigationGeneration == generation else { return }
                     if keepingResults { refreshed.append(contentsOf: batch.items) }
                     else { self.tagResults.append(contentsOf: batch.items) }
+                    failure = batch.error
                 }
                 guard let self, !Task.isCancelled, self.navigationGeneration == generation else { return }
-                if keepingResults {
+                if keepingResults, failure == nil {
                     self.tagResults = refreshed
                     self.selectedURLs.formIntersection(refreshed.map(\.url))
+                    if refreshMetadata, !query.metadataFilters.isEmpty { self.fileMetadataRevision += 1 }
                 }
+                self.searchError = failure
                 self.tagSearching = false
                 self.selectFirstResultWhenAvailable = false
             }
@@ -1239,7 +1246,13 @@ final class PaneModel: Identifiable {
         }
     }
 
-    func restartSearch(keepingResults: Bool = false) {
+    func fileSearch(_ query: SavedSearch, in root: URL, refreshMetadata: Bool = false) -> AsyncStream<FileSearchBatch> {
+        fileSystems.search(query, in: root, showHidden: showHidden,
+                           metadata: MetadataSearch.Context(sources: metadataSources.sources, helpers: externalTools.scriptHelpers,
+                                                            refresh: refreshMetadata))
+    }
+
+    func restartSearch(keepingResults: Bool = false, refreshMetadata: Bool = false) {
         searchTask?.cancel()
         searchError = nil
         if !keepingResults {
@@ -1264,7 +1277,8 @@ final class PaneModel: Identifiable {
         let root = directory.isFileURL ? directory.standardizedFileURL : FileReference(directory).directoryURL
         searchDirectory = root
         let generation = navigationGeneration
-        let stream = fileSystems.search(currentSearch, in: root, showHidden: showHidden)
+        let query = currentSearch
+        let stream = fileSearch(query, in: root, refreshMetadata: refreshMetadata)
         searchTask = Task { [weak self] in
             var refreshed: [FileItem] = []
             var failure: String?
@@ -1279,6 +1293,7 @@ final class PaneModel: Identifiable {
             if keepingResults, failure == nil {
                 self.searchResults = refreshed
                 self.selectedURLs.formIntersection(refreshed.map(\.url))
+                if refreshMetadata, !query.metadataFilters.isEmpty { self.fileMetadataRevision += 1 }
             }
             self.searchError = failure
             self.searching = false
@@ -1328,10 +1343,10 @@ final class PaneModel: Identifiable {
 
     func reloadDisplayedContent() {
         clearFolderSizes()
-        refreshContent()
+        refreshContent(refreshMetadata: true)
     }
 
-    func refreshContent(in paths: Set<FileReference>? = nil) {
+    func refreshContent(in paths: Set<FileReference>? = nil, refreshMetadata: Bool = false) {
         guard isFolderLocation else { return }
         switch fileContent {
         case .folder:
@@ -1345,10 +1360,10 @@ final class PaneModel: Identifiable {
             let directory = fileDirectory ?? currentURL
             let root = directory.isFileURL ? directory.standardizedFileURL : directory
             if paths?.contains(where: { FileReference.relativePath(of: $0.url, under: root) != nil }) ?? true {
-                restartSearch(keepingResults: true)
+                restartSearch(keepingResults: true, refreshMetadata: refreshMetadata)
             }
         case .tags:
-            startTagQuery(keepingResults: true)
+            startTagQuery(keepingResults: true, refreshMetadata: refreshMetadata)
         }
     }
 

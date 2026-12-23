@@ -17,9 +17,10 @@ nonisolated struct FileSearchFeatures: OptionSet, Sendable {
     static let wholeMac = Self(rawValue: 1 << 8)
     static let sort = Self(rawValue: 1 << 9)
     static let savedSearches = Self(rawValue: 1 << 10)
+    static let metadata = Self(rawValue: 1 << 11)
 
     static let listing: Self = [.name, .subfolders, .kind, .extensions, .size, .modified]
-    static let indexed: Self = [.listing, .contents, .tags, .wholeMac, .sort, .savedSearches]
+    static let indexed: Self = [.listing, .contents, .tags, .wholeMac, .sort, .savedSearches, .metadata]
 }
 
 /// File groups offered in a saved search. Design and Documents are lists of extensions, the others use Spotlight types.
@@ -98,6 +99,20 @@ nonisolated struct SavedSearch: Codable, Identifiable, Hashable {
     var maxBytes: Int64?
     var usesCurrentFolder: Bool?
     var sort: SearchSort?
+    var metadataConditions: [MetadataSearchCondition]?
+
+    var metadataFilters: [MetadataSearchCondition] {
+        get { metadataConditions ?? [] }
+        set { metadataConditions = newValue.isEmpty ? nil : newValue }
+    }
+
+    var activeMetadataFilters: [MetadataSearchCondition] { metadataFilters.filter { !$0.isEmpty } }
+
+    func validMetadataFilters(features: FileSearchFeatures, sources: [MetadataSourceDefinition]) -> Bool {
+        let filters = activeMetadataFilters
+        return filters.isEmpty || (features.contains(.metadata) && !searchesWholeMac
+            && filters.allSatisfy { MetadataSearch.valid($0, sources: sources) })
+    }
 
     var selectedTags: [String] {
         get { tags ?? [tag ?? ""].filter { !$0.isEmpty } }
@@ -133,7 +148,7 @@ nonisolated struct SavedSearch: Codable, Identifiable, Hashable {
     }
     var hasFiltersBeyondName: Bool {
         matchesContents || !groups.isEmpty || !extensionList.isEmpty || days > 0 || !selectedTags.isEmpty
-            || modifiedAfter != nil || modifiedBefore != nil || minBytes != nil || maxBytes != nil
+            || modifiedAfter != nil || modifiedBefore != nil || minBytes != nil || maxBytes != nil || !activeMetadataFilters.isEmpty
     }
 
     var extensionList: [String] {
@@ -161,6 +176,7 @@ nonisolated struct SavedSearch: Codable, Identifiable, Hashable {
         if !features.contains(.contents) { query.searchContents = nil }
         if !features.contains(.tags) { query.selectedTags = [] }
         if !features.contains(.sort) { query.sort = nil }
+        query.metadataFilters = activeMetadataFilters
         return query
     }
 
@@ -212,6 +228,7 @@ nonisolated struct SavedSearch: Codable, Identifiable, Hashable {
         if let minBytes { result.append(L10n.format("Min %@", "\(ByteCountFormatter.string(fromByteCount: minBytes, countStyle: .file))")) }
         if let maxBytes { result.append(L10n.format("Max %@", "\(ByteCountFormatter.string(fromByteCount: maxBytes, countStyle: .file))")) }
         result.append(contentsOf: selectedTags.map { L10n.format("Tag: %@", "\($0)") })
+        result.append(contentsOf: metadataChips(symbolic: true))
         return result
     }
 
@@ -224,7 +241,14 @@ nonisolated struct SavedSearch: Codable, Identifiable, Hashable {
         bits.append(contentsOf: extensionList)
         if days > 0 { bits.append(days == 365 ? L10n.text("1 year") : L10n.count("%lld days", days)) }
         bits.append(contentsOf: selectedTags)
+        bits.append(contentsOf: metadataChips(symbolic: false))
         return bits.isEmpty ? L10n.text("Saved Search") : bits.joined(separator: ", ")
+    }
+
+    private func metadataChips(symbolic: Bool) -> [String] {
+        MetadataConditionGroup.group(activeMetadataFilters).map { group in
+            group.conditions.map { $0.chip(symbolic: symbolic) }.joined(separator: " · ")
+        }
     }
 }
 
@@ -279,12 +303,17 @@ extension SavedSearch {
         }
     }
 
-    @MainActor func results(showHidden: Bool) -> AsyncStream<FileSearchBatch> {
+    @MainActor func results(showHidden: Bool, metadata: MetadataSearch? = nil) -> AsyncStream<FileSearchBatch> {
         let tagNames = selectedTags.flatMap { TagStore.shared.aliases(of: $0) }
         return AsyncStream { continuation in
             let worker = Task.detached(priority: .userInitiated) {
                 defer { continuation.finish() }
                 guard !isEmpty, usesCurrentFolder != true else { return }
+                guard activeMetadataFilters.isEmpty || metadata != nil else {
+                    continuation.yield(FileSearchBatch(items: [], folders: 0,
+                                                       error: L10n.text("A metadata condition is incomplete or its field is unavailable.")))
+                    return
+                }
                 if folder.isEmpty {
                     try? await Task.sleep(for: .milliseconds(150))
                     guard !Task.isCancelled else { return }
@@ -305,7 +334,8 @@ extension SavedSearch {
                     } else {
                         indexedPaths = []
                     }
-                    scan(showHidden: showHidden, tagNames: tagNames, indexedPaths: indexedPaths, into: continuation)
+                    await scan(showHidden: showHidden, tagNames: tagNames, indexedPaths: indexedPaths,
+                               metadata: metadata, into: continuation)
                 }
             }
             continuation.onTermination = { _ in worker.cancel() }
@@ -314,8 +344,9 @@ extension SavedSearch {
 
     nonisolated private func scan(
         showHidden: Bool, tagNames: [String], indexedPaths: Set<String>,
+        metadata: MetadataSearch?,
         into continuation: AsyncStream<FileSearchBatch>.Continuation
-    ) {
+    ) async {
         let root = URL(fileURLWithPath: folder, isDirectory: true).standardizedFileURL
         let prefix = root.path == "/" ? "/" : root.path + "/"
         var options: FileManager.DirectoryEnumerationOptions = [.skipsPackageDescendants]
@@ -327,11 +358,25 @@ extension SavedSearch {
         let contentTerm = matchesContents ? textTerm : ""
         let ranksBySize = sort == SearchSort(column: "size", ascending: false)
         var batch: [FileItem] = []
+        var candidates: [FileItem] = []
         var folders = 0
         var found = 0
         let clock = ContinuousClock()
         var nextBatch = clock.now + .milliseconds(150)
-        while let url = entries.nextObject() as? URL, !Task.isCancelled {
+        func publish() {
+            guard !Task.isCancelled, clock.now >= nextBatch else { return }
+            continuation.yield(FileSearchBatch(items: ranksBySize ? [] : batch, folders: folders))
+            if !ranksBySize { batch.removeAll(keepingCapacity: true) }
+            nextBatch = clock.now + .milliseconds(150)
+        }
+        func appendMatch(_ item: FileItem) -> Bool {
+            batch.append(item)
+            found += 1
+            if ranksBySize, batch.count == Self.folderResultLimit * 2 { Self.keepLargestFiles(&batch) }
+            publish()
+            return ranksBySize || found < Self.folderResultLimit
+        }
+        while !Task.isCancelled, ranksBySize || found < Self.folderResultLimit, let url = entries.nextObject() as? URL {
             var item = FileItem(url: url)
             if item.isDirectory { folders += 1 }
             if matcher.matches(item), contentTerm.isEmpty || (!item.isDirectory && (
@@ -339,20 +384,19 @@ extension SavedSearch {
             )) {
                 let parent = url.deletingLastPathComponent().path
                 if parent.hasPrefix(prefix) { item.folder = String(parent.dropFirst(prefix.count)) }
-                batch.append(item)
-                found += 1
-                if ranksBySize {
-                    if batch.count == Self.folderResultLimit * 2 { Self.keepLargestFiles(&batch) }
-                } else if found >= Self.folderResultLimit {
-                    break
+                if let metadata {
+                    if !item.isDirectory, !item.isLink { candidates.append(item) }
+                    if candidates.count >= 32 {
+                        await metadata.scan(candidates, emit: appendMatch)
+                        candidates.removeAll(keepingCapacity: true)
+                    }
+                } else {
+                    _ = appendMatch(item)
                 }
             }
-            if clock.now >= nextBatch {
-                continuation.yield(FileSearchBatch(items: ranksBySize ? [] : batch, folders: folders))
-                if !ranksBySize { batch = [] }
-                nextBatch = clock.now + .milliseconds(150)
-            }
+            publish()
         }
+        if !Task.isCancelled, let metadata { await metadata.scan(candidates, emit: appendMatch) }
         guard !Task.isCancelled else { return }
         if ranksBySize { Self.keepLargestFiles(&batch) }
         continuation.yield(FileSearchBatch(items: batch, folders: folders))
@@ -668,8 +712,10 @@ struct SavedSearchSheet: View {
 
     private var s: CGFloat { UIScale.value(textSize) }
     private var isEditing: Bool { SavedSearchStore.shared.item(draft.id) != nil }
+    private var sources: [MetadataSourceDefinition] { app.active.metadataSources.sources }
     private var previewQuery: SavedSearch? {
-        guard var query = draft.resolved(in: app.active.searchScopeDirectory) else { return nil }
+        guard draft.validMetadataFilters(features: .indexed, sources: sources),
+              var query = draft.resolved(in: app.active.searchScopeDirectory) else { return nil }
         query.name = ""
         query.sort = nil
         return query
@@ -686,7 +732,7 @@ struct SavedSearchSheet: View {
             SearchFilterRow(draft.searchContents == true ? L10n.text("Contents contain") : L10n.text("Name contains"), scale: s) {
                 TextField("", text: $draft.nameContains).textFieldStyle(PathsTextFieldStyle(scale: s))
             }
-            SearchFilterFields(draft: $draft, s: s)
+            SearchFilterFields(draft: $draft, s: s, sources: sources)
 
             Text(draft.isEmpty ? L10n.text("Set at least one condition.") : count)
                 .font(.system(size: 12 * s)).foregroundStyle(.secondary)
@@ -698,7 +744,7 @@ struct SavedSearchSheet: View {
                     .buttonStyle(PathsButtonStyle(scale: s))
                     .keyboardShortcut(.cancelAction)
                 Button(L10n.text("Save")) {
-                    var result = draft
+                    var result = draft.using(.indexed)
                     let typed = result.name.trimmingCharacters(in: .whitespaces)
                     result.name = typed.isEmpty ? result.suggestedName : typed
                     SavedSearchStore.shared.save(result)
@@ -719,8 +765,10 @@ struct SavedSearchSheet: View {
             try? await Task.sleep(for: .milliseconds(450))
             if Task.isCancelled { return }
             var matches = 0
-            for await batch in query.results(showHidden: app.active.showHidden) {
+            let root = URL(fileURLWithPath: query.folder.isEmpty ? "/" : query.folder, isDirectory: true)
+            for await batch in app.active.fileSearch(query, in: root) {
                 if Task.isCancelled { return }
+                if let error = batch.error { count = error; return }
                 matches += batch.items.count
             }
             if Task.isCancelled { return }
@@ -800,23 +848,40 @@ private struct SearchScopeFields: View {
 }
 
 private struct SearchFilterFields: View {
-    private enum PeriodBound {
-        case from, through
+    private enum Extra: String, CaseIterable, Identifiable {
+        case extensions, modified, size, tags
 
-        var title: String { self == .from ? L10n.text("From") : L10n.text("Through") }
+        var id: Self { self }
+        var title: String {
+            switch self {
+            case .extensions: L10n.text("Extensions")
+            case .modified: L10n.text("Modified")
+            case .size: L10n.text("Size (MB)")
+            case .tags: L10n.text("Tags")
+            }
+        }
+
+        var feature: FileSearchFeatures {
+            switch self {
+            case .extensions: .extensions
+            case .modified: .modified
+            case .size: .size
+            case .tags: .tags
+            }
+        }
     }
 
     @Binding var draft: SavedSearch
     let s: CGFloat
     var features: FileSearchFeatures = .indexed
-    @State private var editingBound: PeriodBound?
-    private static let dayValues = [0, 7, 30, 365]
+    var sources: [MetadataSourceDefinition] = []
+    @State private var added = Set<Extra>()
 
     private var sortControls: some View {
         let fields: [(id: String, title: String)] = [("name", L10n.text("Name")), ("folder", L10n.text("Folder"))]
             + FileTableView.Coordinator.optionalColumns
         return SearchFilterRow(L10n.text("Sort by"), scale: s) {
-            SearchControlFlow(spacing: 8 * s) {
+            HStack(spacing: 8 * s) {
                 Picker(L10n.text("Sort by"), selection: Binding(
                     get: { draft.sort?.column ?? "" },
                     set: { column in
@@ -825,10 +890,18 @@ private struct SearchFilterFields: View {
                 )) {
                     Text(L10n.text("Pane Order")).tag("")
                     ForEach(fields, id: \.id) { field in Text(field.title).tag(field.id) }
+                    if features.contains(.metadata) {
+                        ForEach(sources) { source in
+                            Section(source.name) {
+                                ForEach(source.fields) { field in
+                                    Text(field.name).tag(source.columnID(for: field))
+                                }
+                            }
+                        }
+                    }
                 }
                 .neutralMenuStyle()
                 .labelsHidden()
-                .fixedSize()
                 if draft.sort != nil {
                     Picker(L10n.text("Sort Direction"), selection: Binding(
                         get: { draft.sort?.ascending ?? true },
@@ -876,68 +949,298 @@ private struct SearchFilterFields: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if features.contains(.kind) {
-                SearchFilterRow(L10n.text("Kind"), scale: s) {
-                    SearchControlFlow(spacing: 6) {
-                        ForEach(SearchGroup.all, id: \.key) { g in
-                            ChipToggle(title: g.title, isOn: groupBinding(g.key), scale: s)
-                        }
-                    }
-                }
-            }
-            if features.contains(.extensions) {
-                SearchFilterRow(L10n.text("Extensions"), scale: s) {
-                    TextField(L10n.text("psd, ai, svg"), text: $draft.extensions).textFieldStyle(PathsTextFieldStyle(scale: s))
-                }
-            }
-            if features.contains(.modified) {
-                SearchFilterRow(L10n.text("Modified"), scale: s) {
-                    SegmentedChoice(options: [L10n.text("Any"), L10n.text("7 days"), L10n.text("30 days"), L10n.text("1 year")],
-                                    selection: Binding(
-                                        get: { Self.dayValues.firstIndex(of: draft.days) ?? 0 },
-                                        set: { draft.days = Self.dayValues[$0] }),
-                                    scale: s)
-                }
-                SearchFilterRow(L10n.text("Period"), scale: s) {
-                    HStack(spacing: 8 * s) {
-                        periodField(.from)
-                        rangeSeparator
-                        periodField(.through)
-                    }
-                }
-            }
-            if features.contains(.size) {
-                SearchFilterRow(L10n.text("Size (MB)"), scale: s) {
-                    HStack(spacing: 8 * s) {
-                        SearchSizeField(title: L10n.text("Min"), scale: s, bytes: $draft.minBytes)
-                        rangeSeparator
-                        SearchSizeField(title: L10n.text("Max"), scale: s, bytes: $draft.maxBytes)
-                    }
-                }
-            }
-            if features.contains(.tags) {
-                SearchFilterRow(L10n.text("Tags"), scale: s) {
-                    SearchControlFlow(spacing: 6) {
-                        ForEach(tagChoices, id: \.self) { name in
-                            ChipToggle(title: name, isOn: tagBinding(name), scale: s)
-                        }
-                    }
-                }
-            }
             if features.contains(.sort) { sortControls }
+            if features.contains(.kind) { kindFilter }
+            ForEach(availableExtras.filter { added.contains($0) || hasValue($0) }) { extra in extraRow(extra) }
+            ForEach(MetadataConditionGroup.group(draft.metadataFilters)) { metadataRow($0) }
+            if !draft.activeMetadataFilters.isEmpty, !canAddMetadata {
+                Text(L10n.text("Metadata filters are available for folder searches on mounted file systems."))
+                    .foregroundStyle(.secondary)
+            }
+            if !availableExtras.isEmpty || canAddMetadata { addCondition }
         }
+    }
+
+    private var kindFilter: some View {
+        let selected = SearchGroup.all.filter { draft.groups.contains($0.key) }.map(\.title)
+        return SearchFilterRow(L10n.text("Kind"), scale: s) {
+            Menu {
+                ForEach(SearchGroup.all, id: \.key) { group in
+                    Toggle(group.title, isOn: groupBinding(group.key))
+                }
+            } label: {
+                Text(selected.isEmpty ? L10n.text("Any") : selected.joined(separator: ", ")).lineLimit(1)
+            }
+            .neutralMenuStyle()
+            .accessibilityLabel(L10n.text("Kind"))
+        }
+    }
+
+    private var availableExtras: [Extra] { Extra.allCases.filter { features.contains($0.feature) } }
+    private var canAddMetadata: Bool { features.contains(.metadata) && !draft.searchesWholeMac }
+
+    private func metadataRow(_ group: MetadataConditionGroup) -> some View {
+        let source = sources.first { $0.id == group.id.sourceID }
+        let fields = source.map { MetadataSearchField.options(in: $0).filter { $0.field.id == group.id.fieldID } } ?? []
+        return SearchFilterRow(fields.first?.field.name ?? group.conditions.first?.label ?? "", scale: s) {
+            HStack(spacing: 8 * s) {
+                Group {
+                    if let source, let field = fields.first {
+                        switch field.kind {
+                        case .text:
+                            metadataText(field, source: source, group: group)
+                        case .date:
+                            SearchDatePeriodFields(title: field.field.name, s: s,
+                                                   period: metadataPeriod(field, source: source, group: group))
+                        case .integer, .decimal:
+                            if field.field.type == .dimensions {
+                                VStack(alignment: .leading, spacing: 6 * s) {
+                                    ForEach(fields) { axis in
+                                        HStack(spacing: 8 * s) {
+                                            Text(L10n.text(axis.part == .width ? "Width (px)" : "Height (px)"))
+                                                .foregroundStyle(.secondary)
+                                                .frame(width: 102 * s, alignment: .leading)
+                                            metadataNumbers(axis, source: source, group: group)
+                                        }
+                                    }
+                                }
+                            } else {
+                                metadataNumbers(field, source: source, group: group)
+                            }
+                        }
+                    } else {
+                        Text(L10n.text("Unavailable field")).foregroundStyle(.secondary)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                removeButton { draft.metadataFilters.removeAll { $0.fieldKey == group.id } }
+            }
+        }
+    }
+
+    private func metadataText(_ field: MetadataSearchField, source: MetadataSourceDefinition,
+                              group: MetadataConditionGroup) -> some View {
+        let condition = Binding(
+            get: { draft.metadataFilters.first { $0.fieldKey == group.id } ?? field.condition(in: source) },
+            set: { updateMetadata(group.id, part: field.part, with: [$0], placeholder: field.condition(in: source)) }
+        )
+        return HStack(spacing: 8 * s) {
+            Picker(L10n.text("Comparison"), selection: condition.comparison) {
+                ForEach(field.comparisons, id: \.self) { Text($0.title).tag($0) }
+            }
+            .neutralMenuStyle()
+            .labelsHidden()
+            .fixedSize()
+            TextField(L10n.text("Value"), text: condition.text)
+                .textFieldStyle(PathsTextFieldStyle(scale: s))
+                .accessibilityLabel(field.label)
+        }
+    }
+
+    private func metadataNumbers(_ field: MetadataSearchField, source: MetadataSourceDefinition,
+                                 group: MetadataConditionGroup) -> some View {
+        let bounds = Binding(get: {
+            MetadataConditionGroup(id: group.id, conditions: draft.metadataFilters.filter { $0.fieldKey == group.id })
+                .bounds(for: field.part)
+        }, set: {
+            updateMetadata(group.id, part: field.part, with: field.conditions(in: source, bounds: $0),
+                           placeholder: field.condition(in: source))
+        })
+        let minimum = L10n.text("Min")
+        let maximum = L10n.text("Max")
+        let unit = field.numericUnit
+        return HStack(spacing: 8 * s) {
+            TextField(minimum, text: bounds.lower)
+                .accessibilityLabel(Text(L10n.format("Min %@", field.label)))
+            rangeSeparator
+            TextField(maximum, text: bounds.upper)
+                .accessibilityLabel(Text(L10n.format("Max %@", field.label)))
+            if let unit { Text(unit).foregroundStyle(.secondary) }
+        }
+        .textFieldStyle(PathsTextFieldStyle(scale: s))
+    }
+
+    private func metadataPeriod(_ field: MetadataSearchField, source: MetadataSourceDefinition,
+                                group: MetadataConditionGroup) -> Binding<SearchDatePeriod> {
+        Binding(get: {
+            let clauses = draft.metadataFilters.filter { $0.fieldKey == group.id }
+            let bounds = MetadataConditionGroup(id: group.id, conditions: clauses).bounds(for: field.part)
+            let days = clauses.first { $0.comparison == .recentDays }.flatMap { Int($0.text) } ?? 0
+            return SearchDatePeriod(days: days, from: MetadataSearchDate.date(bounds.lower),
+                                    through: MetadataSearchDate.date(bounds.upper))
+        }, set: { period in
+            let clauses = period.days > 0
+                ? [field.condition(in: source, comparison: .recentDays, value: String(period.days))]
+                : field.conditions(in: source, bounds: .init(lower: period.from.map(MetadataSearchDate.string) ?? "",
+                                                            upper: period.through.map(MetadataSearchDate.string) ?? ""))
+            updateMetadata(group.id, part: field.part, with: clauses, placeholder: field.condition(in: source))
+        })
+    }
+
+    private func updateMetadata(_ id: MetadataSearchCondition.FieldID, part: MetadataSearchCondition.Part,
+                                with replacements: [MetadataSearchCondition], placeholder: MetadataSearchCondition) {
+        var filters = draft.metadataFilters
+        let position = filters.firstIndex { $0.fieldKey == id } ?? filters.endIndex
+        filters.removeAll { $0.fieldKey == id && ($0.part == part || $0.isEmpty) }
+        let preservesOtherPart = filters.contains { $0.fieldKey == id }
+        filters.insert(contentsOf: replacements.isEmpty && !preservesOtherPart ? [placeholder] : replacements,
+                       at: position)
+        draft.metadataFilters = filters
+    }
+
+    private var addCondition: some View {
+        Menu {
+            ForEach(availableExtras) { extra in
+                Button(extra.title) { added.insert(extra) }
+                .disabled(added.contains(extra) || hasValue(extra))
+            }
+            if canAddMetadata {
+                Section(L10n.text("Metadata")) {
+                    ForEach(sources) { source in
+                        let fields = MetadataSearchField.options(in: source).filter { $0.part != .height }
+                        if !fields.isEmpty {
+                            Menu(source.name) {
+                                ForEach(fields) { field in
+                                    let condition = field.condition(in: source)
+                                    Button(field.field.name) { draft.metadataFilters.append(condition) }
+                                        .disabled(draft.metadataFilters.contains { $0.fieldKey == condition.fieldKey })
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } label: {
+            Label(L10n.text("Add Condition"), systemImage: "plus")
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+    }
+
+    private func hasValue(_ extra: Extra) -> Bool {
+        switch extra {
+        case .extensions: !draft.extensionList.isEmpty
+        case .modified: draft.days > 0 || draft.modifiedAfter != nil || draft.modifiedBefore != nil
+        case .size: draft.minBytes != nil || draft.maxBytes != nil
+        case .tags: !draft.selectedTags.isEmpty
+        }
+    }
+
+    private func extraRow(_ extra: Extra) -> some View {
+        SearchFilterRow(extra.title, scale: s) {
+            HStack(spacing: 8 * s) {
+                extraControl(extra).frame(maxWidth: .infinity, alignment: .leading)
+                removeButton { remove(extra) }
+            }
+        }
+    }
+
+    @ViewBuilder private func extraControl(_ extra: Extra) -> some View {
+        switch extra {
+        case .extensions:
+            TextField(L10n.text("psd, ai, svg"), text: $draft.extensions).textFieldStyle(PathsTextFieldStyle(scale: s))
+        case .modified:
+            SearchDatePeriodFields(title: extra.title, s: s, period: Binding(
+                get: { SearchDatePeriod(days: draft.days, from: draft.modifiedAfter,
+                                        through: draft.modifiedBefore?.addingTimeInterval(-1)) },
+                set: { period in
+                    let calendar = Calendar.current
+                    draft.days = period.days
+                    draft.modifiedAfter = period.from
+                    draft.modifiedBefore = period.through.flatMap {
+                        calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: $0))
+                    }
+                }
+            ))
+        case .size:
+            HStack(spacing: 8 * s) {
+                SearchSizeField(title: L10n.text("Min"), scale: s, bytes: $draft.minBytes)
+                rangeSeparator
+                SearchSizeField(title: L10n.text("Max"), scale: s, bytes: $draft.maxBytes)
+            }
+        case .tags:
+            SearchControlFlow(spacing: 6) {
+                ForEach(tagChoices, id: \.self) { name in ChipToggle(title: name, isOn: tagBinding(name), scale: s) }
+            }
+        }
+    }
+
+    private func remove(_ extra: Extra) {
+        added.remove(extra)
+        switch extra {
+        case .extensions: draft.extensions = ""
+        case .modified:
+            draft.days = 0
+            draft.modifiedAfter = nil
+            draft.modifiedBefore = nil
+        case .size:
+            draft.minBytes = nil
+            draft.maxBytes = nil
+        case .tags: draft.selectedTags = []
+        }
+    }
+
+    private func removeButton(_ remove: @escaping () -> Void) -> some View {
+        Button(action: remove) { Image(systemName: "minus.circle") }
+            .buttonStyle(.borderless)
+            .accessibilityLabel(L10n.text("Remove Condition"))
     }
 
     private var rangeSeparator: some View {
         Text("–").foregroundStyle(.secondary).accessibilityHidden(true)
     }
+}
 
-    private var lastDay: Date? {
-        draft.modifiedBefore?.addingTimeInterval(-1)
+private struct SearchDatePeriod {
+    var days = 0
+    var from: Date?
+    var through: Date?
+}
+
+private struct SearchDatePeriodFields: View {
+    private enum PeriodBound {
+        case from, through
+
+        var title: String { self == .from ? L10n.text("From") : L10n.text("Through") }
+    }
+
+    let title: String
+    let s: CGFloat
+    @Binding var period: SearchDatePeriod
+    @State private var showsPeriod = false
+    @State private var editingBound: PeriodBound?
+
+    var body: some View {
+        let custom = showsPeriod || period.from != nil || period.through != nil
+        HStack(spacing: 6 * s) {
+            Picker(title, selection: Binding(
+                get: { custom ? -1 : period.days },
+                set: { choice in
+                    showsPeriod = choice == -1
+                    period = SearchDatePeriod(days: showsPeriod ? 0 : choice)
+                    editingBound = nil
+                }
+            )) {
+                Text(L10n.text("Any")).tag(0)
+                Text(L10n.text("7 days")).tag(7)
+                Text(L10n.text("30 days")).tag(30)
+                Text(L10n.text("1 year")).tag(365)
+                Text(L10n.text("Period")).tag(-1)
+            }
+            .neutralMenuStyle()
+            .labelsHidden()
+            .fixedSize()
+            if custom {
+                periodField(.from)
+                Text("–").foregroundStyle(.secondary).accessibilityHidden(true)
+                periodField(.through)
+            }
+        }
     }
 
     private func periodField(_ bound: PeriodBound) -> some View {
-        let date = bound == .from ? draft.modifiedAfter : lastDay
+        let date = bound == .from ? period.from : period.through
         let formatted = date?.formatted(date: .numeric, time: .omitted)
         let shape = RoundedRectangle(cornerRadius: 7)
         return HStack(spacing: 0) {
@@ -953,7 +1256,7 @@ private struct SearchFilterFields: View {
                         Image(systemName: "calendar").foregroundStyle(.secondary)
                     }
                 }
-                .padding(.leading, 10 * s)
+                .padding(.leading, 7 * s)
                 .padding(.trailing, formatted == nil ? 10 * s : 0)
                 .padding(.vertical, 6 * s)
                 .contentShape(Rectangle())
@@ -963,7 +1266,8 @@ private struct SearchFilterFields: View {
             .accessibilityValue(Text(formatted ?? L10n.text("Any date")))
             if date != nil {
                 Button {
-                    if bound == .from { draft.modifiedAfter = nil } else { draft.modifiedBefore = nil }
+                    showsPeriod = true
+                    if bound == .from { period.from = nil } else { period.through = nil }
                     if editingBound == bound { editingBound = nil }
                 } label: {
                     Image(systemName: "xmark.circle.fill")
@@ -992,8 +1296,8 @@ private struct SearchFilterFields: View {
 
     private func dateEditor(_ bound: PeriodBound, initialDate: Date?) -> some View {
         let calendar = Calendar.current
-        let minimum = bound == .through ? draft.modifiedAfter.map { calendar.startOfDay(for: $0) } : nil
-        let maximum = bound == .from ? lastDay.map { calendar.startOfDay(for: $0) } : nil
+        let minimum = bound == .through ? period.from.map { calendar.startOfDay(for: $0) } : nil
+        let maximum = bound == .from ? period.through.map { calendar.startOfDay(for: $0) } : nil
         return SearchDateCalendar(
             title: L10n.format("%@ date", "\(bound.title)"),
             initialDate: calendar.startOfDay(for: initialDate ?? minimum ?? maximum ?? .now),
@@ -1002,14 +1306,14 @@ private struct SearchFilterFields: View {
         ) { date in
             let day = calendar.startOfDay(for: date)
             if bound == .from {
-                draft.modifiedAfter = day
+                period.from = day
             } else {
-                draft.modifiedBefore = calendar.date(byAdding: .day, value: 1, to: day)
+                period.through = day
             }
             editingBound = nil
         }
         .fixedSize()
-        .padding(10 * s)
+        .padding(7 * s)
     }
 }
 
@@ -1107,6 +1411,8 @@ struct SearchOptionsPopover: View {
     var body: some View {
         let _ = historyVersion
         let features = pane.searchFeatures
+        let sources = pane.metadataSources.sources
+        let validMetadata = draft.validMetadataFilters(features: features, sources: sources)
         let canSave = features.contains(.savedSearches)
         let suggestions = canSave ? SearchHistory.suggestions(includeAI: showsAI) : []
         VStack(alignment: .leading, spacing: 12) {
@@ -1119,13 +1425,13 @@ struct SearchOptionsPopover: View {
                     set: { draft.recursive = $0 }
                 ))
             }
-            SearchFilterFields(draft: $draft, s: scale, features: features)
+            SearchFilterFields(draft: $draft, s: scale, features: features, sources: sources)
                 .id(draft.id)
             if let firstSuggestion = suggestions.first {
                 Divider()
-                VStack(alignment: .leading, spacing: 8 * scale) {
-                    Text(firstSuggestion.isRecent ? L10n.text("Recent Searches") : L10n.text("Suggested Searches"))
-                        .font(.system(size: 12 * scale, weight: .semibold))
+                VStack(alignment: .leading, spacing: 6 * scale) {
+                    Text(L10n.text(firstSuggestion.isRecent ? "Recent Searches" : "Suggested Searches"))
+                        .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.secondary)
                     SuggestionFlow(spacing: 6 * scale) {
                         ForEach(suggestions, id: \.self) { suggestion in
@@ -1142,11 +1448,11 @@ struct SearchOptionsPopover: View {
                     close()
                     app.focusContent(of: pane)
                 }
-                .tint(Color.primary)
+                .buttonStyle(PathsButtonStyle(scale: scale))
                 Spacer()
                 if canSave {
                     Button(L10n.text("Save")) {
-                        var query = draft
+                        var query = draft.using(features)
                         query.id = UUID()
                         query.name = ""
                         if !query.searchesWholeMac {
@@ -1156,12 +1462,15 @@ struct SearchOptionsPopover: View {
                         close()
                         app.savedSearchDialog = query
                     }
+                    .buttonStyle(PathsButtonStyle(scale: scale))
                     .help(L10n.text("Create a saved search in the sidebar"))
                     .accessibilityLabel(L10n.text("Save Search to Sidebar"))
-                    .disabled(draft.isEmpty)
+                    .disabled(draft.isEmpty || !validMetadata)
                 }
                 Button(L10n.text("Apply")) { apply(draft) }
+                    .buttonStyle(PathsButtonStyle(scale: scale, prominent: true))
                     .keyboardShortcut(.defaultAction)
+                    .disabled(!validMetadata)
             }
         }
         .font(.system(size: 13 * scale))

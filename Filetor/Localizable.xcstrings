@@ -9251,6 +9251,182 @@
         }
       }
     },
+    "Add Condition" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Добавить условие"
+          }
+        }
+      }
+    },
+    "Remove Condition" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Удалить условие"
+          }
+        }
+      }
+    },
+    "Comparison" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сравнение"
+          }
+        }
+      }
+    },
+    "Contains" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Содержит"
+          }
+        }
+      }
+    },
+    "Equals" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Равно"
+          }
+        }
+      }
+    },
+    "At least" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не меньше"
+          }
+        }
+      }
+    },
+    "At most" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не больше"
+          }
+        }
+      }
+    },
+    "Width (px)" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ширина (пикс.)"
+          }
+        }
+      }
+    },
+    "Height (px)" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Высота (пикс.)"
+          }
+        }
+      }
+    },
+    "Milliseconds" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Миллисекунды"
+          }
+        }
+      }
+    },
+    "Bytes" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Байты"
+          }
+        }
+      }
+    },
+    "Unavailable field" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Поле недоступно"
+          }
+        }
+      }
+    },
+    "%@ — width (px)" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ — ширина (пикс.)"
+          }
+        }
+      }
+    },
+    "%@ — height (px)" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ — высота (пикс.)"
+          }
+        }
+      }
+    },
+    "A metadata condition is incomplete or its field is unavailable." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Условие по метаданным заполнено не полностью или его поле недоступно."
+          }
+        }
+      }
+    },
+    "Metadata filters are available for folder searches on mounted file systems." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Условия по метаданным доступны при поиске в папках на смонтированных дисках."
+          }
+        }
+      }
+    },
     "Search Options" : {
       "extractionState" : "manual",
       "localizations" : {

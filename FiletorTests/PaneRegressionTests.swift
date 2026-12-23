@@ -1123,7 +1123,7 @@ private final class PaneBackgroundRows: NSObject, NSTableViewDataSource, NSTable
     #expect(liveNames == ["first.png", "second.tiff"])
     let selectedResult = try #require(pane.selectedFiles().first)
     #expect(pane.selection == [selectedResult.url])
-    #expect(pane.displayedSearch?.scopeDescription(relativeTo: root) == "+ subfolders")
+    #expect(pane.displayedSearch?.scopeDescription(relativeTo: root) == L10n.text("+ subfolders"))
 
     pane.showSaved(query)
     let savedSearchFinished = try await waitForPane { !pane.tagSearching }
@@ -1144,7 +1144,7 @@ private final class PaneBackgroundRows: NSObject, NSTableViewDataSource, NSTable
 
     pane.filter = "first"
     #expect(pane.fileContent == .folder)
-    #expect(pane.displayedSearch?.chips == ["Name: first"])
+    #expect(pane.displayedSearch?.chips == ["\(L10n.text("Name")): first"])
     #expect(pane.displayedSearch?.scopeDescription(relativeTo: root) == nil)
     pane.searchSubfolders = true
     let clearedSearch = CommandCatalog["clearSearch"].perform(in: context)

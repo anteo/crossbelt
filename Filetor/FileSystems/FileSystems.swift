@@ -492,7 +492,8 @@ nonisolated final class FileSystems: @unchecked Sendable {
     }
 
     @MainActor
-    func search(_ query: SavedSearch, in root: URL, showHidden: Bool) -> AsyncStream<FileSearchBatch> {
+    func search(_ query: SavedSearch, in root: URL, showHidden: Bool,
+                metadata context: MetadataSearch.Context? = nil) -> AsyncStream<FileSearchBatch> {
         let features = searchFeatures(at: root)
         guard !features.isEmpty, let provider = provider(for: root) else {
             return AsyncStream { continuation in
@@ -500,7 +501,21 @@ nonisolated final class FileSystems: @unchecked Sendable {
                 continuation.finish()
             }
         }
-        return provider.search(query.using(features), at: FileReference(root), using: self, showHidden: showHidden)
+        let query = query.using(features)
+        if query.metadataFilters.isEmpty {
+            return provider.search(query, at: FileReference(root), using: self, showHidden: showHidden)
+        }
+        if features.contains(.metadata), !query.searchesWholeMac, let context,
+           let metadata = MetadataSearch(conditions: query.metadataFilters, context: context, fileSystems: self) {
+            return query.results(showHidden: showHidden, metadata: metadata)
+        }
+        let message = features.contains(.metadata) && !query.searchesWholeMac
+            ? L10n.text("A metadata condition is incomplete or its field is unavailable.")
+            : L10n.text("Metadata filters are available for folder searches on mounted file systems.")
+        return AsyncStream { continuation in
+            continuation.yield(FileSearchBatch(items: [], folders: 0, error: message))
+            continuation.finish()
+        }
     }
 
     func backingItem(for url: URL) -> URL? { registration(for: url)?.backingItem }

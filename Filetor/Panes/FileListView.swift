@@ -32,6 +32,7 @@ struct FileListView: View {
     private var filePane: some View {
         let freeSpaceURL = statusBar && pane.tagFilter == nil && !pane.searchActive && pane.fileDirectory?.isFileURL == true
             ? pane.fileDirectory : nil
+        let metadataSortRequest = pane.metadataSortRequest
         return PaneLayout(scale: scale, isActive: isActive, dual: app.dual) {
             FolderPaneHeader(
                 pane: pane, app: app, status: statusBar || pane.searchActive ? statusText : nil,
@@ -57,6 +58,9 @@ struct FileListView: View {
                 if freeSpace?.url != url || freeSpace?.text != text { freeSpace = (url, text) }
                 try? await Task.sleep(for: .seconds(10))
             }
+        }
+        .task(id: metadataSortRequest) {
+            if let metadataSortRequest { await pane.readMetadataSort(metadataSortRequest) }
         }
     }
 
@@ -108,8 +112,7 @@ struct FileListView: View {
     }
 
     private var listTable: some View {
-        let metadataSortRequest = pane.metadataSortRequest
-        return FileTableView(
+        FileTableView(
             pane: pane, app: app,
             navigationGeneration: pane.navigationGeneration,
             fileMetadataRevision: pane.fileMetadataRevision,
@@ -133,9 +136,6 @@ struct FileListView: View {
             loading: pane.loading,
             showFolder: pane.fileContent != .folder
         )
-        .task(id: metadataSortRequest) {
-            if let metadataSortRequest { await pane.readMetadataSort(metadataSortRequest) }
-        }
         .overlay {
             if pane.fileContent == .folder, let msg = pane.errorMessage {
                 ContentUnavailableView(L10n.text("Cannot open folder"), systemImage: "lock", description: Text(msg))
@@ -299,7 +299,9 @@ struct SearchSummaryBar: View {
                     } else if let query {
                         SuggestionFlow(spacing: 6) {
                             Text(L10n.text("Search Results")).fontWeight(.semibold).fixedSize()
-                            ForEach(query.chips, id: \.self) { SearchChip(text: $0, height: rowHeight) }
+                            ForEach(Array(query.chips.enumerated()), id: \.offset) { _, text in
+                                SearchChip(text: text, height: rowHeight)
+                            }
                             if let scope {
                                 Text(scope).foregroundStyle(.secondary)
                             }
@@ -323,7 +325,7 @@ struct SearchSummaryBar: View {
                 .frame(minHeight: rowHeight)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6 * scale)
-                if pane.searchActive, let error = pane.searchError {
+                if (pane.searchActive || pane.savedSearchID != nil), let error = pane.searchError {
                     Label(error, systemImage: "exclamationmark.triangle")
                         .font(.system(size: 12 * scale))
                         .foregroundStyle(.secondary)

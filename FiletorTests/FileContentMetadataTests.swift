@@ -278,6 +278,81 @@ struct FileContentMetadataTests {
         #expect(extracted.withLock { $0.isEmpty })
     }
 
+    @Test @MainActor func scrollingStoppedMetadataSearchReusesReadResultsAndSourceSkips() async throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let images = ["first.jpg", "second.jpg", "third.jpg"].map { root.appending(path: $0) }
+        for image in images { try Data().write(to: image) }
+        var source = MetadataSourceDefinition()
+        source.name = "Search scroll fixture"
+        source.extensions = "jpg"
+        source.fields = [.init(key: "camera", name: "Camera")]
+        source.script = #"""
+        read_count=0
+        read_camera() {
+            local folder="${1:h}"
+            if (( ++read_count > 2 )); then
+                for attempt in {1..100}; do
+                    [[ -f "$folder/stopped" ]] && break
+                    /bin/sleep 0.1
+                done
+            fi
+            /bin/sleep 0.25
+            print -r -- "${1:t}" >> "$folder/reads.log"
+            filetor_meta_set camera "IXUS"
+        }
+        filetor_meta_each read_camera
+        """#
+        let suite = "FiletorTests.SearchScroll.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let sources = MetadataSourceStore(defaults: defaults)
+        sources.save(source)
+        let tools = ExternalToolStore(defaults: defaults)
+        let systems = FileSystems()
+        let pane = PaneModel(url: root, fileSystems: systems, metadataSources: sources, externalTools: tools, sortDefaults: defaults)
+        let camera = try #require(MetadataSearchField.options(in: source).first)
+        let query = SavedSearch(name: "IXUS", folder: root.path, extensions: "jpg",
+                                metadataConditions: [camera.condition(in: source, comparison: .contains, value: "ixus")])
+        defer {
+            pane.stopSearch()
+            try? Data().write(to: root.appending(path: "stopped"))
+        }
+        pane.showSaved(query)
+        let started = try await waitForPane { pane.visibleFiles().count == 2 }
+        try #require(started, "Visible rows: \(pane.visibleFiles().map(\.name)), error: \(pane.searchError ?? "")")
+        #expect(pane.tagSearching)
+        pane.stopSearch()
+        #expect(!pane.tagSearching)
+        let results = pane.visibleFiles()
+        let audio = try #require(sources.sources.first { $0.mimeTypes == "audio/*" })
+        let audioID = MetadataSourceScript.cacheID(for: audio, helpers: tools.scriptHelpers)
+        for result in results + results.reversed() {
+            await pane.readFileMetadata(for: [result], using: source, helpers: tools.scriptHelpers,
+                                        priority: .visible, debounceMisses: true) { update in
+                #expect(update.fields["camera"]?.display == "IXUS")
+            }
+            await pane.readFileMetadata(for: [result], using: audio, helpers: tools.scriptHelpers,
+                                        priority: .visible, debounceMisses: true) { _ in
+                Issue.record("A skipped source should not return metadata to the caller.")
+            }
+            #expect(systems.readyFileMetadata(for: result, source: audioID)?.isEmpty == true)
+        }
+        let activity = AsyncStream<Void>.makeStream()
+        let skip = await systems.fileMetadataUpdates(for: results, using: audio, helpers: tools.scriptHelpers,
+                                                     priority: .visible, debounceMisses: true, activity: activity.continuation)
+        var updates = skip.makeAsyncIterator()
+        var starts = activity.stream.makeAsyncIterator()
+        #expect(await updates.next() == nil)
+        #expect(await starts.next() == nil)
+        let missing = FileItem(reference: FileReference(root.appending(path: "missing.jpg")), isDirectory: false)
+        _ = await systems.fileMetadata(for: [missing], using: source, helpers: tools.scriptHelpers)
+        let photoID = MetadataSourceScript.cacheID(for: source, helpers: tools.scriptHelpers)
+        #expect(systems.readyFileMetadata(for: missing, source: photoID) == nil)
+        let log = try String(contentsOf: root.appending(path: "reads.log"), encoding: .utf8)
+        #expect(log.split(separator: "\n").map(String.init).sorted() == results.map(\.name).sorted())
+    }
+
     @Test @MainActor func stoppingMetadataSortCancelsOnlyReadsWithoutOtherConsumers() async throws {
         let cache = FileMetadataCache()
         let exclusive = sampleItem("exclusive")
@@ -586,6 +661,198 @@ struct FileContentMetadataTests {
         #expect(updatedPhoto.script == "filetor_cli metadata --stdin")
         #expect(updatedPhoto.revision == photo.revision + 1)
         #expect(migrated.first { $0.id == audio.id } == audio)
+    }
+
+    @Test @MainActor func metadataSearchSharesTheColumnCacheAndRefreshesFileVersions() async throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let first = root.appending(path: "first.txt")
+        let second = root.appending(path: "second.txt")
+        try Data("match 12\n".utf8).write(to: first)
+        try Data("other 20\n".utf8).write(to: second)
+        try Data("match 20\n".utf8).write(to: root.appending(path: "excluded.jpg"))
+        let timestamp = Date(timeIntervalSince1970: 1_700_000_000)
+        try FileManager.default.setAttributes([.modificationDate: timestamp], ofItemAtPath: second.path)
+        var source = MetadataSourceDefinition()
+        source.name = "Metadata search fixture"
+        source.extensions = "txt, jpg"
+        source.fields = [.init(key: "label", name: "Label"), .init(key: "score", name: "Score", type: .integer),
+                         .init(key: "date", name: "Date", type: .date)]
+        source.script = #"""
+        extract_search_fixture() {
+            local label score
+            print -r -- "${1:t}" >> "${1:h}/reads.log"
+            IFS=' ' read -r label score < "$1"
+            filetor_meta_set label "$label"
+            filetor_meta_set score "$score"
+            filetor_meta_set date 2026-03-14
+        }
+        filetor_meta_each extract_search_fixture
+        """#
+        let fields = MetadataSearchField.options(in: source)
+        var conditions = fields.map { $0.condition(in: source) }
+        conditions[0].text = "MATCH"
+        conditions[1].comparison = .atLeast
+        conditions[1].text = "10"
+        conditions[2].text = "2026-03-14"
+        let query = SavedSearch(folder: root.path, extensions: "txt", metadataConditions: conditions)
+        let systems = FileSystems()
+        let original = try await systems.item(at: first)
+        let originalSecond = try await systems.item(at: second)
+        let warmed = await systems.fileMetadata(for: [original], using: source, helpers: "")
+        #expect(warmed[original.url]?["label"]?.display == "match")
+
+        func search(refresh: Bool = false) async -> [String] {
+            var matches: [String] = []
+            for await batch in systems.search(query, in: root, showHidden: false,
+                                              metadata: .init(sources: [source], helpers: "", refresh: refresh)) {
+                #expect(batch.error == nil)
+                matches.append(contentsOf: batch.items.map(\.name))
+            }
+            return matches
+        }
+
+        #expect(await search() == ["first.txt"])
+        #expect(await search() == ["first.txt"])
+        let log = root.appending(path: "reads.log")
+        func reads() throws -> [Substring] { try String(contentsOf: log, encoding: .utf8).split(separator: "\n") }
+        #expect(try reads() == ["first.txt", "second.txt"])
+
+        try Data("other 12\n".utf8).write(to: first)
+        try FileManager.default.setAttributes([.modificationDate: original.modified.addingTimeInterval(5)], ofItemAtPath: first.path)
+        #expect(await search().isEmpty)
+        #expect(try reads() == ["first.txt", "second.txt", "first.txt"])
+
+        try Data("match 20\n".utf8).write(to: second)
+        try FileManager.default.setAttributes([.modificationDate: originalSecond.modified], ofItemAtPath: second.path)
+        let sameVersion = try await systems.item(at: second)
+        #expect(sameVersion.modified == originalSecond.modified)
+        #expect(sameVersion.created == originalSecond.created)
+        #expect(sameVersion.size == originalSecond.size)
+        #expect(await search().isEmpty)
+        #expect(await search(refresh: true) == ["second.txt"])
+        #expect(try reads().count == 5)
+
+        let suite = "FiletorTests.LiveMetadataSearch.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = MetadataSourceStore(defaults: defaults)
+        store.save(source)
+        let tools = ExternalToolStore(defaults: defaults)
+        tools.scriptHelpers = ""
+        let pane = PaneModel(url: root, fileSystems: systems, metadataSources: store, externalTools: tools, sortDefaults: defaults)
+        try #require(try await waitForPane { !pane.isAwaitingFolder })
+        pane.applySearch(query)
+        try #require(try await waitForPane { !pane.searching })
+        #expect(pane.visibleFiles().map(\.name) == ["second.txt"])
+        let revision = pane.fileMetadataRevision
+
+        try Data("other 20\n".utf8).write(to: second)
+        try FileManager.default.setAttributes([.modificationDate: timestamp], ofItemAtPath: second.path)
+        pane.reloadCurrentLocation()
+        try #require(try await waitForPane { !pane.searching })
+        #expect(pane.visibleFiles().isEmpty)
+        #expect(pane.fileMetadataRevision == revision + 1)
+    }
+
+    @Test @MainActor func savedMetadataSearchOpensWithThePersistedFieldAndDimensions() async throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let photo = root.appending(path: "Photo.jpg")
+        try FileManager.default.copyItem(at: fixture("metadata-photo", "jpg"), to: photo)
+        let suite = "FiletorTests.SavedMetadataSearch.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let sources = MetadataSourceStore(defaults: defaults)
+        let source = try #require(sources.sources.first { $0.mimeTypes == "image/*" })
+        let width = try #require(MetadataSearchField.options(in: source).first { $0.part == .width })
+        var condition = width.condition(in: source)
+        condition.comparison = .atLeast
+        condition.text = "24"
+        let search = SavedSearch(name: "Wide photos", usesCurrentFolder: true, metadataConditions: [condition])
+        let shortcuts = ShortcutPreferences(defaults: defaults)
+        SavedSearchStore(defaults: defaults, shortcuts: shortcuts).save(search)
+        let reopened = try #require(SavedSearchStore(defaults: defaults, shortcuts: shortcuts).item(search.id))
+        #expect(reopened.metadataFilters == [condition])
+
+        let pane = PaneModel(url: root, fileSystems: FileSystems(), metadataSources: sources,
+                             externalTools: ExternalToolStore(defaults: defaults), sortDefaults: defaults)
+        pane.showSaved(reopened)
+        try #require(try await waitForPane { !pane.tagSearching })
+        #expect(pane.savedSearchID == search.id)
+        #expect(pane.visibleFiles().map(\.name) == ["Photo.jpg"])
+        #expect(pane.searchError == nil)
+    }
+
+    @Test @MainActor func metadataSearchCombinesRangesAndSortsResultsWithoutVisibleMetadataColumns() async throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fixtures = [
+            ("a.jpg", "20 30 25 2026-03-16"),
+            ("b.pdf", "12 30 20 2026-03-14"),
+            ("wrong-type.txt", "15 30 25 2026-03-15"),
+            ("too-wide.jpg", "15 41 25 2026-03-15"),
+            ("too-short.jpg", "15 30 19 2026-03-15"),
+            ("too-late.pdf", "15 30 25 2026-03-17"),
+            ("low-score.pdf", "9 30 25 2026-03-15"),
+            ("high-score.pdf", "21 30 25 2026-03-15"),
+        ]
+        for (name, data) in fixtures { try Data("\(data)\n".utf8).write(to: root.appending(path: name)) }
+
+        var source = MetadataSourceDefinition()
+        source.name = "Search range fixture"
+        source.extensions = "jpg, pdf, txt"
+        source.fields = [.init(key: "score", name: "Score", type: .integer),
+                         .init(key: "dimensions", name: "Dimensions", type: .dimensions),
+                         .init(key: "date", name: "Date", type: .date),
+                         .init(key: "unused", name: "Unused")]
+        source.script = #"""
+        extract_range_fixture() {
+            local score width height taken
+            read -r score width height taken < "$1"
+            filetor_meta_set score "$score"
+            filetor_meta_set dimensions "${width}x${height}"
+            filetor_meta_set date "$taken"
+        }
+        filetor_meta_each extract_range_fixture
+        """#
+        let fields = MetadataSearchField.options(in: source)
+        let score = try #require(fields.first { $0.field.key == "score" })
+        let date = try #require(fields.first { $0.field.key == "date" })
+        let width = try #require(fields.first { $0.part == .width })
+        let height = try #require(fields.first { $0.part == .height })
+        let unused = try #require(fields.first { $0.field.key == "unused" })
+        let clauses = score.conditions(in: source, bounds: .init(lower: "10", upper: "20"))
+            + date.conditions(in: source, bounds: .init(lower: "2026-03-14", upper: "2026-03-16"))
+            + width.conditions(in: source, bounds: .init(upper: "40"))
+            + height.conditions(in: source, bounds: .init(lower: "20"))
+        let groups = MetadataConditionGroup.group(clauses)
+        #expect(groups.count == 3)
+        let dimensions = try #require(groups.first { $0.id.fieldID == width.field.id })
+        #expect(dimensions.bounds(for: .width).upper == "40")
+        #expect(dimensions.bounds(for: .height).lower == "20")
+
+        let suite = "FiletorTests.SearchRanges.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let sources = MetadataSourceStore(defaults: defaults)
+        sources.save(source)
+        let sort = SearchSort(column: source.columnID(for: score.field), ascending: true)
+        var query = SavedSearch(folder: root.path, groups: ["images", "pdf"], sort: sort,
+                                metadataConditions: clauses + [unused.condition(in: source)])
+        #expect(query.validMetadataFilters(features: .indexed, sources: sources.sources))
+        #expect(query.using(.indexed).metadataFilters == clauses)
+        let pane = PaneModel(url: root, fileSystems: FileSystems(), metadataSources: sources,
+                             externalTools: ExternalToolStore(defaults: defaults), sortDefaults: defaults)
+        pane.viewMode = 1
+        for ascending in [true, false] {
+            query.sort?.ascending = ascending
+            pane.applySearch(query)
+            try #require(try await waitForPane { !pane.searching })
+            let request = try #require(pane.metadataSortRequest)
+            await pane.readMetadataSort(request)
+            #expect(pane.visibleFiles().map(\.name) == (ascending ? ["b.pdf", "a.jpg"] : ["a.jpg", "b.pdf"]))
+        }
     }
 
     private func cliRecords(_ output: String) throws -> [[String: Any]] {

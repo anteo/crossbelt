@@ -117,6 +117,14 @@ extension Picker {
     }
 }
 
+extension Menu {
+    func neutralMenuStyle() -> some View {
+        menuStyle(.button)
+            .buttonStyle(.bordered)
+            .tint(nil)
+    }
+}
+
 // MARK: - Accent colour and click-outside panels
 
 /// Keeps the accent choice in sync across views and persists it in preferences.
