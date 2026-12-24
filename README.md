@@ -16,6 +16,7 @@ I maintain Filetor+ as a fork of [the original Filetor by David Praznik](https:/
 - Choose list, icon or column view independently in each pane. List view shares column order and widths across panes. Use disclosure arrows to expand folders inline, or open the info panel for details and a preview.
 - Filetor+ remembers the view and sort order for each local folder. At startup it also restores the chain of open folders in column view.
 - Select files by dragging a rectangle in icon or column view. Use Page Up, Page Down, Home and End to navigate long lists and grids.
+- In icon view, use the slider or the **−** and **+** buttons below the folder path to change icon size. Filetor+ remembers this size independently of list row height.
 - The sidebar brings together Favorites, cloud storage such as iCloud Drive, Google Drive, Dropbox and OneDrive, disks with eject controls, network connections, saved searches and Finder tags. Drag sections and Location rows to reorder them. Show or hide sections in **Settings → Window** or from the sidebar’s context menu.
 - Enable **Folders** in the sidebar to browse your home folder as a tree. The tree reveals the active pane’s folder and remembers expanded branches.
 - Right-click a folder in the path bar for the same actions available in the file list. Press the space bar for Quick Look, including a view of what is inside a folder or archive.
@@ -53,7 +54,11 @@ Filetor+ restores the last chain when you reopen the tool, even after restarting
 
 ![Batch Rename preview with camera metadata and text replacement rules](docs/site-media/batch-rename.webp)
 
-Use **Add Metadata** in a rule or enable columns from **Metadata** in the file list header. Photo fields include the capture date, dimensions and camera model. Audio fields include the title, artist, album, track number and duration. A missing field leaves that rename step unapplied for the item. **Reload** (**⌥⌘R**) rereads metadata in the active pane. Filetor+ does not download SFTP or S3 files for these columns.
+In **Settings → Metadata Sources**, edit the included **Photo** and **Audio** sources or create your own source by defining fields and a script that reads them. Use **Test on Files…** to preview the values on files you choose. Photo fields include the capture date, dimensions and camera model. Audio fields include the title, artist, album, track number and duration.
+
+Enable columns from **Metadata** in the file list header and click a column heading to sort by its values. Rows fill in as metadata arrives from local files and mounted shares. For longer reads, the pane shows **Reading metadata…** below the folder path. Use **Reload** (**⌥⌘R**) to read metadata again in the active pane.
+
+In Batch Rename, use **Add Metadata** to insert a field from a built-in or custom source. A missing field leaves that rename step unapplied for the item.
 
 ### File and image tools
 
@@ -117,7 +122,8 @@ Press **⌘F** to focus the toolbar search field. Type a name to filter the acti
 
 - Turn on **By contents** to search inside files using the same text field. Filetor+ uses Spotlight for indexed contents and can also scan plain-text files in a folder search.
 - Combine the text with extensions, modification dates, sizes, multiple Finder tags or file kinds such as images, design files, PDFs, documents, video and folders. The active pane shows the results and applied filters. When searching subfolders, the **Folder** column shows where each match lives, and **Stop** ends the scan.
-- **Recent Searches** recalls named queries with their filters and scope. Use **Save** in Search Options to add a reusable search to the sidebar, or start with **+** beside **Searches** to choose a folder and build a search from scratch.
+- For folder searches on local disks and mounted shares, use **Add Condition → Metadata** to filter by a metadata field. Compare text, numbers or dates, or use **Has a Value** and **Is Empty** to filter by the presence of a value.
+- **Recent Searches** recalls queries with their filters and scope, including searches made up entirely of filters. Use **Save** in Search Options to add a reusable search to the sidebar, or start with **+** beside **Searches** to choose a folder and build a search from scratch.
 - From search or tag results, use **Show in Folder**, **Containing Folder in New Tab** or **Containing Folder in New Window**. Filetor+ selects the item once its folder loads.
 - Press **Return** to focus the results. By default, **Esc** clears the search when the text field has focus and stops a running search from the results pane. **⌘↑** exits the results and returns to the folder.
 
