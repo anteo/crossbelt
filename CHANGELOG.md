@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Bug fixes
+
+- Fix high CPU usage while idle by reusing each window's model across interface updates. This prevents unnecessary folder reads on local disks and mounted shares.
+
 ## 1.6.0
 
 ### Features

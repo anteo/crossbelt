@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 /// The model of the window that is in front. Menu commands act on it.
@@ -19,13 +20,23 @@ nonisolated struct FileWindowRequest: Codable, Hashable {
 /// Content of one window. Every window (⌘N) has its own AppModel, so windows do not mirror each other.
 struct WindowRoot: View {
     @Environment(\.openWindow) private var openWindow
-    @State private var app: AppModel
+    @StateObject private var state: WindowState
+
+    private final class WindowState: ObservableObject {
+        let app: AppModel
+
+        init(opening request: FileWindowRequest?) {
+            app = AppModel(opening: request)
+        }
+    }
 
     init(opening request: FileWindowRequest?) {
-        _app = State(initialValue: AppModel(opening: request))
+        // Create the model and start its folder reads only once for this window.
+        _state = StateObject(wrappedValue: WindowState(opening: request))
     }
 
     var body: some View {
+        let app = state.app
         ContentView(app: app)
             .tint(Color.filetor)
             .focusedSceneValue(\.appModel, app)
