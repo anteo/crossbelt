@@ -218,10 +218,14 @@ struct SidebarView: View {
             }
             Button { command.perform(in: CommandContext(app: app)) } label: {
                 HStack(spacing: 8 * s) {
-                    Image(systemName: row.depth == 0 ? "house" : "folder")
-                        .font(.system(size: 12.5 * s))
-                        .foregroundStyle(Color.filetor)
-                        .frame(width: 20 * s)
+                    if themedFolders, row.depth > 0 {
+                        glassFolderIcon(named: name)
+                    } else {
+                        Image(systemName: row.depth == 0 ? "house" : "folder")
+                            .font(.system(size: 12.5 * s))
+                            .foregroundStyle(Color.filetor)
+                            .frame(width: 20 * s)
+                    }
                     Text(name)
                         .font(.system(size: 13 * s))
                         .lineLimit(1)
@@ -237,6 +241,14 @@ struct SidebarView: View {
         .padding(.leading, 8 + CGFloat(row.depth) * 12 * s)
         .padding(.trailing, 8)
         .background(RoundedRectangle(cornerRadius: 7).fill(selected ? Color.primary.opacity(0.09) : Color.clear))
+    }
+
+    private func glassFolderIcon(named name: String) -> some View {
+        Image(nsImage: ThemedFolderIcon.image(FolderTheme(folderName: name) ?? .plain, side: 22 * s,
+                                              glyph: false, tint: FolderTint(folderColor)))
+            .resizable()
+            .interpolation(.high)
+            .frame(width: 20 * s, height: 20 * s)
     }
 
     /// One row of the Locations section: a cloud provider, a disk or Network.
@@ -583,11 +595,7 @@ struct SidebarView: View {
                 }.map { app.active.isShowingFolder($0) } ?? false)
                 HStack(spacing: 8 * s) {
                     if isFavorites, themedFolders, ["folder", "menubar.dock.rectangle", "doc", "arrow.down.circle", "house", "square.grid.2x2"].contains(p.icon) {
-                        Image(nsImage: ThemedFolderIcon.image(FolderTheme(folderName: p.name) ?? .plain, side: 22 * s, glyph: false))
-                            .resizable()
-                            .interpolation(.high)
-                            .frame(width: 20 * s, height: 20 * s)
-                            .id(folderColor)
+                        glassFolderIcon(named: p.name)
                     } else {
                         Image(systemName: p.icon)
                             .font(.system(size: 12.5 * s))
