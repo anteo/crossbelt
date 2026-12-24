@@ -167,31 +167,31 @@
 
     <section class="wrap section" id="batch-rename" aria-labelledby="batch-rename-title">
       <div class="section-intro">
-        <h2 id="batch-rename-title">Batch Rename and metadata</h2>
-        <p>Build a chain of rules, save it as a template, and review the new filenames before applying it.</p>
+        <h2 id="batch-rename-title">Metadata for columns, search, and Batch Rename</h2>
+        <p>Show camera models and capture dates in the file list, filter a photo import by camera model, and add that model to filenames with Batch Rename.</p>
       </div>
       <div class="feature-grid screenshot-grid">
+        <figure class="media">
+          <a class="screenshot-link" href="site-media/full/metadata-search.webp">
+            <img src="site-media/metadata-search.webp" alt="Filetor+ showing X-T5 search results beside the full photo import, with Camera Model and Capture Date columns" width="1440" height="988" loading="lazy">
+          </a>
+          <figcaption>Enable fields from Metadata in the file list header. On local disks and mounted shares, use Search Options → Add Condition → Metadata to filter by those fields.</figcaption>
+        </figure>
         <figure class="media">
           <a class="screenshot-link" href="site-media/full/batch-rename.webp">
             <img src="site-media/batch-rename.webp" alt="Filetor+ Batch Rename adding a camera model and replacing text, with original and proposed filenames side by side" width="1440" height="965" loading="lazy">
           </a>
-          <figcaption>Combine rules to add the camera model and lowercase the extension. The preview updates as you edit and flags conflicting filenames.</figcaption>
-        </figure>
-        <figure class="media">
-          <a class="screenshot-link" href="site-media/full/batch-rename-regex.webp">
-            <img src="site-media/batch-rename-regex.webp" alt="Batch Rename showing a regex rule that replaces the IMG_ prefix with Studio_" width="1440" height="965" loading="lazy">
-          </a>
-          <figcaption>Use a regular expression to replace <code>IMG_</code> with <code>Studio_</code> and keep the original extension.</figcaption>
+          <figcaption>Use Add Metadata to prefix the matching files with <code>X-T5_</code>. Preview the names and resolve any conflicts before renaming.</figcaption>
         </figure>
       </div>
       <div class="feature-grid">
         <article class="feature">
-          <h3>Reuse a chain of rules</h3>
-          <p>Combine replacement, regex, numbering, dates and metadata. Pick up where you left off or load a named template for the next batch.</p>
+          <h3>Define your own metadata fields</h3>
+          <p>In Settings → Metadata Sources, edit the built-in photo and audio sources or define fields and a script for your own source. Use Test on Files to see what the source reads from your files.</p>
         </article>
         <article class="feature">
-          <h3>Use metadata from photos and audio</h3>
-          <p>Show camera models, image dimensions, track titles and more as columns, or insert them into filenames with Add Metadata.</p>
+          <h3>Reuse a chain of rename rules</h3>
+          <p>Combine metadata with text replacement, regex, case changes, numbering or dates. Filetor+ remembers your last chain, and you can save it as a named template.</p>
         </article>
       </div>
     </section>
@@ -199,7 +199,7 @@
     <section class="wrap section" aria-labelledby="search-title">
       <div class="section-intro">
         <h2 id="search-title">Search, find, and select</h2>
-        <p>Search a folder and its subfolders by name, type, extension, size or modification date. Filetor+ uses metadata for these filters on SFTP and S3.</p>
+        <p>Search a folder and its subfolders by name, type, extension, size or modification date. On SFTP and S3, Filetor+ uses the file attributes available from the server.</p>
       </div>
       <div class="feature-grid screenshot-grid">
         <article class="feature">
@@ -217,11 +217,11 @@
         <article class="feature">
           <figure class="media">
             <a class="screenshot-link" href="filetor-plus-search.png">
-              <img src="site-media/search.webp" alt="Filetor+ Search Options with file type, date and size filters" width="1440" height="956" loading="lazy">
+              <img src="site-media/search.webp" alt="Filetor+ Search Options filtering for images modified in the last 30 days with Camera Model set to X-T5" width="1440" height="961" loading="lazy">
             </a>
           </figure>
           <h3>Search <kbd>⌘F</kbd></h3>
-          <p>Filter the pane with the search field or open Search Options for more criteria. To jump to a match in the current list, start typing a filename with the pane focused.</p>
+          <p>Filter the pane with the search field or open Search Options for more criteria, including <a href="#batch-rename">fields from metadata sources</a> on local disks and mounted shares. To jump to a match in the current list, start typing a filename with the pane focused.</p>
         </article>
       </div>
     </section>
