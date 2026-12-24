@@ -447,6 +447,17 @@ struct SettingsSheet: View {
                 viewOptionRow("showExtensions")
                 viewOptionRow("iconPreviews", last: true)
             }
+            group(L10n.text("Dates")) {
+                let preferences = FileViewPreferences.shared
+                let formats = FileListDateDisplay.DateFormat.allCases
+                let example = preferences.dateFormat.string(for: Date())
+                row(L10n.text("Date Format"), L10n.format("Example: %@", example), last: true) {
+                    SegmentedChoice(options: formats.map(\.title),
+                                    selection: Binding(get: { preferences.dateFormat.rawValue },
+                                                       set: { preferences.dateFormat = formats[$0] }),
+                                    scale: s)
+                }
+            }
             group(L10n.text("File names")) {
                 row(L10n.text("Shorten long names"), last: true) {
                     let preferences = FileViewPreferences.shared

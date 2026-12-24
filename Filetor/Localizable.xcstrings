@@ -4449,6 +4449,50 @@
         }
       }
     },
+    "Dates" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Даты"
+          }
+        }
+      }
+    },
+    "Abbreviated" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Краткий"
+          }
+        }
+      }
+    },
+    "Numeric" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Цифрами"
+          }
+        }
+      }
+    },
+    "Example: %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Пример: %@"
+          }
+        }
+      }
+    },
     "Date Added" : {
       "extractionState" : "manual",
       "localizations" : {

@@ -24,6 +24,7 @@ struct FileTableView: NSViewRepresentable {
     let iconSize: CGFloat
     let showExtensions: Bool
     var truncateNamesInMiddle = false
+    var dateDisplay = FileListDateDisplay()
     let previews: Bool
     let themed: Bool
     let tint: FolderTint
@@ -106,6 +107,7 @@ struct FileTableView: NSViewRepresentable {
         let c = context.coordinator
         let tintChanged = themed && tint != c.parent.tint
         let selectionColorChanged = selectionColor != c.parent.selectionColor
+        let dateDisplayChanged = dateDisplay != c.parent.dateDisplay
         let navigationChanged = navigationGeneration != c.parent.navigationGeneration
         if navigationChanged { c.resetClickTracking() }
         c.syncing = true
@@ -122,7 +124,7 @@ struct FileTableView: NSViewRepresentable {
 
         let settings = [scale, striped ? 1 : 0, compact ? 1 : 0, iconSize, showExtensions ? 1 : 0,
                         truncateNamesInMiddle ? 1 : 0, previews ? 1 : 0, themed ? 1 : 0, nameLeadingInset, pane.treeActive ? 1 : 0]
-        let settingsChanged = settings != c.lastSettings || tintChanged
+        let settingsChanged = settings != c.lastSettings || tintChanged || dateDisplayChanged
         let itemsChanged = items != c.items
         c.lastSettings = settings
         let oldItems = c.items
@@ -903,7 +905,7 @@ struct FileTableView: NSViewRepresentable {
             case "modified", "created", "lastOpened", "added":
                 let d = id.rawValue == "modified" ? item.modified : id.rawValue == "created" ? item.created
                     : id.rawValue == "added" ? item.added : item.lastOpened
-                text.stringValue = d == .distantPast ? "--" : Self.dateString(d)
+                text.stringValue = d == .distantPast ? "--" : parent.dateDisplay.string(for: d)
                 text.textColor = .secondaryLabelColor
                 pin(text, in: cell)
             default:
@@ -920,14 +922,6 @@ struct FileTableView: NSViewRepresentable {
                 text.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -PaneTableView.textTrailingInset),
                 text.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
             ])
-        }
-
-        private static func dateString(_ d: Date) -> String {
-            let cal = Calendar.current
-            let time = d.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute())
-            if cal.isDateInToday(d) { return L10n.text("Today, ") + time }
-            if cal.isDateInYesterday(d) { return L10n.text("Yesterday, ") + time }
-            return d.formatted(.dateTime.day().month(.abbreviated).year())
         }
 
         func tableViewSelectionDidChange(_ notification: Notification) {
