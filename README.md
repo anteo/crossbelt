@@ -28,6 +28,7 @@ I maintain Filetor+ as a fork of [the original Filetor by David Praznik](https:/
 - Undo and redo supported renames, moves to Trash, file and folder creation, copies and moves with **⌘Z** and **⇧⌘Z**. Undo can remove a verified new copy from a network or removable volume. If undo encounters an item it cannot process, you can retry it, skip it or stop.
 - Use **Delete Immediately…** (**⌥⌘⌫**) for volumes that cannot move files to the Trash. Filetor+ asks for confirmation.
 - **Get Info** (**⌘I**) opens Finder’s info window for the selected local items. **Open With** is available in **File** and the context menu. Share via AirDrop, Mail or Messages from the context menu, or use macOS **Services** from the app menu for supported selections.
+- In **Settings → Context Menu**, drag built-in commands and external tools into the order you want, toggle their visibility, and add or remove separators. **Reset Order** restores the default order and separators while keeping your visibility settings.
 - Copy paths, reveal items in Finder or open a folder in Terminal.
 
 ### Transfers

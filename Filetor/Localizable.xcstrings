@@ -345,6 +345,17 @@
         }
       }
     },
+    "Add Separator" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Добавить разделитель"
+          }
+        }
+      }
+    },
     "Add Tool…" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -6919,6 +6930,28 @@
         }
       }
     },
+    "Move Down" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Переместить вниз"
+          }
+        }
+      }
+    },
+    "Move Up" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Переместить вверх"
+          }
+        }
+      }
+    },
     "Move to %@" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -8701,6 +8734,17 @@
         }
       }
     },
+    "Remove Separator" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Удалить разделитель"
+          }
+        }
+      }
+    },
     "Remove this folder" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -8851,6 +8895,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Ошибка запроса (%@)."
+          }
+        }
+      }
+    },
+    "Reset Order" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сбросить порядок"
           }
         }
       }
@@ -9924,6 +9979,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Показать миниатюры"
+          }
+        }
+      }
+    },
+    "Separator" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Разделитель"
           }
         }
       }

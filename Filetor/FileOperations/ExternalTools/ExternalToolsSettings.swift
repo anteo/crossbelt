@@ -19,7 +19,10 @@ struct ExternalToolsSettings: View {
             }
         } else if let editing {
             ExternalToolEditor(tool: editing, scale: scale) { tool in
-                if let tool { store.save(tool) }
+                if var tool {
+                    tool.hiddenInContextMenu = store.item(tool.id)?.hiddenInContextMenu
+                    store.save(tool)
+                }
                 self.editing = nil
             }
             .id(editing.id)
@@ -373,13 +376,10 @@ struct ExternalToolEditor: View {
                 .neutralMenuStyle()
                 .labelsHidden()
             }
-            VStack(alignment: .leading, spacing: 6 * scale) {
-                Toggle(L10n.text("Show in Context Menu"), isOn: $tool.showsInContextMenu)
-                if !tool.kind.isTransfer {
-                    Toggle(L10n.text("Use for Edit"), isOn: $tool.useForEdit)
-                }
+            if !tool.kind.isTransfer {
+                Toggle(L10n.text("Use for Edit"), isOn: $tool.useForEdit)
+                    .padding(.leading, 100 * scale)
             }
-            .padding(.leading, 100 * scale)
             field(L10n.text("Extensions")) {
                 TextField(L10n.text("Extensions"), text: $tool.extensions, prompt: Text(verbatim: "md, txt"))
                     .textFieldStyle(PathsTextFieldStyle(scale: scale))

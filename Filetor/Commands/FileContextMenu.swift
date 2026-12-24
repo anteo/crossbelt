@@ -2,12 +2,47 @@ import AppKit
 
 enum FileContextMenu {
     static let hiddenCommandsKey = "hiddenFileContextCommands"
-    static let configurableCommands = [
-        "openWith", "quickLook", "editWithTool", "archiveProject",
-        "copyToPane", "moveToPane", "addToDropStack", "createLink", "optimize",
+    static let orderKey = "fileContextMenuOrder"
+    private static let separatorPrefix = "separator:"
+    private static let builtInOrder = [
+        "open", "openWith", "quickLook", "editWithTool", "separator:1",
+        "archiveProject", "optimize", "separator:2",
+        "rename", "copyToPane", "moveToPane", "addToDropStack", "createLink", "separator:3",
         "tags", "copyPath", "touch", "getInfo", "calculateFolderSizes",
-        "share", "revealInFinder", "terminal", "favorites", "showInFolder", "deleteNow"
+        "share", "revealInFinder", "terminal", "favorites", "showInFolder", "separator:5",
+        "trash", "deleteNow"
     ]
+    private static let requiredCommands: Set<String> = ["open", "rename", "trash"]
+    static let configurableCommands = Set(builtInOrder.filter { !isSeparator($0) }).subtracting(requiredCommands)
+
+    static func isSeparator(_ id: String) -> Bool { id.hasPrefix(separatorPrefix) }
+
+    static func newSeparatorID() -> String { separatorPrefix + UUID().uuidString }
+
+    static func defaultOrder(tools: [ExternalTool]) -> [String] {
+        var order = builtInOrder
+        let insertion = order.firstIndex(of: "archiveProject") ?? order.endIndex
+        order.insert(contentsOf: tools.map(\.commandID), at: insertion)
+        return order
+    }
+
+    static func order(from value: String, tools: [ExternalTool]) -> [String] {
+        let defaults = defaultOrder(tools: tools)
+        guard !value.isEmpty else { return defaults }
+        let commands = defaults.filter { !isSeparator($0) }
+        let known = Set(commands)
+        var seen = Set<String>()
+        var order = value.split(separator: ",").map(String.init).filter {
+            (known.contains($0) || isSeparator($0)) && seen.insert($0).inserted
+        }
+        // Insert new tools and commands before their next default neighbor. Removed separators stay removed.
+        for (index, id) in commands.enumerated().reversed() where !seen.contains(id) {
+            let next = index + 1
+            let insertion = next < commands.count ? order.firstIndex(of: commands[next]) : nil
+            order.insert(id, at: insertion ?? order.endIndex)
+        }
+        return order
+    }
 
     static func title(for id: String) -> String {
         switch id {
@@ -30,44 +65,55 @@ enum FileContextMenu {
     static func populate(_ menu: NSMenu, app: AppModel, pane: PaneModel, items: [FileItem],
                          defaults: UserDefaults = .standard) {
         let context = CommandContext(app: app, sourcePane: pane, selection: items)
-        let hidden = hiddenCommands(from: defaults.string(forKey: hiddenCommandsKey) ?? "")
-        func actions(_ ids: [String]) -> [NSMenuItem] {
-            ids.filter { !hidden.contains($0) }.compactMap { action(CommandCatalog[$0], in: context) }
-        }
-
         if items.isEmpty {
-            addGroup(actions(["newFolder", "newFile", "projectFolder"]), to: menu)
+            addGroup(actions(["newFolder", "newFile", "projectFolder"], in: context), to: menu)
             return
         }
 
+        let hidden = hiddenCommands(from: defaults.string(forKey: hiddenCommandsKey) ?? "")
         let toolStore = pane.externalTools
-        let applicationMenu = hidden.contains("openWith") ? nil
-            : openWith(in: context, systemApplications: app.openApps(for: context.urls), toolStore: toolStore)
-        addGroup(actions(["open"])
-                 + [applicationMenu].compactMap { $0 }
-                 + actions(["quickLook", "editWithTool"]), to: menu)
-        let tools = toolStore.items.filter(\.showsInContextMenu).compactMap {
-            action(CommandCatalog.externalTool($0, store: toolStore), in: context)
+        let tools = toolStore.items.filter(\.isConfigured)
+        let toolsByID = Dictionary(tools.map { ($0.commandID, $0) }, uniquingKeysWith: { first, _ in first })
+        let layout = order(from: defaults.string(forKey: orderKey) ?? "", tools: tools)
+
+        func menuItem(for id: String) -> NSMenuItem? {
+            if let tool = toolsByID[id] {
+                guard tool.showsInContextMenu else { return nil }
+                return action(CommandCatalog.externalTool(tool, store: toolStore), in: context)
+            }
+            switch id {
+            case "openWith":
+                return openWith(in: context, systemApplications: app.openApps(for: context.urls), toolStore: toolStore)
+            case "createLink":
+                return submenu(title(for: id), items: actions([
+                    "makeAliasHere", "makeAliasInOtherPane", "makeSymlinkHere", "makeSymlinkInOtherPane"
+                ], in: context))
+            case "tags":
+                guard PaneCommandRequirement.localSelection.allows(app, in: pane, items: items),
+                      PaneCommandRequirement.selection(.write).allows(app, in: pane, items: items) else { return nil }
+                return tags(in: context)
+            case "share":
+                return share(in: context)
+            case "deleteNow" where pane.fileSystems.canDeleteWithoutTrash(context.urls):
+                return nil
+            default:
+                return action(CommandCatalog[id], in: context)
+            }
         }
-        addGroup(tools + actions(["archiveProject"]), to: menu)
-        let links = hidden.contains("createLink") ? nil : submenu(L10n.text("Create Link"),
-            items: actions(["makeAliasHere", "makeAliasInOtherPane", "makeSymlinkHere", "makeSymlinkInOtherPane"]))
-        addGroup(actions(["rename", "copyToPane", "moveToPane", "addToDropStack"])
-                 + [links].compactMap { $0 }, to: menu)
 
-        addGroup(actions(["optimize"]), to: menu)
-
-        let canTag = PaneCommandRequirement.localSelection.allows(app, in: pane, items: items)
-            && PaneCommandRequirement.selection(.write).allows(app, in: pane, items: items)
-        let tagMenu = canTag && !hidden.contains("tags") ? tags(in: context) : nil
-        let shareMenu = hidden.contains("share") ? nil : share(in: context)
-        addGroup([tagMenu].compactMap { $0 }
-                 + actions(["copyPath", "touch", "getInfo", "calculateFolderSizes"])
-                 + [shareMenu].compactMap { $0 }
-                 + actions(["revealInFinder", "terminal", "favorites", "showInFolder"]), to: menu)
-        let removal = pane.fileSystems.canDeleteWithoutTrash(context.urls)
-            ? actions(["trash"]) : actions(["trash", "deleteNow"])
-        addGroup(removal, to: menu)
+        var needsSeparator = false
+        for id in layout {
+            if isSeparator(id) {
+                needsSeparator = !menu.items.isEmpty
+                continue
+            }
+            guard !hidden.contains(id), let item = menuItem(for: id) else { continue }
+            if needsSeparator {
+                menu.addItem(.separator())
+                needsSeparator = false
+            }
+            menu.addItem(item)
+        }
     }
 
     private static func actions(_ ids: [String], in context: CommandContext) -> [NSMenuItem] {

@@ -31,6 +31,10 @@
 - Long Undo and Redo operations appear in Transfers while they run.
 - Full Disk Access instructions explain how to add Filetor+ with the **+** button in macOS Privacy & Security settings.
 
+### Adapted from upstream Filetor 1.5.0
+
+- Reorder built-in commands and External Tools together in **Settings → Context Menu**. Change visibility in the same list, add or remove separators, and use **Reset Order** to restore the default layout while keeping visibility settings.
+
 ## 1.5.0
 
 ### Features

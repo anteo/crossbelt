@@ -43,7 +43,6 @@ struct SettingsSheet: View {
     @AppStorage("showSidebar") private var showSidebar = true
     @AppStorage("hiddenSidebarSections") private var hiddenSections = ""
     @AppStorage(SidebarFolderTree.visibilityKey) private var showFolderTree = false
-    @AppStorage(FileContextMenu.hiddenCommandsKey) private var hiddenContextCommands = ""
     @AppStorage("showHidden") private var showHidden = false
     @AppStorage(FilePaneDrop.moveByDefaultKey) private var moveFilesOnDrop = false
     @AppStorage("sortDownloads") private var sortDownloads = false
@@ -358,21 +357,8 @@ struct SettingsSheet: View {
         @Bindable var tb = app.toolbarModel
         @Bindable var am = app
         switch page {
-        case .shortcuts, .externalTools, .metadataSources:
+        case .shortcuts, .contextMenu, .externalTools, .metadataSources:
             EmptyView()
-        case .contextMenu:
-            group(L10n.text("Built-in Commands")) {
-                let commands = FileContextMenu.configurableCommands
-                ForEach(Array(commands.enumerated()), id: \.element) { index, id in
-                    switchRow(FileContextMenu.title(for: id), isOn: Binding(
-                        get: { !FileContextMenu.hiddenCommands(from: hiddenContextCommands).contains(id) },
-                        set: { visible in
-                            var hidden = FileContextMenu.hiddenCommands(from: hiddenContextCommands)
-                            if visible { hidden.remove(id) } else { hidden.insert(id) }
-                            hiddenContextCommands = hidden.sorted().joined(separator: ",")
-                        }), last: index == commands.count - 1)
-                }
-            }
         case .general:
             group {
                 row(L10n.text("Language"), AppLanguage.current.title) {
@@ -605,6 +591,8 @@ struct SettingsSheet: View {
                 Text(page.title).font(.system(size: 22 * s, weight: .semibold))
                 if page == .shortcuts {
                     ShortcutEditor(app: app)
+                } else if page == .contextMenu {
+                    ContextMenuSettings(store: app.active.externalTools, scale: s)
                 } else if page == .externalTools {
                     ExternalToolsSettings(toolbar: app.toolbarModel, scale: s)
                 } else if page == .metadataSources {
