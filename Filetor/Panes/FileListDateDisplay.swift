@@ -15,7 +15,7 @@ struct FileListDateDisplay: Equatable {
         func string(for date: Date) -> String {
             switch self {
             case .abbreviated: date.formatted(.dateTime.day().month(.abbreviated).year())
-            case .numeric: date.formatted(.dateTime.day().month(.twoDigits).year())
+            case .numeric: date.formatted(.dateTime.day(.twoDigits).month(.twoDigits).year())
             case .iso: Self.isoFormatter.string(from: date)
             }
         }
