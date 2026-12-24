@@ -451,10 +451,17 @@ struct SettingsSheet: View {
                 let preferences = FileViewPreferences.shared
                 let formats = FileListDateDisplay.DateFormat.allCases
                 let example = preferences.dateFormat.string(for: Date())
-                row(L10n.text("Date Format"), L10n.format("Example: %@", example), last: true) {
+                row(L10n.text("Date Format"), L10n.format("Example: %@", example)) {
                     SegmentedChoice(options: formats.map(\.title),
                                     selection: Binding(get: { preferences.dateFormat.rawValue },
                                                        set: { preferences.dateFormat = formats[$0] }),
+                                    scale: s)
+                }
+                row(L10n.text("Time Format"), last: true) {
+                    let formats = FileListDateDisplay.TimeFormat.allCases
+                    SegmentedChoice(options: formats.map(\.title),
+                                    selection: Binding(get: { preferences.timeFormat.rawValue },
+                                                       set: { preferences.timeFormat = formats[$0] }),
                                     scale: s)
                 }
             }

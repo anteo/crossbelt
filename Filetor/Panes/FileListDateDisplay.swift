@@ -20,23 +20,49 @@ struct FileListDateDisplay: Equatable {
             }
         }
 
-        private static let isoFormatter: DateFormatter = {
-            let formatter = DateFormatter()
-            formatter.locale = Locale(identifier: "en_US_POSIX")
-            formatter.calendar = Calendar(identifier: .gregorian)
-            formatter.timeZone = .autoupdatingCurrent
-            formatter.dateFormat = "yyyy-MM-dd"
-            return formatter
-        }()
+        private static let isoFormatter = FileListDateDisplay.fixedFormatter("yyyy-MM-dd")
+    }
+
+    enum TimeFormat: Int, CaseIterable {
+        case system, hours24, hours12
+
+        var title: String {
+            switch self {
+            case .system: L10n.text("System")
+            case .hours24: L10n.text("24-hour")
+            case .hours12: L10n.text("12-hour")
+            }
+        }
+
+        func string(for date: Date) -> String {
+            switch self {
+            case .system: date.formatted(date: .omitted, time: .shortened)
+            case .hours24: Self.formatter24.string(from: date)
+            case .hours12: Self.formatter12.string(from: date)
+            }
+        }
+
+        private static let formatter24 = FileListDateDisplay.fixedFormatter("HH:mm")
+        private static let formatter12 = FileListDateDisplay.fixedFormatter("h:mm a")
+    }
+
+    private static func fixedFormatter(_ pattern: String) -> DateFormatter {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.timeZone = .autoupdatingCurrent
+        formatter.dateFormat = pattern
+        return formatter
     }
 
     var dateFormat: DateFormat = .abbreviated
+    var timeFormat: TimeFormat = .system
 
     func string(for date: Date) -> String {
         let calendar = Calendar.current
         if calendar.isDateInToday(date) || calendar.isDateInYesterday(date) {
             let prefix = calendar.isDateInToday(date) ? L10n.text("Today, ") : L10n.text("Yesterday, ")
-            return prefix + date.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute())
+            return prefix + timeFormat.string(for: date)
         }
         return dateFormat.string(for: date)
     }

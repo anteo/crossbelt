@@ -25,6 +25,14 @@ final class FileViewPreferences {
         didSet { UserDefaults.standard.set(dateFormat.rawValue, forKey: "fileListDateFormat") }
     }
 
+    var timeFormat = FileListDateDisplay.TimeFormat(rawValue: UserDefaults.standard.integer(forKey: "fileListTimeFormat")) ?? .system {
+        didSet { UserDefaults.standard.set(timeFormat.rawValue, forKey: "fileListTimeFormat") }
+    }
+
+    var dateDisplay: FileListDateDisplay {
+        FileListDateDisplay(dateFormat: dateFormat, timeFormat: timeFormat)
+    }
+
     var iconPreviews = UserDefaults.standard.bool(forKey: "iconPreviews") {
         didSet { UserDefaults.standard.set(iconPreviews, forKey: "iconPreviews") }
     }
