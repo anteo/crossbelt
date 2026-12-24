@@ -196,6 +196,6 @@ Another app of mine, not part of Filetor:
 
 ## Licence
 
-MIT, see [LICENSE](LICENSE).
+The code is MIT licensed, see [LICENSE](LICENSE). The Filetor name and icon are not, see [TRADEMARK.md](TRADEMARK.md).
 
 Copyright © 2026 David Praznik
