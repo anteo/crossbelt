@@ -23,6 +23,7 @@ struct FileTableView: NSViewRepresentable {
     let compact: Bool
     let iconSize: CGFloat
     let showExtensions: Bool
+    var truncateNamesInMiddle = false
     let previews: Bool
     let themed: Bool
     let tint: FolderTint
@@ -120,7 +121,7 @@ struct FileTableView: NSViewRepresentable {
         }
 
         let settings = [scale, striped ? 1 : 0, compact ? 1 : 0, iconSize, showExtensions ? 1 : 0,
-                        previews ? 1 : 0, themed ? 1 : 0, nameLeadingInset, pane.treeActive ? 1 : 0]
+                        truncateNamesInMiddle ? 1 : 0, previews ? 1 : 0, themed ? 1 : 0, nameLeadingInset, pane.treeActive ? 1 : 0]
         let settingsChanged = settings != c.lastSettings || tintChanged
         let itemsChanged = items != c.items
         c.lastSettings = settings
@@ -791,6 +792,7 @@ struct FileTableView: NSViewRepresentable {
                     cell.toolTip = error
                 }
                 text.stringValue = item.displayName(showExtension: parent.showExtensions)
+                text.lineBreakMode = parent.truncateNamesInMiddle ? .byTruncatingMiddle : .byTruncatingTail
                 // In the plain list, folders open in place: a small arrow in front of the icon, one step in per level.
                 let indentation = CGFloat(parent.pane.level(of: item.url)) * 18 * s
                 if parent.pane.treeActive {

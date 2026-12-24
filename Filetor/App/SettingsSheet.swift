@@ -447,6 +447,15 @@ struct SettingsSheet: View {
                 viewOptionRow("showExtensions")
                 viewOptionRow("iconPreviews", last: true)
             }
+            group(L10n.text("File names")) {
+                row(L10n.text("Shorten long names"), last: true) {
+                    let preferences = FileViewPreferences.shared
+                    SegmentedChoice(options: [L10n.text("At the end"), L10n.text("In the middle")],
+                                    selection: Binding(get: { preferences.truncateNamesInMiddle ? 1 : 0 },
+                                                       set: { preferences.truncateNamesInMiddle = $0 == 1 }),
+                                    scale: s)
+                }
+            }
         case .window:
             group {
                 switchRow(L10n.text("Show item count and free space"), isOn: $statusBar)

@@ -4405,6 +4405,50 @@
         }
       }
     },
+    "File names" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Имена файлов"
+          }
+        }
+      }
+    },
+    "Shorten long names" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сокращать длинные имена"
+          }
+        }
+      }
+    },
+    "At the end" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "В конце"
+          }
+        }
+      }
+    },
+    "In the middle" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Посередине"
+          }
+        }
+      }
+    },
     "Date Added" : {
       "extractionState" : "manual",
       "localizations" : {

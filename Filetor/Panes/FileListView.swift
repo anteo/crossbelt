@@ -130,6 +130,7 @@ struct FileListView: View {
             compact: false,
             iconSize: CGFloat(min(listIconSize, 40)),
             showExtensions: viewPreferences.showExtensions,
+            truncateNamesInMiddle: viewPreferences.truncateNamesInMiddle,
             previews: viewPreferences.iconPreviews,
             themed: themedFolders,
             tint: FolderTint(folderColor),

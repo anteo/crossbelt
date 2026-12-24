@@ -17,6 +17,10 @@ final class FileViewPreferences {
         didSet { UserDefaults.standard.set(showExtensions, forKey: "showExtensions") }
     }
 
+    var truncateNamesInMiddle = UserDefaults.standard.bool(forKey: "truncateNamesInMiddle") {
+        didSet { UserDefaults.standard.set(truncateNamesInMiddle, forKey: "truncateNamesInMiddle") }
+    }
+
     var iconPreviews = UserDefaults.standard.bool(forKey: "iconPreviews") {
         didSet { UserDefaults.standard.set(iconPreviews, forKey: "iconPreviews") }
     }
