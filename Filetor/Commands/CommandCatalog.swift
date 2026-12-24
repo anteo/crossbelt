@@ -525,6 +525,11 @@ struct AppCommand: Identifiable {
                 c.pane.navigate(to: url.deletingLastPathComponent(), selecting: url)
             }
         }),
+        .init(id: "newFolderWithSelection", title: L10n.text("New Folder with Selection…"), section: .files,
+              inPalette: false, inShortcuts: false,
+              isEnabled: { $0.app.groupingDirectory(for: $0.items) != nil }, run: {
+            $0.app.newFolder(containing: $0.items, in: $0.pane)
+        }),
         .init(id: "openInNewTab", title: L10n.text("Open in New Tab"), section: .navigation, inPalette: false, inShortcuts: false,
               isEnabled: { c in c.targetURL.map { c.pane.fileSystems.allows(.list, at: $0) } == true }, run: { c in
             if let url = c.targetURL, let group = c.app.groups.first(where: { $0.current === c.pane }) {

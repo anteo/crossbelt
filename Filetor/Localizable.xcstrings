@@ -7293,6 +7293,28 @@
         }
       }
     },
+    "New Folder with Selection" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Новая папка из выделенного"
+          }
+        }
+      }
+    },
+    "New Folder with Selection…" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Новая папка из выделенного…"
+          }
+        }
+      }
+    },
     "New Folder" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -11040,6 +11062,17 @@
         }
       }
     },
+    "The folder contains files and was left in place." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Папка содержит файлы и оставлена на месте."
+          }
+        }
+      }
+    },
     "The folder is unavailable on the server." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -12873,6 +12906,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Формат даты должен давать непустой текст."
+          }
+        }
+      }
+    },
+    "The selected items could not be moved into the new folder." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не удалось переместить выделенные объекты в новую папку."
           }
         }
       }

@@ -799,6 +799,55 @@ final class AppModel {
         }
     }
 
+    func groupingDirectory(for items: [FileItem]) -> URL? {
+        guard let directory = items.first?.url.deletingLastPathComponent(),
+              fileSystems.nativeURL(at: directory) != nil,
+              fileSystems.allows(.createDirectory, at: directory),
+              items.allSatisfy({ item in
+                  fileSystems.nativeURL(at: item.url) != nil &&
+                      FileReference(directory).sameLocation(as: item.url.deletingLastPathComponent())
+              }),
+              fileSystems.allowsTransfer(items.map(\.url), to: nil, move: true) else { return nil }
+        return directory
+    }
+
+    func newFolder(containing items: [FileItem], in pane: PaneModel) {
+        guard let directory = groupingDirectory(for: items) else { return }
+        let urls = Set(items.map(\.url))
+        let generation = pane.navigationGeneration
+        let title = L10n.text("New Folder with Selection")
+        Task { [weak pane] in
+            do {
+                let folder = try await fileSystems.create(in: directory, folder: true)
+                let creation = Self.createdSteps(folder, emptyFolderOnly: true)
+                let sources = urls.sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+                guard fileSystems.allowsTransfer(sources, to: folder.url, move: true) else {
+                    pushUndo(title, retryOnFailure: true, work: creation)
+                    refresh(in: [FileReference(directory)])
+                    alert = L10n.text("The selected items could not be moved into the new folder.")
+                    return
+                }
+                transfers.start(items: sources.map { (src: $0, dstDir: folder.url) }, move: true,
+                                registerUndo: { [weak self, weak pane] records in
+                    guard let self else { return }
+                    self.pushUndo(title, retryOnFailure: true,
+                                  work: FileUndoWork(actions: creation.actions + Self.transferUndoWork(records).actions))
+                    guard records.count == sources.count, let pane, self.active === pane,
+                          pane.navigationGeneration == generation, pane.selection.isSubset(of: urls),
+                          let currentDirectory = pane.fileWriteDirectory,
+                          FileReference(directory).sameLocation(as: currentDirectory) else { return }
+                    if !pane.filter.isEmpty, !folder.url.lastPathComponent.localizedCaseInsensitiveContains(pane.filter) {
+                        pane.filter = ""
+                    }
+                    pane.addCreated(folder.url)
+                    self.beginRename([folder.url], in: pane)
+                })
+            } catch {
+                alert = error.localizedDescription
+            }
+        }
+    }
+
     func cancelNewFolder() {
         guard newFolderRequest != nil else { return }
         newFolderRequest = nil
@@ -974,7 +1023,8 @@ final class AppModel {
         return result as URL?
     }
 
-    nonisolated private static func createdSteps(_ item: FileMutationItem, trash: @escaping (URL) throws -> URL? = AppModel.trashWithResult) -> FileUndoWork {
+    nonisolated private static func createdSteps(_ item: FileMutationItem, emptyFolderOnly: Bool = false,
+                                                 trash: @escaping (URL) throws -> URL? = AppModel.trashWithResult) -> FileUndoWork {
         let url = item.url
         var identity = item.identity
         var trashed: URL?
@@ -983,20 +1033,24 @@ final class AppModel {
         let undo: () -> String? = {
             do {
                 try FileObjectIdentity.require(identity, at: url, message: unverifiedItem)
-                do {
-                    trashed = try trash(url)
-                    identity = trashed.flatMap { FileObjectIdentity(at: $0) }
-                } catch let error as CocoaError where error.code == .featureUnsupported && url.hasDirectoryPath {
-                    try FileObjectIdentity.require(identity, at: url, message: unverifiedItem)
-                    if url.path.withCString({ rmdir($0) }) != 0 {
-                        let code = errno
-                        if code == ENOTEMPTY || code == EEXIST {
-                            return L10n.text("This volume has no Trash. The folder contains files and was left in place.")
-                        }
-                        throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+                if !emptyFolderOnly {
+                    do {
+                        trashed = try trash(url)
+                        identity = trashed.flatMap { FileObjectIdentity(at: $0) }
+                        return nil
+                    } catch let error as CocoaError where error.code == .featureUnsupported && url.hasDirectoryPath {
+                        try FileObjectIdentity.require(identity, at: url, message: unverifiedItem)
                     }
-                    removedEmptyFolder = true
                 }
+                if url.path.withCString({ rmdir($0) }) != 0 {
+                    let code = errno
+                    if code == ENOTEMPTY || code == EEXIST {
+                        return L10n.text(emptyFolderOnly ? "The folder contains files and was left in place."
+                                                       : "This volume has no Trash. The folder contains files and was left in place.")
+                    }
+                    throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+                }
+                removedEmptyFolder = true
                 return nil
             } catch { return error.localizedDescription }
         }

@@ -143,6 +143,7 @@ final class TransferManager {
 
     func start(items: [(src: URL, dstDir: URL)], move: Bool, conflict: ConflictChoice? = nil, batch: UUID? = nil,
                reviewedCopies: [URL: ReviewedFileCopy] = [:],
+               registerUndo: (([TransferRecord]) -> Void)? = nil,
                selectResults: (([URL]) -> Void)? = nil) {
         guard !items.isEmpty else { return }
         let verb = move ? L10n.text("Moving") : L10n.text("Copying")
@@ -241,7 +242,11 @@ final class TransferManager {
             if move { affected.formUnion(pairs.map { FileReference($0.src.deletingLastPathComponent()) }) }
             job.selectResults?(last.files.compactMap(\.destination))
             self?.onFinished?(affected)
-            if !engine.records.isEmpty || batch != nil { self?.onCompleted?(move, engine.records, batch) }
+            if let registerUndo {
+                registerUndo(engine.records)
+            } else if !engine.records.isEmpty || batch != nil {
+                self?.onCompleted?(move, engine.records, batch)
+            }
             if !job.failedFiles.isEmpty {
                 self?.unacknowledgedFailures.insert(job.id)
             }

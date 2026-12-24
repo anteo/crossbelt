@@ -29,6 +29,7 @@ I maintain Filetor+ as a fork of [the original Filetor by David Praznik](https:/
 - Use **Delete Immediately…** (**⌥⌘⌫**) for volumes that cannot move files to the Trash. Filetor+ asks for confirmation.
 - **Get Info** (**⌘I**) opens Finder’s info window for the selected local items. **Open With** is available in **File** and the context menu. Share via AirDrop, Mail or Messages from the context menu, or use macOS **Services** from the app menu for supported selections.
 - In **Settings → Context Menu**, reorder commands and external tools, toggle their visibility, and add separators. Create your own submenus or expand **Create Link** to edit it. Move items between groups by dragging them or using their three-dot menu. **Reset Order** restores the default order, separators and submenu contents while keeping visibility settings.
+- **New Folder with Selection…** moves selected items from one local folder into a new folder.
 - Copy paths, reveal items in Finder or open a folder in Terminal.
 
 ### Transfers

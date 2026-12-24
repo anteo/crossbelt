@@ -17,7 +17,7 @@ struct FileContextMenuLayout: Codable, Equatable {
     private static let rootOrder = [
         "open", "openWith", "quickLook", "editWithTool", "separator:1",
         "archiveProject", "optimize", "separator:2",
-        "rename", "copyToPane", "moveToPane", "addToDropStack", createLink, "separator:3",
+        "rename", "newFolderWithSelection", "copyToPane", "moveToPane", "addToDropStack", createLink, "separator:3",
         "tags", "copyPath", "touch", "getInfo", "calculateFolderSizes",
         "share", "revealInFinder", "terminal", "favorites", "showInFolder", "separator:5",
         "trash", "deleteNow"
