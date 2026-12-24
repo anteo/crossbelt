@@ -2,58 +2,17 @@ import AppKit
 
 enum FileContextMenu {
     static let hiddenCommandsKey = "hiddenFileContextCommands"
-    static let orderKey = "fileContextMenuOrder"
-    private static let separatorPrefix = "separator:"
-    private static let builtInOrder = [
-        "open", "openWith", "quickLook", "editWithTool", "separator:1",
-        "archiveProject", "optimize", "separator:2",
-        "rename", "copyToPane", "moveToPane", "addToDropStack", "createLink", "separator:3",
-        "tags", "copyPath", "touch", "getInfo", "calculateFolderSizes",
-        "share", "revealInFinder", "terminal", "favorites", "showInFolder", "separator:5",
-        "trash", "deleteNow"
-    ]
-    private static let requiredCommands: Set<String> = ["open", "rename", "trash"]
-    static let configurableCommands = Set(builtInOrder.filter { !isSeparator($0) }).subtracting(requiredCommands)
-
-    static func isSeparator(_ id: String) -> Bool { id.hasPrefix(separatorPrefix) }
-
-    static func newSeparatorID() -> String { separatorPrefix + UUID().uuidString }
-
-    static func defaultOrder(tools: [ExternalTool]) -> [String] {
-        var order = builtInOrder
-        let insertion = order.firstIndex(of: "archiveProject") ?? order.endIndex
-        order.insert(contentsOf: tools.map(\.commandID), at: insertion)
-        return order
-    }
-
-    static func order(from value: String, tools: [ExternalTool]) -> [String] {
-        let defaults = defaultOrder(tools: tools)
-        guard !value.isEmpty else { return defaults }
-        let commands = defaults.filter { !isSeparator($0) }
-        let known = Set(commands)
-        var seen = Set<String>()
-        var order = value.split(separator: ",").map(String.init).filter {
-            (known.contains($0) || isSeparator($0)) && seen.insert($0).inserted
-        }
-        // Insert new tools and commands before their next default neighbor. Removed separators stay removed.
-        for (index, id) in commands.enumerated().reversed() where !seen.contains(id) {
-            let next = index + 1
-            let insertion = next < commands.count ? order.firstIndex(of: commands[next]) : nil
-            order.insert(id, at: insertion ?? order.endIndex)
-        }
-        return order
-    }
 
     static func title(for id: String) -> String {
         switch id {
-        case "createLink": L10n.text("Create Link")
+        case FileContextMenuLayout.createLink: L10n.text("Create Link")
         case "tags": L10n.text("Tags")
         default: CommandCatalog[id].title
         }
     }
 
     static func hiddenCommands(from value: String) -> Set<String> {
-        Set(value.split(separator: ",").map(String.init)).intersection(configurableCommands)
+        Set(value.split(separator: ",").map(String.init)).intersection(FileContextMenuLayout.configurableCommands)
     }
 
     static func make(app: AppModel, pane: PaneModel, items: [FileItem], defaults: UserDefaults = .standard) -> NSMenu {
@@ -74,9 +33,14 @@ enum FileContextMenu {
         let toolStore = pane.externalTools
         let tools = toolStore.items.filter(\.isConfigured)
         let toolsByID = Dictionary(tools.map { ($0.commandID, $0) }, uniquingKeysWith: { first, _ in first })
-        let layout = order(from: defaults.string(forKey: orderKey) ?? "", tools: tools)
+        let layout = FileContextMenuLayout.load(defaults.string(forKey: FileContextMenuLayout.orderKey) ?? "", tools: tools)
+        let trashGroupVisible = layout.group(containing: "trash").map {
+            !hidden.contains($0) && layout.groups[$0]?.hidden != true
+        } ?? true
+        let showsTrash = !hidden.contains("trash") && trashGroupVisible
 
         func menuItem(for id: String) -> NSMenuItem? {
+            guard !hidden.contains(id) else { return nil }
             if let tool = toolsByID[id] {
                 guard tool.showsInContextMenu else { return nil }
                 return action(CommandCatalog.externalTool(tool, store: toolStore), in: context)
@@ -84,36 +48,46 @@ enum FileContextMenu {
             switch id {
             case "openWith":
                 return openWith(in: context, systemApplications: app.openApps(for: context.urls), toolStore: toolStore)
-            case "createLink":
-                return submenu(title(for: id), items: actions([
-                    "makeAliasHere", "makeAliasInOtherPane", "makeSymlinkHere", "makeSymlinkInOtherPane"
-                ], in: context))
             case "tags":
                 guard PaneCommandRequirement.localSelection.allows(app, in: pane, items: items),
                       PaneCommandRequirement.selection(.write).allows(app, in: pane, items: items) else { return nil }
                 return tags(in: context)
             case "share":
                 return share(in: context)
-            case "deleteNow" where pane.fileSystems.canDeleteWithoutTrash(context.urls):
+            case "deleteNow" where showsTrash && pane.fileSystems.canDeleteWithoutTrash(context.urls):
                 return nil
             default:
                 return action(CommandCatalog[id], in: context)
             }
         }
 
+        let entries = menuItems(layout.root) { id in
+            guard !hidden.contains(id) else { return nil }
+            if let group = layout.groups[id] {
+                guard group.hidden != true else { return nil }
+                return submenu(group.title ?? title(for: id), items: menuItems(group.items, item: menuItem))
+            }
+            return menuItem(for: id)
+        }
+        for entry in entries { menu.addItem(entry) }
+    }
+
+    private static func menuItems(_ ids: [String], item: (String) -> NSMenuItem?) -> [NSMenuItem] {
+        var items: [NSMenuItem] = []
         var needsSeparator = false
-        for id in layout {
-            if isSeparator(id) {
-                needsSeparator = !menu.items.isEmpty
+        for id in ids {
+            if FileContextMenuLayout.isSeparator(id) {
+                needsSeparator = !items.isEmpty
                 continue
             }
-            guard !hidden.contains(id), let item = menuItem(for: id) else { continue }
+            guard let entry = item(id) else { continue }
             if needsSeparator {
-                menu.addItem(.separator())
+                items.append(.separator())
                 needsSeparator = false
             }
-            menu.addItem(item)
+            items.append(entry)
         }
+        return items
     }
 
     private static func actions(_ ids: [String], in context: CommandContext) -> [NSMenuItem] {

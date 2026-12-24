@@ -10,6 +10,7 @@
 - Add fields from metadata sources as file list columns. Sort by a metadata column as values arrive, and stop reading from the status line below the folder path. Metadata columns and sorting are available for local folders and mounted shares.
 - Add metadata conditions in **Search Options** for text, numbers, dates and whether a field has a value. Filter and sort results on local disks and mounted shares, and save the conditions with the search.
 - In **Batch Rename**, insert values from configured metadata sources, including custom fields. Existing templates using photo or audio metadata are linked to the included sources.
+- Create submenus in **Settings → Context Menu** and move commands, External Tools and separators between them and the main menu. The built-in **Create Link** submenu can be edited in the same list.
 
 ### Improvements
 

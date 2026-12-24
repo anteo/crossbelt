@@ -345,6 +345,17 @@
         }
       }
     },
+    "Actions" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Действия"
+          }
+        }
+      }
+    },
     "Add Separator" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -352,6 +363,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Добавить разделитель"
+          }
+        }
+      }
+    },
+    "Add Submenu…" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Добавить подменю…"
           }
         }
       }
@@ -4812,6 +4834,17 @@
         }
       }
     },
+    "Drop items here" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Перетащите сюда команды"
+          }
+        }
+      }
+    },
     "Drop Stack" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -6996,6 +7029,28 @@
         }
       }
     },
+    "Move to Submenu" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Переместить в подменю"
+          }
+        }
+      }
+    },
+    "Move to Top Level" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Переместить на верхний уровень"
+          }
+        }
+      }
+    },
     "Move to Trash" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -7223,6 +7278,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Новый файл"
+          }
+        }
+      }
+    },
+    "New Submenu" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Новое подменю"
           }
         }
       }
@@ -8745,6 +8811,17 @@
         }
       }
     },
+    "Remove Submenu" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Удалить подменю"
+          }
+        }
+      }
+    },
     "Remove this folder" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -8763,6 +8840,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Удалить это правило"
+          }
+        }
+      }
+    },
+    "Rename Submenu" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Переименовать подменю"
+          }
+        }
+      }
+    },
+    "Rename Submenu…" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Переименовать подменю…"
           }
         }
       }

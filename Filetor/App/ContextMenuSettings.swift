@@ -1,40 +1,71 @@
-import CoreTransferable
 import SwiftUI
-import UniformTypeIdentifiers
 
 struct ContextMenuSettings: View {
+    private static let dragSpace = "contextMenuSettings"
+
+    private enum DropTarget: Hashable {
+        case viewport
+        case row(String, group: String?)
+        case emptyGroup(String)
+    }
+
+    private struct DropFrames: PreferenceKey {
+        static let defaultValue: [DropTarget: CGRect] = [:]
+
+        static func reduce(value: inout [DropTarget: CGRect], nextValue: () -> [DropTarget: CGRect]) {
+            value.merge(nextValue(), uniquingKeysWith: { _, latest in latest })
+        }
+    }
+
+    private struct DragPreview {
+        let title: String
+        let location: CGPoint
+        let target: DropTarget?
+    }
+
     let store: ExternalToolStore
     let scale: CGFloat
-    @AppStorage(FileContextMenu.orderKey) private var savedOrder = ""
+    @AppStorage(FileContextMenuLayout.orderKey) private var savedOrder = ""
     @AppStorage(FileContextMenu.hiddenCommandsKey) private var hiddenCommands = ""
-    @State private var dropTarget: String?
+    @GestureState private var dragPreview: DragPreview?
+    @State private var dropFrames: [DropTarget: CGRect] = [:]
+    @State private var expandedGroups: Set<String> = []
+    @State private var showGroupEditor = false
+    @State private var editingGroup: String?
+    @State private var groupName = ""
 
     private var tools: [ExternalTool] { store.items.filter(\.isConfigured) }
-    private var order: [String] { FileContextMenu.order(from: savedOrder, tools: tools) }
+    private var layout: FileContextMenuLayout { FileContextMenuLayout.load(savedOrder, tools: tools) }
 
     var body: some View {
-        let order = self.order
+        let layout = self.layout
         let toolsByID = Dictionary(tools.map { ($0.commandID, $0) }, uniquingKeysWith: { first, _ in first })
         ScrollViewReader { scroll in
             VStack(alignment: .leading, spacing: 10 * scale) {
                 HStack {
                     Button(L10n.text("Add Separator")) {
-                        saveOrder([FileContextMenu.newSeparatorID()] + order)
+                        addSeparator(in: nil)
                         scroll.scrollTo("contextMenuRows", anchor: .top)
                     }
                     .buttonStyle(PathsButtonStyle(scale: scale))
-                    Spacer()
-                    Button(L10n.text("Reset Order")) { savedOrder = "" }
+                    Button(L10n.text("Add Submenu…")) { editGroup(nil, title: "") }
                         .buttonStyle(PathsButtonStyle(scale: scale))
-                        .disabled(savedOrder.isEmpty)
+                    Spacer()
+                    Button(L10n.text("Reset Order")) {
+                        savedOrder = ""
+                        expandedGroups.removeAll()
+                    }
+                    .buttonStyle(PathsButtonStyle(scale: scale))
+                    .disabled(savedOrder.isEmpty)
                 }
                 SettingsPageScrollView {
                     VStack(spacing: 0) {
-                        ForEach(Array(order.enumerated()), id: \.element) { index, id in
-                            let previous = index > 0 ? order[index - 1] : nil
-                            let next = index + 1 < order.count ? order[index + 1] : nil
-                            menuRow(id, tool: toolsByID[id], previous: previous, next: next)
-                            if next != nil { Divider().padding(.horizontal, 14) }
+                        ForEach(layout.root, id: \.self) { id in
+                            menuRow(id, in: nil, layout: layout, tool: toolsByID[id])
+                            if let group = layout.groups[id], expandedGroups.contains(id) {
+                                groupRows(id, items: group.items, layout: layout, toolsByID: toolsByID)
+                            }
+                            if id != layout.root.last { Divider().padding(.horizontal, 14) }
                         }
                     }
                     .id("contextMenuRows")
@@ -43,76 +74,210 @@ struct ContextMenuSettings: View {
                             .allowsHitTesting(false)
                     }
                 }
+                .background { dropFrame(for: .viewport) }
+            }
+            .overlay {
+                if let dragPreview {
+                    Text(dragPreview.title)
+                        .lineLimit(1)
+                        .padding(.horizontal, 12 * scale)
+                        .padding(.vertical, 6 * scale)
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6))
+                        .shadow(radius: 3)
+                        .position(x: dragPreview.location.x, y: dragPreview.location.y + 22 * scale)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+            .coordinateSpace(name: Self.dragSpace)
+            .onPreferenceChange(DropFrames.self) { [frames = $dropFrames] in frames.wrappedValue = $0 }
+            .sheet(isPresented: $showGroupEditor) {
+                let title = groupName.trimmingCharacters(in: .whitespacesAndNewlines)
+                FiletorDialog(title: L10n.text(editingGroup == nil ? "New Submenu" : "Rename Submenu"),
+                              confirmTitle: L10n.text(editingGroup == nil ? "Create" : "Rename"),
+                              canConfirm: !title.isEmpty, confirm: {
+                    if saveGroup(title) { scroll.scrollTo("contextMenuRows", anchor: .top) }
+                }) {
+                    FiletorDialogTextField(title: L10n.text("Name"), text: $groupName)
+                }
+                .environment(\.closePanel, PanelCloser(action: { showGroupEditor = false }))
             }
         }
     }
 
-    private func menuRow(_ id: String, tool: ExternalTool?, previous: String?, next: String?) -> some View {
-        let separator = FileContextMenu.isSeparator(id)
-        let title = separator ? L10n.text("Separator") : (tool?.name ?? FileContextMenu.title(for: id))
-        return HStack(spacing: 12) {
-            HStack(spacing: 8) {
-                Image(systemName: "line.3.horizontal")
-                    .foregroundStyle(.secondary)
-                    .accessibilityHidden(true)
-                Text(title)
-                    .foregroundStyle(separator ? Color.secondary : Color.primary)
-                    .lineLimit(1)
-                if let tool {
-                    Image(systemName: tool.kind.symbol)
+    private func groupRows(_ group: String, items: [String], layout: FileContextMenuLayout,
+                           toolsByID: [String: ExternalTool]) -> some View {
+        VStack(spacing: 0) {
+            if items.isEmpty {
+                dropArea(.emptyGroup(group)) {
+                    Text(L10n.text("Drop items here"))
                         .foregroundStyle(.secondary)
-                        .help(tool.kind.title)
-                        .accessibilityLabel(tool.kind.title)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 9 * scale)
                 }
-                Spacer(minLength: 0)
+            } else {
+                ForEach(items, id: \.self) { id in
+                    menuRow(id, in: group, layout: layout, tool: toolsByID[id])
+                    if id != items.last { Divider().padding(.horizontal, 14) }
+                }
             }
-            .contentShape(Rectangle())
-            .draggable(ContextMenuRowDrag(id: id))
-            .help(L10n.text("Drag to reorder"))
-            .accessibilityElement(children: .combine)
-            .accessibilityActions {
-                if let previous { Button(L10n.text("Move Up")) { _ = move(id, onto: previous) } }
-                if let next { Button(L10n.text("Move Down")) { _ = move(id, onto: next) } }
-            }
+        }
+        .padding(.leading, 24 * scale)
+        .padding(.trailing, 8)
+        .padding(.bottom, 4)
+    }
 
-            if separator {
-                Button {
-                    saveOrder(order.filter { $0 != id })
-                } label: {
-                    Image(systemName: "xmark")
+    private func menuRow(_ id: String, in group: String?, layout: FileContextMenuLayout, tool: ExternalTool?) -> some View {
+        let separator = FileContextMenuLayout.isSeparator(id)
+        let title = separator ? L10n.text("Separator")
+            : (layout.groups[id]?.title ?? tool?.name ?? FileContextMenu.title(for: id))
+        let siblings = layout[group: group]
+        let index = siblings.firstIndex(of: id)
+        return dropArea(.row(id, group: group)) {
+            HStack(spacing: 12) {
+                HStack(spacing: 8) {
+                    Image(systemName: "line.3.horizontal")
                         .foregroundStyle(.secondary)
-                        .frame(width: 24 * scale, height: 20 * scale)
-                        .contentShape(Rectangle())
+                        .accessibilityHidden(true)
+                    if let tool {
+                        Image(systemName: tool.kind.symbol)
+                            .foregroundStyle(.secondary)
+                            .help(tool.kind.title)
+                            .accessibilityLabel(tool.kind.title)
+                    }
+                    Text(title)
+                        .foregroundStyle(separator ? Color.secondary : Color.primary)
+                        .lineLimit(1)
+                    if layout.groups[id] == nil { Spacer(minLength: 0) }
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(L10n.text("Remove Separator"))
-                .help(L10n.text("Remove Separator"))
-            } else if let tool {
-                Toggle(title, isOn: toolVisibility(tool.id))
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                    .help(L10n.text("Show in Context Menu"))
-            } else if FileContextMenu.configurableCommands.contains(id) {
-                Toggle(title, isOn: commandVisibility(id))
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                    .help(L10n.text("Show in Context Menu"))
+                .contentShape(Rectangle())
+                .gesture(dragGesture(for: id, title: title))
+                .help(L10n.text("Drag to reorder"))
+                .accessibilityElement(children: .combine)
+                .accessibilityActions {
+                    if let index, index > 0 {
+                        Button(L10n.text("Move Up")) { _ = move(id, in: group, onto: siblings[index - 1]) }
+                    }
+                    if let index, index + 1 < siblings.count {
+                        Button(L10n.text("Move Down")) { _ = move(id, in: group, onto: siblings[index + 1]) }
+                    }
+                }
+
+                if layout.groups[id] != nil {
+                    Button {
+                        if expandedGroups.contains(id) { expandedGroups.remove(id) }
+                        else { expandedGroups.insert(id) }
+                    } label: {
+                        Image(systemName: expandedGroups.contains(id) ? "chevron.down" : "chevron.right")
+                            .frame(width: 14 * scale)
+                    }
+                    .buttonStyle(.plain)
+                    .help(title)
+                    .accessibilityLabel(L10n.format(expandedGroups.contains(id) ? "Collapse %@" : "Expand %@", title))
+
+                    Spacer(minLength: 0)
+                }
+                if let tool {
+                    visibilityToggle(title, binding: toolVisibility(tool.id))
+                } else if layout.groups[id]?.title != nil {
+                    visibilityToggle(title, binding: groupVisibility(id))
+                } else if FileContextMenuLayout.configurableCommands.contains(id) {
+                    visibilityToggle(title, binding: commandVisibility(id))
+                }
+                rowActions(id, in: group, layout: layout)
             }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 9 * scale)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 9 * scale)
-        .background(dropTarget == id ? Color.filetor.opacity(0.12) : Color.clear)
-        .contentShape(Rectangle())
-        .dropDestination(for: ContextMenuRowDrag.self) { rows, _ in
-            guard let source = rows.first else { return false }
-            return move(source.id, onto: id)
-        } isTargeted: { targeted in
-            if targeted {
-                dropTarget = id
-            } else if dropTarget == id {
-                dropTarget = nil
+    }
+
+    @ViewBuilder
+    private func rowActions(_ id: String, in group: String?, layout: FileContextMenuLayout) -> some View {
+        let submenu = layout.groups[id]
+        let separator = FileContextMenuLayout.isSeparator(id)
+        let destinations = layout.canMoveIntoGroup(id) ? layout.root.filter { layout.groups[$0] != nil && $0 != group } : []
+        if submenu != nil || separator || !destinations.isEmpty || group != nil {
+            Menu {
+                if let submenu {
+                    Button(L10n.text("Add Separator")) { addSeparator(in: id) }
+                    if let name = submenu.title {
+                        Button(L10n.text("Rename Submenu…")) { editGroup(id, title: name) }
+                        Button(L10n.text("Remove Submenu")) {
+                            var updated = self.layout
+                            updated.removeGroup(id)
+                            save(updated)
+                            expandedGroups.remove(id)
+                        }
+                    }
+                } else {
+                    if !destinations.isEmpty {
+                        Menu(L10n.text("Move to Submenu")) {
+                            ForEach(destinations, id: \.self) { destination in
+                                Button(layout.groups[destination]?.title ?? FileContextMenu.title(for: destination)) {
+                                    _ = move(id, in: destination, onto: nil)
+                                }
+                            }
+                        }
+                    }
+                    if let group {
+                        Button(L10n.text("Move to Top Level")) { _ = move(id, in: nil, onto: group) }
+                    }
+                    if separator {
+                        Button(L10n.text("Remove Separator"), role: .destructive) {
+                            var updated = self.layout
+                            updated[group: group].removeAll { $0 == id }
+                            save(updated)
+                        }
+                    }
+                }
+            } label: {
+                Image(systemName: "ellipsis.circle")
             }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .accessibilityLabel(L10n.text("Actions"))
         }
+    }
+
+    private func visibilityToggle(_ title: String, binding: Binding<Bool>) -> some View {
+        Toggle(title, isOn: binding)
+            .labelsHidden()
+            .toggleStyle(.switch)
+            .help(L10n.text("Show in Context Menu"))
+    }
+
+    private func dropArea<Content: View>(_ target: DropTarget, @ViewBuilder content: () -> Content) -> some View {
+        content()
+            .background(dragPreview?.target == target ? Color.filetor.opacity(0.12) : Color.clear)
+            .background { dropFrame(for: target) }
+    }
+
+    private func dropFrame(for target: DropTarget) -> some View {
+        GeometryReader { geometry in
+            Color.clear.preference(key: DropFrames.self, value: [target: geometry.frame(in: .named(Self.dragSpace))])
+        }
+        .allowsHitTesting(false)
+    }
+
+    private func dropTarget(at point: CGPoint) -> DropTarget? {
+        guard dropFrames[.viewport]?.contains(point) == true else { return nil }
+        return dropFrames.first { $0.key != .viewport && $0.value.contains(point) }?.key
+    }
+
+    private func dragGesture(for id: String, title: String) -> some Gesture {
+        DragGesture(minimumDistance: 5, coordinateSpace: .named(Self.dragSpace))
+            .updating($dragPreview) { value, preview, _ in
+                preview = DragPreview(title: title, location: value.location, target: dropTarget(at: value.location))
+            }
+            .onEnded { value in
+                switch dropTarget(at: value.location) {
+                case .row(let target, let group): _ = move(id, in: group, onto: target)
+                case .emptyGroup(let group): _ = move(id, in: group, onto: nil)
+                default: break
+                }
+            }
     }
 
     private func commandVisibility(_ id: String) -> Binding<Bool> {
@@ -135,26 +300,58 @@ struct ContextMenuSettings: View {
         }
     }
 
-    private func move(_ id: String, onto target: String) -> Bool {
-        var order = self.order
-        guard let source = order.firstIndex(of: id), let destination = order.firstIndex(of: target) else { return false }
-        guard source != destination else { return true }
-        order.remove(at: source)
-        order.insert(id, at: destination)
-        withAnimation(.easeInOut(duration: 0.18)) { saveOrder(order) }
+    private func groupVisibility(_ id: String) -> Binding<Bool> {
+        Binding {
+            layout.groups[id]?.hidden != true
+        } set: { visible in
+            var updated = layout
+            guard updated.groups[id] != nil else { return }
+            updated.groups[id]?.hidden = visible ? nil : true
+            save(updated)
+        }
+    }
+
+    private func move(_ id: String, in group: String?, onto target: String?) -> Bool {
+        var updated = layout
+        guard updated.move(id, into: group, onto: target) else { return false }
+        withAnimation(.easeInOut(duration: 0.18)) {
+            save(updated)
+            if let group { expandedGroups.insert(group) }
+        }
         return true
     }
 
-    private func saveOrder(_ order: [String]) {
-        savedOrder = order == FileContextMenu.defaultOrder(tools: tools) ? "" : order.joined(separator: ",")
+    private func addSeparator(in group: String?) {
+        var updated = layout
+        updated[group: group].insert(FileContextMenuLayout.newSeparatorID(), at: 0)
+        save(updated)
+        if let group { expandedGroups.insert(group) }
     }
-}
 
-private nonisolated struct ContextMenuRowDrag: Codable, Transferable {
-    let id: String
+    private func editGroup(_ id: String?, title: String) {
+        editingGroup = id
+        groupName = title
+        showGroupEditor = true
+    }
 
-    static var transferRepresentation: some TransferRepresentation {
-        CodableRepresentation(contentType: UTType(exportedAs: "com.anteo.filetor.context-menu-row", conformingTo: .data))
-            .visibility(.ownProcess)
+    /// Returns whether a new group was inserted at the top.
+    private func saveGroup(_ title: String) -> Bool {
+        var updated = layout
+        if let editingGroup {
+            updated.groups[editingGroup]?.title = title
+        } else {
+            expandedGroups.insert(updated.addGroup(title: title))
+        }
+        save(updated)
+        showGroupEditor = false
+        return editingGroup == nil
+    }
+
+    private func save(_ layout: FileContextMenuLayout) {
+        if layout == FileContextMenuLayout.standard(tools: tools) {
+            savedOrder = ""
+        } else if let data = try? JSONEncoder().encode(layout) {
+            savedOrder = String(decoding: data, as: UTF8.self)
+        }
     }
 }
