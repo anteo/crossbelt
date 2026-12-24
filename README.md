@@ -14,11 +14,13 @@ I maintain Filetor+ as a fork of [the original Filetor by David Praznik](https:/
 
 - Browse two folders side by side, swap the panes or switch to one pane. Drag tabs to reorder them and hover to reveal their close buttons. Open folders and tabs are restored at startup.
 - Choose list, icon or column view independently in each pane. List view shares column order and widths across panes. Use disclosure arrows to expand folders inline, or open the info panel for details and a preview.
+- Filetor+ remembers the view and sort order for each local folder. At startup it also restores the chain of open folders in column view.
 - Select files by dragging a rectangle in icon or column view. Use Page Up, Page Down, Home and End to navigate long lists and grids.
 - The sidebar brings together Favorites, cloud storage such as iCloud Drive, Google Drive, Dropbox and OneDrive, disks with eject controls, network connections, saved searches and Finder tags. Drag sections and Location rows to reorder them. Show or hide sections in **Settings → Window** or from the sidebar’s context menu.
+- Enable **Folders** in the sidebar to browse your home folder as a tree. The tree reveals the active pane’s folder and remembers expanded branches.
 - Right-click a folder in the path bar for the same actions available in the file list. Press the space bar for Quick Look, including a view of what is inside a folder or archive.
 - In **View**, toggle hidden files, file extensions and icon previews, keep folders on top, or calculate all folder sizes. Use **Calculate Folder Sizes** to run it on selected folders, including supported remote folders.
-- In **Settings → Appearance**, choose Finder or Glass folder icons. Glass adds symbols to common folders such as Documents, Downloads, Pictures, Designs, Code, Public and Applications, with multicolour or single-colour styles.
+- In **Settings → Appearance**, choose Finder or Glass folder icons. Glass adds symbols to common folders such as Documents, Downloads, Pictures, Designs, Code, Public and Applications, with multicolour or single-colour styles. Glass icons also appear in the sidebar’s **Folders** tree.
 
 ### Moving and managing files
 
@@ -28,10 +30,9 @@ I maintain Filetor+ as a fork of [the original Filetor by David Praznik](https:/
 - Undo and redo supported renames, moves to Trash, file and folder creation, copies and moves with **⌘Z** and **⇧⌘Z**. Undo can remove a verified new copy from a network or removable volume. If undo encounters an item it cannot process, you can retry it, skip it or stop.
 - Use **Delete Immediately…** (**⌥⌘⌫**) for volumes that cannot move files to the Trash. Filetor+ asks for confirmation.
 - **Get Info** (**⌘I**) opens Finder’s info window for the selected local items. **Open With** is available in **File** and the context menu. Share via AirDrop, Mail or Messages from the context menu, or use macOS **Services** from the app menu for supported selections.
-- In **Settings → Context Menu**, reorder commands and external tools, toggle their visibility, and add separators. Create your own submenus or expand **Create Link** to edit it. Move items between groups by dragging them or using their three-dot menu. **Reset Order** restores the default order, separators and submenu contents while keeping visibility settings.
-- **New Folder with Selection…** moves selected items from one local folder into a new folder.
+- In **Settings → Context Menu**, reorder built-in commands and External Tools in the same list and set their visibility. Add separators and submenus, or expand **Create Link** to edit its contents. Drag items between groups or use their three-dot menu. **Reset Order** restores the default layout and keeps visibility choices for commands and tools.
+- **New Folder with Selection…** moves selected items from one local folder into a new folder with progress. Undo moves the items back and removes the new folder if it is empty.
 - **Show Package Contents** opens an app or package as a folder.
-- From search or tag results, open an item's containing folder in the current pane, a new tab or a new window with the item selected.
 - Copy paths, reveal items in Finder or open a folder in Terminal.
 
 ### Transfers
@@ -61,7 +62,7 @@ Use **Add Metadata** in a rule or enable columns from **Metadata** in the file l
 
 ### External Tools
 
-Open **Settings → External Tools** and click **Add Tool…**. Choose **Open in Application** to send selected files to an app, or **Run Script** to run a shell script. Available tools appear directly in the file context menu and in the **Actions** palette. You can assign each tool a shortcut in **Settings → Shortcuts**.
+Open **Settings → External Tools** and click **Add Tool…**. Choose **Open in Application** to send files to an app, **Run Script** to run a shell script, or **Copy to Folder** or **Move to Folder** to use a preset destination. Available tools appear in the **Actions** palette. Use **Settings → Context Menu** to choose which tools appear in the file menu and where they go. Assign each tool a shortcut in **Settings → Shortcuts**.
 
 ![External Tools settings with editable image and archive presets](docs/filetor-plus-external-tools.png)
 
@@ -117,6 +118,7 @@ Press **⌘F** to focus the toolbar search field. Type a name to filter the acti
 - Turn on **By contents** to search inside files using the same text field. Filetor+ uses Spotlight for indexed contents and can also scan plain-text files in a folder search.
 - Combine the text with extensions, modification dates, sizes, multiple Finder tags or file kinds such as images, design files, PDFs, documents, video and folders. The active pane shows the results and applied filters. When searching subfolders, the **Folder** column shows where each match lives, and **Stop** ends the scan.
 - **Recent Searches** recalls named queries with their filters and scope. Use **Save** in Search Options to add a reusable search to the sidebar, or start with **+** beside **Searches** to choose a folder and build a search from scratch.
+- From search or tag results, use **Show in Folder**, **Containing Folder in New Tab** or **Containing Folder in New Window**. Filetor+ selects the item once its folder loads.
 - Press **Return** to focus the results. By default, **Esc** clears the search when the text field has focus and stops a running search from the results pane. **⌘↑** exits the results and returns to the folder.
 
 ### Quick Select
@@ -152,7 +154,7 @@ Use **Locations → Connections → +** to create a connection. Save it with a n
 
 Open **Settings → Shortcuts** to edit shortcuts. **⌥⌘K** opens a quick reference with an **Edit Shortcuts…** button. In the editor, search by action or shortcut, then click a combination to replace it. Click an empty spot in the shortcut column or choose **Add Shortcut…** from the row menu to add another. Editable actions support up to three combinations. The editor flags conflicts and lets you restore defaults.
 
-Assign shortcuts to individual Favorites, recent folders, saved searches and tags. Actions such as **Focus Left Pane** and **Focus Right Pane** can also have their own bindings.
+Assign shortcuts to individual Favorites, recent folders, saved searches, tags and settings pages. Actions such as **Focus Left Pane** and **Focus Right Pane** can also have their own bindings. To use **Return** to open items, remove it from **Rename…** and assign it to **Open**. You can also assign **Delete** without modifiers to **Move to Trash** in file panes.
 
 ![Shortcuts editor with multiple bindings for navigation actions](docs/filetor-plus-shortcuts.png)
 
@@ -168,10 +170,10 @@ Open **View → Customize Toolbar…** or use **Settings → Window**. Click but
 
 - **General** controls launch at login, startup pane layout, hidden files and automatic updates.
 - **Appearance** offers Light, Dark or Auto, seven accent colours plus the system accent, and text sizes from S to XL. It also controls folder styles and colours.
-- **Rows** controls icon and row size with one slider, alternating row colours, folders first, folder-size calculation, file extensions and previews.
+- **Rows** controls icon and row size with one slider, alternating row colours, folders first, folder-size calculation, file extensions and previews. Choose whether to shorten long filenames at the end or in the middle. File-list dates can use abbreviated, numeric or ISO format, with system, 24-hour or 12-hour time. Choose whether to show the time with every date and whether to use **Today** and **Yesterday**.
 - **Window** controls the status line with item count and free space, which sidebar sections are shown, the info panel and toolbar customization.
 - **Shortcuts** manages bindings. **Sorting** controls watched folders and rules. **Folder Access** shows the Full Disk Access status and opens System Settings.
-- **AI Search** lets you select Off, Local or Other, configure the endpoint, key and model, and test the connection. **About** shows the installed version and project links.
+- **AI Search** lets you select Off, Local or Other, configure the endpoint, key and model, and test the connection. **About** shows the installed version and links to the Filetor+ website, GitHub and release notes.
 
 ## Requirements and download
 

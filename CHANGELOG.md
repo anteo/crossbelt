@@ -11,6 +11,7 @@
 - Add metadata conditions in **Search Options** for text, numbers, dates and whether a field has a value. Filter and sort results on local disks and mounted shares, and save the conditions with the search.
 - In **Batch Rename**, insert values from configured metadata sources, including custom fields. Existing templates using photo or audio metadata are linked to the included sources.
 - Create submenus in **Settings → Context Menu** and move commands, External Tools and separators between them and the main menu. The built-in **Create Link** submenu can be edited in the same list.
+- Assign shortcuts to individual settings pages. In **Settings → Shortcuts**, you can also assign Delete without modifiers to **Move to Trash** in file panes.
 
 ### Improvements
 
@@ -38,6 +39,9 @@
 - Use **New Folder with Selection…** to move selected items from the same local folder into a new one with progress and Undo.
 - Use **Show Package Contents** to browse an app or another package as a folder.
 - From search and tag results, open a selected item's containing folder in the current pane, in a new tab or in a new window. Filetor+ selects the item once the folder loads.
+- The sidebar’s **Folders** tree uses Glass icons when Glass is selected in **Settings → Appearance**.
+- In **Settings → Rows**, choose where to shorten long filenames and how dates and times appear in the file list. Numeric dates use two digits for both the day and the month. Time can follow the system or use a 24-hour or 12-hour clock. You can show the time with every date and turn **Today** and **Yesterday** on or off.
+- Settings adapts its height to the available display space. **About** links to the Filetor+ website.
 
 ## 1.5.0
 
