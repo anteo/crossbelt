@@ -119,6 +119,11 @@ final class FilePaneCommands: NSObject, QLPreviewPanelDataSource, QLPreviewPanel
            handleQuickFindKey(event, target: target) { return true }
         guard let command = CommandCatalog.command(for: event, scope: .pane),
               !command.isPaneFocusCommand else { return false }
+        if command.id == "trash", command.bareDeleteKeyCodesInPane.contains(event.keyCode),
+           event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty {
+            guard let target = target?(),
+                  PaneCommandRequirement.selection(.trash).allows(target.app, in: target.pane) else { return false }
+        }
         return perform(command.id)
     }
 

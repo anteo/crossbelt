@@ -294,11 +294,11 @@ struct ShortcutEditor: View {
         let slot = recording.index.flatMap { assignments.indices.contains($0) ? assignments[$0] : nil }
         let defaultBinding = command.shortcuts.first.map { ShortcutAssignment($0) }
         let current = slot ?? assignments.first ?? defaultBinding
-        let original = command.allowsBareBackspaceInPane && current?.scope == .pane ? defaultBinding : current
+        let original = !command.bareDeleteKeyCodesInPane.isEmpty && current?.scope == .pane ? defaultBinding : current
         let scope = original?.scope ?? (command.usesMenuShortcut ? .menu : .window)
         guard let binding = CommandShortcut(recording: event, scope: scope,
                                             showsInMenu: original?.showsInMenu ?? command.usesMenuShortcut,
-                                            allowsBareBackspaceInPane: command.allowsBareBackspaceInPane),
+                                            bareDeleteKeyCodesInPane: command.bareDeleteKeyCodesInPane),
               binding.canRecord else {
             feedback = (command.id, L10n.text("Use ⌘ or ⌃ with a key, or use a function key. Some shortcuts are reserved."))
             return

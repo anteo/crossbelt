@@ -157,7 +157,7 @@ struct AppCommand: Identifiable {
     var inShortcuts = true
     var worksInSettings = false
     var toolbar: CommandToolbar? = nil
-    var allowsBareBackspaceInPane = false
+    var bareDeleteKeyCodesInPane: Set<UInt16> = []
     var menuPresentation: CommandMenuPresentation = .button
     var requirement: PaneCommandRequirement = .none
     var isEnabled: (CommandContext) -> Bool = { _ in true }
@@ -343,7 +343,8 @@ struct AppCommand: Identifiable {
         .init(id: "duplicate", title: L10n.text("Duplicate"), section: .files, shortcuts: [.init("d")], menu: .edit, group: 1,
               toolbar: .init("duplicate", "plus.square.on.square"), requirement: .duplicate, run: { $0.app.duplicate($0.urls) }),
         .init(id: "trash", title: L10n.text("Move to Trash"), section: .files, shortcuts: [.init(.delete)], menu: .edit, group: 2,
-              toolbar: .init("trash", "trash", title: L10n.text("Trash")), isEnabled: { c in
+              toolbar: .init("trash", "trash", title: L10n.text("Trash")), bareDeleteKeyCodesInPane: [51, 117],
+              isEnabled: { c in
             PaneCommandRequirement.selection(.trash).allows(c.app, in: c.pane, items: c.selection) ||
                 c.pane.fileSystems.canDeleteWithoutTrash(c.urls)
         }, displayTitle: { c in
@@ -424,7 +425,7 @@ struct AppCommand: Identifiable {
         .init(id: "forward", title: L10n.text("Forward"), section: .navigation, shortcuts: [.init(.rightArrow), .init("]", scope: .window)],
               menu: .go, isEnabled: { $0.pane.canGoForward }, run: { $0.pane.goForward() }),
         .init(id: "enclosing", title: L10n.text("Enclosing Folder"), section: .navigation, shortcuts: [.init(.upArrow)], menu: .go,
-              toolbar: .init("enclosing", "chevron.up"), allowsBareBackspaceInPane: true,
+              toolbar: .init("enclosing", "chevron.up"), bareDeleteKeyCodesInPane: [51],
               isEnabled: { $0.pane.canGoUp }, run: { $0.pane.goUp() }),
         .init(id: "goToFolder", title: L10n.text("Go to…"), section: .navigation, shortcuts: [.init("g", [.command, .shift])],
               menu: .go, group: 1, toolbar: .init("connect", "arrow.right.circle", title: L10n.text("Go to")), run: { $0.app.openGoTo() }),
