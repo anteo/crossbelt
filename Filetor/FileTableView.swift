@@ -626,25 +626,47 @@ struct FileTableView: NSViewRepresentable {
             parent.pane.sortOrder = [comparator]
         }
 
-        // MARK: Drop onto the list (copy; hold ⌘ to move). Dropping on a folder row targets that folder.
+        // MARK: Drop onto the list. Dropping on a folder row targets that folder.
+
+        /// Whether a drop moves the files. ⌘ always moves and ⌥ always copies, otherwise the setting decides.
+        private func dropMoves(_ info: NSDraggingInfo, into dest: URL) -> Bool {
+            let modifiers = NSEvent.modifierFlags
+            if modifiers.contains(.option) { return false }
+            if modifiers.contains(.command) { return true }
+            // Some apps only let their files be copied.
+            guard info.draggingSourceOperationMask.contains(.move) else { return false }
+            switch UserDefaults.standard.integer(forKey: "dragAction") {
+            case 1: return true
+            case 2:
+                // Like Finder: move within a disk, copy to another one.
+                func volume(_ url: URL) -> URL? { (try? url.resourceValues(forKeys: [.volumeURLKey]))?.volume }
+                guard let target = volume(dest) else { return false }
+                return draggedURLs(info).allSatisfy { volume($0) == target }
+            default: return false
+            }
+        }
+
+        private func draggedURLs(_ info: NSDraggingInfo) -> [URL] {
+            info.draggingPasteboard.readObjects(forClasses: [NSURL.self],
+                                                options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        }
 
         func tableView(_ tableView: NSTableView, validateDrop info: NSDraggingInfo, proposedRow row: Int,
                        proposedDropOperation op: NSTableView.DropOperation) -> NSDragOperation {
             if op == .on, row >= 0, row < items.count, items[row].isDirectory {
-                return NSEvent.modifierFlags.contains(.command) ? .move : .copy
+                return dropMoves(info, into: items[row].url) ? .move : .copy
             }
             tableView.setDropRow(-1, dropOperation: .on)
-            return NSEvent.modifierFlags.contains(.command) ? .move : .copy
+            return dropMoves(info, into: parent.pane.currentURL) ? .move : .copy
         }
 
         func tableView(_ tableView: NSTableView, acceptDrop info: NSDraggingInfo, row: Int,
                        dropOperation op: NSTableView.DropOperation) -> Bool {
-            let objs = info.draggingPasteboard.readObjects(forClasses: [NSURL.self],
-                                                           options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+            let objs = draggedURLs(info)
             guard !objs.isEmpty else { return false }
             let dest = (op == .on && row >= 0 && row < items.count && items[row].isDirectory)
                 ? items[row].url : parent.pane.currentURL
-            parent.app.dropTransfer(objs, into: dest, move: NSEvent.modifierFlags.contains(.command))
+            parent.app.dropTransfer(objs, into: dest, move: dropMoves(info, into: dest))
             return true
         }
 

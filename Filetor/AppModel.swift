@@ -1,4 +1,5 @@
 import SwiftUI
+import AudioToolbox
 import Observation
 
 /// One thing ⌘Z can take back and ⇧⌘Z can do again. The closures return an error message, or nil when it worked.
@@ -600,6 +601,7 @@ final class AppModel {
         var moved = movedItems
         if !noTrash.isEmpty { pendingDelete = noTrash.sorted { $0.path < $1.path } }
         if !moved.isEmpty {
+            Self.playTrashSound()
             pushUndo(moved.count == 1 ? "Move to Trash" : "Move to Trash (\(moved.count) items)", undo: {
                 var errors: [String] = []
                 for m in moved {
@@ -625,6 +627,18 @@ final class AppModel {
         }
         refreshInBackground()
         if !failed.isEmpty { alert = failed.joined(separator: "\n") }
+    }
+
+    private static let trashSound: SystemSoundID = {
+        var id: SystemSoundID = 0
+        let path = "/System/Library/Components/CoreAudio.component/Contents/SharedSupport/SystemSounds/finder/move to trash.aif"
+        AudioServicesCreateSystemSoundID(URL(fileURLWithPath: path) as CFURL, &id)
+        return id
+    }()
+
+    /// The Finder's sound. It stays silent when "Play user interface sound effects" is off in System Settings.
+    private static func playTrashSound() {
+        AudioServicesPlaySystemSound(trashSound)
     }
 
     /// Asks first, then deletes without the Trash. This cannot be undone.

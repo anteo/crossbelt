@@ -44,6 +44,7 @@ struct SettingsSheet: View {
     @AppStorage("calculateFolderSizes") private var calcFolderSizes = false
     @AppStorage("statusBar") private var statusBar = true
     @AppStorage("startDual") private var startDual = true
+    @AppStorage("dragAction") private var dragAction = 0
     @AppStorage("showSidebar") private var showSidebar = true
     @AppStorage("hiddenSidebarSections") private var hiddenSections = ""
     @AppStorage("showFolderTree") private var showFolderTree = true
@@ -361,6 +362,11 @@ struct SettingsSheet: View {
                     }))
                 switchRow("Open with two panes", isOn: $startDual)
                 switchRow("Show hidden files", isOn: $showHidden, last: true)
+            }
+            group("Drag and drop") {
+                row("Dragging files", "Hold ⌘ to move, ⌥ to copy", last: true) {
+                    SegmentedChoice(options: ["Copies", "Moves", "Like Finder"], selection: $dragAction, scale: s)
+                }
             }
             group("Updates") {
                 switchRow("Check for updates automatically", isOn: $autoUpdate)
