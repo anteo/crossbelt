@@ -4548,6 +4548,17 @@
         }
       }
     },
+    "Use Today and Yesterday" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Использовать «Сегодня» и «Вчера»"
+          }
+        }
+      }
+    },
     "Date Added" : {
       "extractionState" : "manual",
       "localizations" : {

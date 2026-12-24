@@ -33,8 +33,13 @@ final class FileViewPreferences {
         didSet { UserDefaults.standard.set(showTimeWithEveryDate, forKey: "fileListShowTimeWithEveryDate") }
     }
 
+    var useRelativeDates = UserDefaults.standard.object(forKey: "fileListUseRelativeDates") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(useRelativeDates, forKey: "fileListUseRelativeDates") }
+    }
+
     var dateDisplay: FileListDateDisplay {
-        FileListDateDisplay(dateFormat: dateFormat, timeFormat: timeFormat, showTimeWithEveryDate: showTimeWithEveryDate)
+        FileListDateDisplay(dateFormat: dateFormat, timeFormat: timeFormat,
+                            showTimeWithEveryDate: showTimeWithEveryDate, useRelativeDates: useRelativeDates)
     }
 
     var iconPreviews = UserDefaults.standard.bool(forKey: "iconPreviews") {

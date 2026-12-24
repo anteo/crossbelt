@@ -464,7 +464,8 @@ struct SettingsSheet: View {
                                                        set: { preferences.timeFormat = formats[$0] }),
                                     scale: s)
                 }
-                switchRow(L10n.text("Show time with every date"), isOn: $preferences.showTimeWithEveryDate, last: true)
+                switchRow(L10n.text("Show time with every date"), isOn: $preferences.showTimeWithEveryDate)
+                switchRow(L10n.text("Use Today and Yesterday"), isOn: $preferences.useRelativeDates, last: true)
             }
             group(L10n.text("File names")) {
                 row(L10n.text("Shorten long names"), last: true) {

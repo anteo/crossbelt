@@ -58,12 +58,13 @@ struct FileListDateDisplay: Equatable {
     var dateFormat: DateFormat = .abbreviated
     var timeFormat: TimeFormat = .system
     var showTimeWithEveryDate = false
+    var useRelativeDates = true
 
     func string(for date: Date) -> String {
-        let calendar = Calendar.current
-        if calendar.isDateInToday(date) || calendar.isDateInYesterday(date) {
-            let prefix = calendar.isDateInToday(date) ? L10n.text("Today, ") : L10n.text("Yesterday, ")
-            return prefix + timeFormat.string(for: date)
+        if useRelativeDates {
+            let calendar = Calendar.current
+            if calendar.isDateInToday(date) { return L10n.text("Today, ") + timeFormat.string(for: date) }
+            if calendar.isDateInYesterday(date) { return L10n.text("Yesterday, ") + timeFormat.string(for: date) }
         }
         let day = dateFormat.string(for: date)
         guard showTimeWithEveryDate else { return day }
