@@ -602,6 +602,9 @@ struct SettingsSheet: View {
             group {
                 row(aboutLine) { EmptyView() }
                 row(FiletorApp.forkCredit) { EmptyView() }
+                row("anteo.github.io/filetor-plus") {
+                    Link(L10n.text("Open"), destination: URL(string: "https://anteo.github.io/filetor-plus/")!)
+                }
                 row("github.com/\(UpdateChecker.repo)") {
                     Link(L10n.text("Open"), destination: URL(string: "https://github.com/\(UpdateChecker.repo)")!)
                 }
