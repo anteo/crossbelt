@@ -616,7 +616,10 @@ struct SettingsSheet: View {
     }
 
     var body: some View {
-        let maxHeight = (NSScreen.main?.visibleFrame.height ?? 800) - 90
+        let screen = NSApp.keyWindow?.screen ?? NSScreen.main
+        let visibleHeight = screen?.visibleFrame.height ?? 800
+        let preferredHeight = min(max(500, visibleHeight * 0.75), 720) * s
+        let maxHeight = min(preferredHeight, visibleHeight - 90)
         HStack(spacing: 0) {
             sidebar
             VStack(alignment: .leading, spacing: 16 * s) {
@@ -640,7 +643,7 @@ struct SettingsSheet: View {
             .padding(26)
             .frame(width: 544 * s)
         }
-        .frame(height: min(500 * s, maxHeight))
+        .frame(maxHeight: maxHeight)
         .font(.system(size: 13 * s))
         .background {
             if page != .externalTools && page != .metadataSources {
