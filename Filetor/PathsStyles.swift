@@ -133,6 +133,8 @@ private struct FloatingPanel<Panel: View>: ViewModifier {
                         .transition(.opacity)
                     panel()
                         .environment(\.closePanel, PanelCloser(action: { isPresented = false }))
+                        // Keeps inner fills (e.g. the Settings sidebar) inside the rounded corners.
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
                         .background {
                             RoundedRectangle(cornerRadius: 12)
                                 .fill(Color(nsColor: .windowBackgroundColor))
