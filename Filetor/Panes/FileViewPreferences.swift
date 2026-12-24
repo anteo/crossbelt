@@ -29,8 +29,12 @@ final class FileViewPreferences {
         didSet { UserDefaults.standard.set(timeFormat.rawValue, forKey: "fileListTimeFormat") }
     }
 
+    var showTimeWithEveryDate = UserDefaults.standard.bool(forKey: "fileListShowTimeWithEveryDate") {
+        didSet { UserDefaults.standard.set(showTimeWithEveryDate, forKey: "fileListShowTimeWithEveryDate") }
+    }
+
     var dateDisplay: FileListDateDisplay {
-        FileListDateDisplay(dateFormat: dateFormat, timeFormat: timeFormat)
+        FileListDateDisplay(dateFormat: dateFormat, timeFormat: timeFormat, showTimeWithEveryDate: showTimeWithEveryDate)
     }
 
     var iconPreviews = UserDefaults.standard.bool(forKey: "iconPreviews") {

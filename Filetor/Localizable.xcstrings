@@ -4537,6 +4537,17 @@
         }
       }
     },
+    "Show time with every date" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Показывать время для всех дат"
+          }
+        }
+      }
+    },
     "Date Added" : {
       "extractionState" : "manual",
       "localizations" : {

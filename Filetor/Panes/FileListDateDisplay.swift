@@ -57,6 +57,7 @@ struct FileListDateDisplay: Equatable {
 
     var dateFormat: DateFormat = .abbreviated
     var timeFormat: TimeFormat = .system
+    var showTimeWithEveryDate = false
 
     func string(for date: Date) -> String {
         let calendar = Calendar.current
@@ -64,6 +65,8 @@ struct FileListDateDisplay: Equatable {
             let prefix = calendar.isDateInToday(date) ? L10n.text("Today, ") : L10n.text("Yesterday, ")
             return prefix + timeFormat.string(for: date)
         }
-        return dateFormat.string(for: date)
+        let day = dateFormat.string(for: date)
+        guard showTimeWithEveryDate else { return day }
+        return day + (dateFormat == .iso ? " " : ", ") + timeFormat.string(for: date)
     }
 }

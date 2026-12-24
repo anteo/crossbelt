@@ -448,7 +448,7 @@ struct SettingsSheet: View {
                 viewOptionRow("iconPreviews", last: true)
             }
             group(L10n.text("Dates")) {
-                let preferences = FileViewPreferences.shared
+                @Bindable var preferences = FileViewPreferences.shared
                 let formats = FileListDateDisplay.DateFormat.allCases
                 let example = preferences.dateFormat.string(for: Date())
                 row(L10n.text("Date Format"), L10n.format("Example: %@", example)) {
@@ -457,13 +457,14 @@ struct SettingsSheet: View {
                                                        set: { preferences.dateFormat = formats[$0] }),
                                     scale: s)
                 }
-                row(L10n.text("Time Format"), last: true) {
+                row(L10n.text("Time Format")) {
                     let formats = FileListDateDisplay.TimeFormat.allCases
                     SegmentedChoice(options: formats.map(\.title),
                                     selection: Binding(get: { preferences.timeFormat.rawValue },
                                                        set: { preferences.timeFormat = formats[$0] }),
                                     scale: s)
                 }
+                switchRow(L10n.text("Show time with every date"), isOn: $preferences.showTimeWithEveryDate, last: true)
             }
             group(L10n.text("File names")) {
                 row(L10n.text("Shorten long names"), last: true) {
