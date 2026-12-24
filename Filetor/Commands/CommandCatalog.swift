@@ -147,6 +147,7 @@ struct AppCommand: Identifiable {
     var group = 0
     var inPalette = true
     var inShortcuts = true
+    var worksInSettings = false
     var toolbar: CommandToolbar? = nil
     var allowsBareBackspaceInPane = false
     var menuPresentation: CommandMenuPresentation = .button
@@ -625,7 +626,7 @@ struct AppCommand: Identifiable {
 
     private static let settingsPageCommands = SettingsPage.allCases.map { page in
         AppCommand(id: "settingsPage:\(page.id)", title: L10n.format("Settings › %@", page.title), section: .window,
-                   inShortcuts: false, run: { context in
+                   worksInSettings: true, run: { context in
             context.app.settingsPage = page
             context.app.showSettings = true
         })

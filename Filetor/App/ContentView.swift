@@ -20,7 +20,8 @@ struct ContentView: View {
             ForEach(command.extraWindowShortcuts, id: \.text) { binding in
                 Button(command.title) { command.perform(in: command.shortcutContext(.focused(app))) }
                     .keyboardShortcut(binding.keyboardShortcut)
-                    .disabled(app.showSettings || !command.canRun(in: command.shortcutContext(context)))
+                    .disabled((app.showSettings && !command.worksInSettings)
+                              || !command.canRun(in: command.shortcutContext(context)))
             }
         }
         .opacity(0)
