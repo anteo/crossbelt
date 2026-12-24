@@ -10,14 +10,26 @@ extension FocusedValues {
     }
 }
 
+nonisolated struct FileWindowRequest: Codable, Hashable {
+    var id = UUID()
+    let folder: URL
+    let selection: URL
+}
+
 /// Content of one window. Every window (⌘N) has its own AppModel, so windows do not mirror each other.
 struct WindowRoot: View {
-    @State private var app = AppModel()
+    @Environment(\.openWindow) private var openWindow
+    @State private var app: AppModel
+
+    init(opening request: FileWindowRequest?) {
+        _app = State(initialValue: AppModel(opening: request))
+    }
 
     var body: some View {
         ContentView(app: app)
             .tint(Color.filetor)
             .focusedSceneValue(\.appModel, app)
+            .onAppear { app.openFileWindow = { [openWindow] in openWindow(value: $0) } }
             .task {
                 let issues = await Task.detached(priority: .utility) {
                     LocalFileWorkspace.shared.recoverPreviousSessions()
@@ -54,8 +66,8 @@ struct FiletorApp: App {
     }
 
     var body: some Scene {
-        WindowGroup {
-            WindowRoot()
+        WindowGroup(for: FileWindowRequest.self) { $request in
+            WindowRoot(opening: request)
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1100, height: 700)

@@ -19,7 +19,8 @@ struct FileContextMenuLayout: Codable, Equatable {
         "archiveProject", "optimize", "separator:2",
         "rename", "newFolderWithSelection", "copyToPane", "moveToPane", "addToDropStack", createLink, "separator:3",
         "tags", "copyPath", "touch", "getInfo", "calculateFolderSizes",
-        "share", "revealInFinder", "terminal", "favorites", "showInFolder", "separator:5",
+        "share", "revealInFinder", "terminal", "favorites",
+        "showInFolder", "containingFolderInNewTab", "containingFolderInNewWindow", "separator:5",
         "trash", "deleteNow"
     ]
     static let configurableCommands = Set(rootOrder.filter { !isSeparator($0) } + linkCommands)

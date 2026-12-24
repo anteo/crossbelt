@@ -83,8 +83,8 @@ struct NewFolderRequest: Equatable {
 final class PaneGroup {
     var tabs: [PaneModel]
 
-    init(fileSystems: FileSystems) {
-        tabs = [PaneModel(fileSystems: fileSystems)]
+    init(fileSystems: FileSystems, opening request: FileWindowRequest? = nil) {
+        tabs = [PaneModel(url: request?.folder, selecting: request?.selection, fileSystems: fileSystems)]
     }
     var selected = 0 {
         didSet { if selected != oldValue { tabSelectionRevision &+= 1 } }
@@ -93,12 +93,8 @@ final class PaneGroup {
 
     var current: PaneModel { tabs[min(selected, tabs.count - 1)] }
 
-    func newTab() {
-        newTab(at: current.currentURL)
-    }
-
-    func newTab(at url: URL) {
-        tabs.append(PaneModel(url: url, fileSystems: current.fileSystems))
+    func newTab(at url: URL? = nil, selecting child: URL? = nil) {
+        tabs.append(PaneModel(url: url ?? current.currentURL, selecting: child, fileSystems: current.fileSystems))
         selected = tabs.count - 1
     }
 
@@ -141,6 +137,7 @@ final class AppModel {
     let archiveBackend: any ArchiveBackend
     let syncHistory: SyncHistory
     let groups: [PaneGroup]
+    @ObservationIgnored var openFileWindow: ((FileWindowRequest) -> Void)?
     var activeIndex = 0
     var dual = UserDefaults.standard.object(forKey: "startDual") as? Bool ?? true
     let transfers: TransferManager
@@ -417,11 +414,11 @@ final class AppModel {
     }
 
     init(fileSystems: FileSystems = .shared, archiveBackend: any ArchiveBackend = ArchiveBackendRouter(),
-         syncHistory: SyncHistory = .shared) {
+         syncHistory: SyncHistory = .shared, opening request: FileWindowRequest? = nil) {
         self.fileSystems = fileSystems
         self.archiveBackend = archiveBackend
         self.syncHistory = syncHistory
-        groups = [PaneGroup(fileSystems: fileSystems), PaneGroup(fileSystems: fileSystems)]
+        groups = [PaneGroup(fileSystems: fileSystems, opening: request), PaneGroup(fileSystems: fileSystems)]
         transfers = TransferManager(fileSystems: fileSystems)
         transfers.onShowDetails = { [weak self] in
             guard let self, !self.prefersSidebarTransfers else { return }
@@ -434,7 +431,7 @@ final class AppModel {
         // Only the first window restores the saved folders; windows opened later start fresh.
         if Self.sessionOwner == nil {
             Self.sessionOwner = self
-            sessionRestore = .pending
+            if request == nil { sessionRestore = .pending }
         }
         for name in [NSApplication.willTerminateNotification, NSApplication.didResignActiveNotification] {
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
@@ -655,9 +652,9 @@ final class AppModel {
         return event.isARepeat || command.perform(in: context)
     }
 
-    func newTab(in pane: PaneModel) {
+    func newTab(in pane: PaneModel, at url: URL? = nil, selecting child: URL? = nil) {
         guard let group = groups.first(where: { $0.current === pane }) else { return }
-        group.newTab()
+        group.newTab(at: url, selecting: child)
         focusContent(of: group.current)
     }
 

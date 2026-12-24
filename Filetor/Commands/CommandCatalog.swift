@@ -113,6 +113,14 @@ struct CommandContext {
     var items: [FileItem] { selection?.filter { $0.folderReadError == nil } ?? pane.selectedFiles(ordered: false) }
     var urls: Set<URL> { Set(items.map(\.url)) }
 
+    var containingFolderSelection: URL? {
+        guard pane.searchActive || pane.tagFilter != nil else { return nil }
+        let selected = items
+        guard selected.count == 1, let url = selected.first?.url,
+              pane.fileSystems.allows(.list, at: url.deletingLastPathComponent()) else { return nil }
+        return url
+    }
+
     static func focused(_ app: AppModel) -> Self {
         let stack = NSApp.keyWindow?.firstResponder as? DropStackList.StackTable
         return Self(app: app, dropStack: stack?.commandSelection?())
@@ -519,11 +527,22 @@ struct AppCommand: Identifiable {
         .init(id: "saveConnection", title: L10n.text("Save Connection…"), section: .navigation, menu: .go, group: 1,
               isEnabled: { $0.app.canSaveConnection(in: $0.pane) }, run: { $0.app.saveCurrentConnection(in: $0.pane) }),
         .init(id: "showInFolder", title: L10n.text("Show in Folder"), section: .navigation, inPalette: false, inShortcuts: false,
-              isEnabled: { $0.items.count == 1 && ($0.pane.searchActive || $0.pane.tagFilter != nil) }, run: { c in
-            if let url = c.items.first?.url {
+              isEnabled: { $0.containingFolderSelection != nil }, run: { c in
+            if let url = c.containingFolderSelection {
                 c.pane.filter = ""
                 c.pane.navigate(to: url.deletingLastPathComponent(), selecting: url)
             }
+        }),
+        .init(id: "containingFolderInNewTab", title: L10n.text("Containing Folder in New Tab"), section: .navigation,
+              inPalette: false, inShortcuts: false, isEnabled: { $0.containingFolderSelection != nil }, run: { c in
+            guard let url = c.containingFolderSelection else { return }
+            c.app.newTab(in: c.pane, at: url.deletingLastPathComponent(), selecting: url)
+        }),
+        .init(id: "containingFolderInNewWindow", title: L10n.text("Containing Folder in New Window"), section: .navigation,
+              inPalette: false, inShortcuts: false,
+              isEnabled: { $0.app.openFileWindow != nil && $0.containingFolderSelection != nil }, run: { c in
+            guard let url = c.containingFolderSelection else { return }
+            c.app.openFileWindow?(FileWindowRequest(folder: url.deletingLastPathComponent(), selection: url))
         }),
         .init(id: "showPackageContents", title: L10n.text("Show Package Contents"), section: .navigation,
               inPalette: false, inShortcuts: false, isEnabled: { c in

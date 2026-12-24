@@ -741,7 +741,7 @@ final class PaneModel: Identifiable {
         selection = selection.filter { !$0.path.hasPrefix(prefix) }
     }
 
-    init(url: URL? = nil, fileSystems: FileSystems = .shared,
+    init(url: URL? = nil, selecting child: URL? = nil, fileSystems: FileSystems = .shared,
          metadataSources: MetadataSourceStore = .shared, externalTools: ExternalToolStore = .shared,
          sortDefaults: UserDefaults = .standard) {
         self.fileSystems = fileSystems
@@ -756,7 +756,7 @@ final class PaneModel: Identifiable {
         folder = FolderContents(url: url ?? FileManager.default.homeDirectoryForCurrentUser)
         applyFolderView()
         updatePathRoot()
-        load()
+        load(selecting: child)
     }
 
     func openLocation(_ location: PaneLocation) {
