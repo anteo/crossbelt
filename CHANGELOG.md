@@ -36,6 +36,7 @@
 
 - Reorder built-in commands and External Tools together in **Settings → Context Menu**. Change visibility in the same list, add or remove separators, and use **Reset Order** to restore the default layout while keeping visibility settings.
 - Use **New Folder with Selection…** to move selected items from the same local folder into a new one with progress and Undo.
+- Use **Show Package Contents** to browse an app or another package as a folder.
 
 ## 1.5.0
 

@@ -15,7 +15,7 @@ struct FileContextMenuLayout: Codable, Equatable {
         "makeAliasHere", "makeAliasInOtherPane", "makeSymlinkHere", "makeSymlinkInOtherPane"
     ]
     private static let rootOrder = [
-        "open", "openWith", "quickLook", "editWithTool", "separator:1",
+        "open", "openWith", "showPackageContents", "quickLook", "editWithTool", "separator:1",
         "archiveProject", "optimize", "separator:2",
         "rename", "newFolderWithSelection", "copyToPane", "moveToPane", "addToDropStack", createLink, "separator:3",
         "tags", "copyPath", "touch", "getInfo", "calculateFolderSizes",

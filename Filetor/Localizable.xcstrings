@@ -10126,6 +10126,17 @@
         }
       }
     },
+    "Show Package Contents" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Показать содержимое пакета"
+          }
+        }
+      }
+    },
     "Show in Folder" : {
       "extractionState" : "manual",
       "localizations" : {

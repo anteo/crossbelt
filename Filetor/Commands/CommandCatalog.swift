@@ -525,6 +525,16 @@ struct AppCommand: Identifiable {
                 c.pane.navigate(to: url.deletingLastPathComponent(), selecting: url)
             }
         }),
+        .init(id: "showPackageContents", title: L10n.text("Show Package Contents"), section: .navigation,
+              inPalette: false, inShortcuts: false, isEnabled: { c in
+            let items = c.items
+            guard items.count == 1, let item = items.first, item.isPackage else { return false }
+            return c.pane.fileSystems.allows(.list, at: item.url)
+        }, run: { c in
+            guard let item = c.items.first else { return }
+            c.pane.filter = ""
+            c.pane.navigate(to: item.url)
+        }),
         .init(id: "newFolderWithSelection", title: L10n.text("New Folder with Selection…"), section: .files,
               inPalette: false, inShortcuts: false,
               isEnabled: { $0.app.groupingDirectory(for: $0.items) != nil }, run: {
