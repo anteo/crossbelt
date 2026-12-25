@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Improvements
+
+- File previews in list and icon views have rounded corners and a subtle shadow. Square text previews appear on a portrait page, while other previews keep their proportions.
+
 ## 2.0.0
 
 ### Branding

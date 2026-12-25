@@ -242,7 +242,7 @@ struct PaneFileIcon: View {
     @AppStorage(ThemedFolderIcon.preferenceKey) private var themedFolders = ThemedFolderIcon.enabledByDefault
     @AppStorage("folderColor") private var folderColor = "multi"
     @State private var image: NSImage?
-    @State private var mediaPreview: NSImage?
+    @State private var loadedThumbnail: NSImage?
 
     init(item: FileItem, side: CGFloat, preview: Bool = false, large: Bool = false,
          selected: Bool = false, interaction: PaneItemInteraction? = nil) {
@@ -270,21 +270,23 @@ struct PaneFileIcon: View {
         let previewItem = self.previewItem
         let style = thumbnailStyle
         let thumbnail = previewItem.flatMap {
-            PaneFilePreview.cachedImage(for: $0, side: side, style: style)
-                ?? (style != .quickLook ? mediaPreview : nil)
+            PaneFilePreview.cachedImage(for: $0, side: side, style: style) ?? loadedThumbnail
         }
-        let displayImage = thumbnail ?? image ?? previewItem.map { FileTableView.Coordinator.rowIcon(for: $0) }
+        let displayImage = image ?? previewItem.map { FileTableView.Coordinator.rowIcon(for: $0) }
         let inset = interaction == nil ? 0 : PaneIconGridLayout.iconSelectionInset
         Group {
-            if style != .quickLook, let thumbnail, thumbnail.size.width > 0, thumbnail.size.height > 0 {
-                let fit = side / max(thumbnail.size.width, thumbnail.size.height)
-                let corners = RoundedRectangle(cornerRadius: min(8, side * 0.1))
+            if let thumbnail, let layout = PaneThumbnailLayout(image: thumbnail, url: url, side: side,
+                                                               usesPaper: style == .quickLook) {
+                let corners = RoundedRectangle(cornerRadius: layout.cornerRadius)
                 Image(nsImage: thumbnail)
                     .resizable()
                     .interpolation(.high)
-                    .frame(width: thumbnail.size.width * fit, height: thumbnail.size.height * fit)
+                    .frame(width: layout.size.width, height: layout.contentHeight)
+                    .frame(height: layout.size.height, alignment: .top)
+                    .background { if layout.isPaper { Color.white } }
                     .clipShape(corners)
-                    .shadow(color: .black.opacity(0.24), radius: 3, y: 1)
+                    .shadow(color: .black.opacity(PaneThumbnailLayout.shadowOpacity),
+                            radius: layout.shadowRadius, y: layout.shadowOffset)
             } else if let displayImage {
                 Image(nsImage: displayImage).resizable().interpolation(.high)
                     .frame(width: side, height: side)
@@ -352,10 +354,7 @@ struct PaneFileIcon: View {
             guard !Task.isCancelled else { return }
             let style = thumbnailStyle
             if !linksToFolder, let thumbnail = await PaneFilePreview.image(for: item, side: side, style: style) {
-                if !Task.isCancelled {
-                    if style != .quickLook { mediaPreview = thumbnail }
-                    else { image = thumbnail }
-                }
+                if !Task.isCancelled { loadedThumbnail = thumbnail }
                 return
             }
         }
@@ -363,7 +362,7 @@ struct PaneFileIcon: View {
         guard !Task.isCancelled else { return }
         let fileImage = await PanePathIcon.image(for: url, side: side, item: item)
         if !Task.isCancelled {
-            mediaPreview = nil
+            loadedThumbnail = nil
             image = fileImage
         }
     }
@@ -377,6 +376,63 @@ struct PaneFileIcon: View {
         let preview: Bool
         let themed: Bool
         let tint: FolderTint
+    }
+}
+
+struct PaneThumbnailLayout {
+    static let shadowOpacity = 0.24
+
+    let size: CGSize
+    let contentHeight: CGFloat
+    let isPaper: Bool
+    let cornerRadius: CGFloat
+    let shadowRadius: CGFloat
+    let shadowOffset: CGFloat
+
+    init?(image: NSImage, url: URL, side: CGFloat, usesPaper: Bool = true) {
+        let source = image.size
+        guard source.width > 0, source.height > 0, side > 0 else { return nil }
+        isPaper = usesPaper && source.width == source.height
+            && UTType(filenameExtension: url.pathExtension)?.conforms(to: .text) == true
+        let proportions = isPaper ? CGSize(width: 3, height: 4) : source
+        let scale = side / max(proportions.width, proportions.height)
+        size = CGSize(width: proportions.width * scale, height: proportions.height * scale)
+        contentHeight = size.width * source.height / source.width
+        cornerRadius = min(8, side * 0.1)
+        shadowRadius = min(3, side * 0.08)
+        shadowOffset = min(1, side * 0.04)
+    }
+
+    static func rowImage(_ image: NSImage, url: URL, side: CGFloat) -> NSImage {
+        let inset = min(3, side * 0.1)
+        guard let layout = Self(image: image, url: url, side: side - 2 * inset) else { return image }
+        return NSImage(size: CGSize(width: side, height: side), flipped: false) { canvas in
+            guard let context = NSGraphicsContext.current?.cgContext else { return false }
+            let frame = CGRect(x: canvas.midX - layout.size.width / 2, y: canvas.midY - layout.size.height / 2,
+                               width: layout.size.width, height: layout.size.height)
+            let path = CGPath(roundedRect: frame, cornerWidth: layout.cornerRadius, cornerHeight: layout.cornerRadius,
+                              transform: nil)
+
+            context.saveGState()
+            context.setShadow(offset: CGSize(width: 0, height: -layout.shadowOffset), blur: layout.shadowRadius,
+                              color: NSColor.black.withAlphaComponent(shadowOpacity).cgColor)
+            context.beginTransparencyLayer(auxiliaryInfo: nil)
+            context.saveGState()
+            context.addPath(path)
+            context.clip()
+            if layout.isPaper {
+                context.setFillColor(NSColor.white.cgColor)
+                context.fill(frame)
+            }
+            context.interpolationQuality = .high
+            let content = CGRect(x: frame.minX, y: frame.maxY - layout.contentHeight,
+                                 width: frame.width, height: layout.contentHeight)
+            image.draw(in: content, from: .zero, operation: .sourceOver, fraction: 1)
+            context.restoreGState()
+            context.endTransparencyLayer()
+            context.restoreGState()
+            return true
+        }
     }
 }
 

@@ -701,7 +701,7 @@ struct FileTableView: NSViewRepresentable {
                 return
             }
             if !needsLinkLookup, preview, let image = PaneFilePreview.cachedImage(for: item, side: side) {
-                icon.image = image
+                icon.image = PaneThumbnailLayout.rowImage(image, url: item.url, side: side)
                 return
             }
 
@@ -984,7 +984,7 @@ struct FileTableView: NSViewRepresentable {
         static func loadPreview(of item: FileItem, side: CGFloat, into icon: NSImageView) {
             Task { @MainActor [weak icon] in
                 if let image = await PaneFilePreview.image(for: item, side: side) {
-                    icon?.image = image
+                    icon?.image = PaneThumbnailLayout.rowImage(image, url: item.url, side: side)
                 }
             }
         }
