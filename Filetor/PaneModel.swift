@@ -78,7 +78,8 @@ final class PaneModel: Identifiable {
     /// Typing a sentence (two or more words) asks the AI after a short pause. A single word only filters by name.
     private func filterChanged() {
         aiDebounce?.cancel()
-        let aiOn = UserDefaults.standard.integer(forKey: "aiProvider") != 0
+        // Typed filters (ext:, size: and so on) never go to the AI.
+        let aiOn = UserDefaults.standard.integer(forKey: "aiProvider") != 0 && TypedFilter(filter) == nil
         let words = filter.split(separator: " ").count
         if aiOn && words >= 2 {
             aiDebounce = Task { [weak self] in
@@ -97,7 +98,7 @@ final class PaneModel: Identifiable {
 
     func askAI(_ text: String) {
         let prompt = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !prompt.isEmpty else { return }
+        guard !prompt.isEmpty, TypedFilter(prompt) == nil else { return }
         aiDebounce?.cancel()
         aiTask?.cancel()
         aiAsking = true
@@ -144,13 +145,23 @@ final class PaneModel: Identifiable {
     var sortedItems: [FileItem] {
         let visible: [FileItem]
         if tagFilter != nil {
-            visible = filter.isEmpty ? tagResults : tagResults.filter { $0.name.localizedCaseInsensitiveContains(filter) }
+            visible = filtered(tagResults)
         } else {
-            visible = searchActive ? searchResults
-                : filter.isEmpty ? items : items.filter { $0.name.localizedCaseInsensitiveContains(filter) }
+            visible = searchActive ? searchResults : filtered(items)
         }
         let top = ordered(visible)
         return treeActive && !expanded.isEmpty ? flatten(top) : top
+    }
+
+    /// The list narrowed by the text in the search field.
+    private func filtered(_ list: [FileItem]) -> [FileItem] {
+        if filter.isEmpty { return list }
+        if let typed = TypedFilter(filter) {
+            return list.filter {
+                typed.matches(name: $0.name, isDirectory: $0.isDirectory, isPackage: $0.isPackage, size: $0.size, modified: $0.modified)
+            }
+        }
+        return list.filter { $0.name.localizedCaseInsensitiveContains(filter) }
     }
 
     private func ordered(_ list: [FileItem]) -> [FileItem] {
@@ -618,6 +629,7 @@ final class PaneModel: Identifiable {
         if !hidden { options.insert(.skipsHiddenFiles) }
         guard let en = FileManager.default.enumerator(
             at: root, includingPropertiesForKeys: AIQuery.resourceKeys, options: options) else { return }
+        let typed = TypedFilter(query)
         var batch: [URL] = []
         var folders = 0
         var found = 0
@@ -627,7 +639,14 @@ final class PaneModel: Identifiable {
             let values = try? url.resourceValues(forKeys: Set(AIQuery.resourceKeys))
             if values?.isDirectory == true { folders += 1 }
             var hit: Bool
-            if let ai { hit = values.map { ai.matches(url, $0) } ?? false } else { hit = query.isEmpty || url.lastPathComponent.localizedCaseInsensitiveContains(query) }
+            if let ai { hit = values.map { ai.matches(url, $0) } ?? false }
+            else if let typed {
+                let isDirectory = values?.isDirectory == true
+                var isPackage = false
+                if isDirectory { isPackage = (try? url.resourceValues(forKeys: [.isPackageKey]))?.isPackage == true }
+                hit = typed.matches(name: url.lastPathComponent, isDirectory: isDirectory, isPackage: isPackage,
+                                    size: Int64(values?.fileSize ?? 0), modified: values?.contentModificationDate ?? .distantPast)
+            } else { hit = query.isEmpty || url.lastPathComponent.localizedCaseInsensitiveContains(query) }
             // Flat view lists files only. A package (an app, a .sketch document) counts as a file.
             if filesOnly, values?.isDirectory == true, (try? url.resourceValues(forKeys: [.isPackageKey]))?.isPackage != true { hit = false }
             if hit {

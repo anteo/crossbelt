@@ -52,6 +52,8 @@ struct CustomToolbar: View {
     private var model: ToolbarModel { app.toolbarModel }
     private var s: CGFloat { UIScale.value(textSize) }
 
+    @State private var searchFocused = false
+
     /// An icon button is as wide as its label plus the same space on both sides,
     /// so the gaps between neighbouring labels are equal everywhere in the toolbar.
     private func buttonWidth(_ kind: String) -> CGFloat {
@@ -94,6 +96,9 @@ struct CustomToolbar: View {
             let first = split(available: base)
             let parts = first.hidden.isEmpty ? first : split(available: base - 40 * s)
             let hiddenButtons = parts.hidden.filter { $0.kind != "flex" && $0.kind != "space" && $0.kind != "title" }
+            let taken: CGFloat = parts.visible.reduce(0) { $0 + width($1.kind) + 6 }
+            let free: CGFloat = parts.hidden.isEmpty ? base - taken : 0
+            let searchExtra = searchFocused ? max(0, min(96 * s, free)) : 0
 
             HStack(alignment: .center, spacing: 6) {
                 if model.entries.isEmpty {
@@ -102,7 +107,7 @@ struct CustomToolbar: View {
                     Button("Restore Defaults") { model.restoreDefaults() }
                 }
                 ForEach(parts.visible) { entry in
-                    entryView(entry)
+                    entryView(entry, searchExtra: searchExtra)
                 }
                 if !parts.hidden.isEmpty {
                     if !parts.visible.contains(where: { $0.kind == "flex" }) { Spacer(minLength: 0) }
@@ -168,7 +173,7 @@ struct CustomToolbar: View {
     }
 
     @ViewBuilder
-    private func entryView(_ entry: ToolbarEntry) -> some View {
+    private func entryView(_ entry: ToolbarEntry, searchExtra: CGFloat) -> some View {
         switch entry.kind {
         case "flex":
             Spacer(minLength: 0)
@@ -244,7 +249,8 @@ struct CustomToolbar: View {
         case "search":
             @Bindable var pane = app.active
             VStack(spacing: 3) {
-                FilterField(text: $pane.filter, subfolders: $pane.searchSubfolders, focusTrigger: app.focusSearch, onAsk: { pane.askAI(pane.filter) })
+                FilterField(text: $pane.filter, subfolders: $pane.searchSubfolders, focusTrigger: app.focusSearch, onAsk: { pane.askAI(pane.filter) },
+                            extraWidth: searchExtra, onFocusChange: { searchFocused = $0 })
                     .onAppear { app.searchFieldVisible = true; app.showFilterBar = false }
                     .onDisappear { app.searchFieldVisible = false }
                     .frame(height: 30 * s)
@@ -252,7 +258,7 @@ struct CustomToolbar: View {
                     Text("Search").font(.system(size: 10.5 * s)).foregroundStyle(.secondary)
                 }
             }
-            .frame(width: width("search"))
+            .frame(width: width("search") + searchExtra)
         default:
             if let def = ToolCatalog.def(entry.kind) {
                 Button { def.run(app) } label: {
@@ -326,24 +332,42 @@ struct FilterField: View {
     var subfolders: Binding<Bool>?
     var focusTrigger = 0
     var onAsk: (() -> Void)? = nil
+    /// Added width while the field has the focus.
+    var extraWidth: CGFloat = 0
+    var onFocusChange: ((Bool) -> Void)? = nil
+    @State private var suggestions = SearchSuggestions()
+    @State private var anchor: NSView?
     @AppStorage("textSize") private var textSize = 1
     @AppStorage("aiProvider") private var aiProvider = 0
     @FocusState private var focused: Bool
 
     var body: some View {
         let s = UIScale.value(textSize)
+        // Set on every update, so that the menu always writes into the field of the selected pane.
+        let _ = connectSuggestions()
         HStack(spacing: 4) {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
             TextField(aiProvider != 0 && onAsk != nil ? "Filter or ask AI" : "Filter selected pane", text: $text).textFieldStyle(.plain)
                 .focused($focused)
-                .onSubmit { if aiProvider != 0, !text.isEmpty { onAsk?() } }
-                .onChange(of: focusTrigger) { _, _ in focused = true }
+                .onSubmit {
+                    suggestions.close()
+                    if aiProvider != 0, !text.isEmpty { onAsk?() }
+                }
+                .onChange(of: focusTrigger) { _, _ in
+                    focused = true
+                    suggestions.show()
+                }
+                .onKeyPress(.escape) {
+                    guard suggestions.isOpen else { return .ignored }
+                    suggestions.close()
+                    return .handled
+                }
             if !text.isEmpty {
                 Button { text = "" } label: { Image(systemName: "xmark.circle.fill") }
                     .buttonStyle(.plain)
                     .foregroundStyle(.secondary)
             }
-            if let onAsk, aiProvider != 0, !text.isEmpty {
+            if let onAsk, aiProvider != 0, !text.isEmpty, TypedFilter(text) == nil {
                 Button { onAsk() } label: { Image(systemName: "sparkles") }
                     .buttonStyle(.plain)
                     .foregroundStyle(Color.filetor)
@@ -361,8 +385,49 @@ struct FilterField: View {
         .font(.system(size: 12.5 * s))
         .padding(.horizontal, 10)
         // A capsule as high as the View and Back/Forward controls.
-        .frame(width: 184 * s, height: 28 * s)
+        .frame(width: 184 * s + extraWidth, height: 28 * s)
         .background(Color.primary.opacity(0.07), in: Capsule())
+        .background(AnchorView { view in
+            anchor = view
+            suggestions.anchor = view
+        })
+        .onAppear { suggestions.watch() }
+        .onDisappear { suggestions.stop() }
+        .onChange(of: focused) { _, isFocused in
+            onFocusChange?(isFocused)
+            if isFocused { colourKeys() } else { suggestions.close() }
+        }
+        .onChange(of: text) { _, _ in
+            suggestions.close()
+            colourKeys()
+        }
+    }
+
+    private func connectSuggestions() {
+        suggestions.isEmpty = { [$text] in $text.wrappedValue.isEmpty }
+        suggestions.onPick = { [$text] key in
+            // Added after what is already typed. A key without a value is replaced.
+            var words = $text.wrappedValue.split(separator: " ").map(String.init)
+            if let last = words.last, TypedFilter.keys.contains(last.lowercased()) { words.removeLast() }
+            words.append(key)
+            $text.wrappedValue = words.joined(separator: " ")
+            focused = true
+            colourKeys(cursorToEnd: true)
+        }
+    }
+
+    /// Shows the filter keys in the accent colour while the field is being edited.
+    private func colourKeys(cursorToEnd: Bool = false) {
+        Task {
+            guard focused, let editor = anchor?.window?.firstResponder as? NSTextView, editor.isFieldEditor,
+                  let layout = editor.layoutManager else { return }
+            let length = (editor.string as NSString).length
+            if cursorToEnd { editor.setSelectedRange(NSRange(location: length, length: 0)) }
+            layout.removeTemporaryAttribute(.foregroundColor, forCharacterRange: NSRange(location: 0, length: length))
+            for range in TypedFilter.keyRanges(in: editor.string) {
+                layout.addTemporaryAttribute(.foregroundColor, value: NSColor(Color.filetor), forCharacterRange: range)
+            }
+        }
     }
 }
 

@@ -112,7 +112,7 @@ struct SearchPopup: View {
                         .focused($focused)
                         .onSubmit {
                             speech.stop()
-                            guard aiOn, pane.filter.split(separator: " ").count >= 2 else { close(); return }
+                            guard aiOn, TypedFilter(pane.filter) == nil, pane.filter.split(separator: " ").count >= 2 else { close(); return }
                             let text = pane.filter.trimmingCharacters(in: .whitespacesAndNewlines)
                             if pane.aiAsking {
                                 closeWhenDone = true
@@ -182,7 +182,7 @@ struct SearchPopup: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 16)
                     .padding(.vertical, 12)
-                } else if aiOn, pane.aiAsking || pane.aiQuery != nil || pane.aiMessage != nil || pane.filter.split(separator: " ").count >= 2 {
+                } else if aiOn, pane.aiAsking || pane.aiQuery != nil || pane.aiMessage != nil || (TypedFilter(pane.filter) == nil && pane.filter.split(separator: " ").count >= 2) {
                     Divider()
                     HStack(alignment: .top, spacing: 8) {
                         Image(systemName: "sparkles")
