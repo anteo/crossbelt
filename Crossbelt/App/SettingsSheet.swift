@@ -342,15 +342,52 @@ struct SettingsSheet: View {
     private func colourDots(_ items: [(id: String, name: String, fill: AnyShapeStyle)], selected: String, size: CGFloat, pick: @escaping (String) -> Void) -> some View {
         HStack(spacing: 8) {
             ForEach(items, id: \.id) { item in
-                Button { pick(item.id) } label: {
+                colourDot(item.name, selected: selected == item.id, size: size, pick: { pick(item.id) }) {
                     Circle().fill(item.fill)
-                        .frame(width: size, height: size)
-                        .padding(2)
-                        .overlay(Circle().stroke(Color.primary.opacity(selected == item.id ? 0.9 : 0), lineWidth: 2))
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(item.name)
-                .help(item.name)
+            }
+        }
+    }
+
+    private func colourDot<Swatch: View>(_ name: String, selected: Bool, size: CGFloat,
+                                        pick: @escaping () -> Void, @ViewBuilder swatch: () -> Swatch) -> some View {
+        Button(action: pick) {
+            swatch()
+                .frame(width: size, height: size)
+                .padding(2)
+                .overlay(Circle().stroke(Color.primary.opacity(selected ? 0.9 : 0), lineWidth: 2))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(name)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .help(name)
+    }
+
+    private var accentDots: some View {
+        let accent = AccentStore.shared
+        let size = 20 * s
+        return HStack(spacing: 8) {
+            colourDot(L10n.text("System accent colour"), selected: accent.index == AccentStore.system, size: size,
+                      pick: { accent.select(AccentStore.system) }) {
+                Circle().fill(Color.primary.opacity(0.1)).overlay {
+                    Image(systemName: "gearshape")
+                        .font(.system(size: 12 * s, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            ForEach(Self.accents.indices, id: \.self) { index in
+                let preset = Self.accents[index]
+                colourDot(preset.name, selected: accent.index == index, size: size, pick: { accent.select(index) }) {
+                    Circle().fill(preset.color)
+                }
+            }
+            colourDot(L10n.text("Custom"), selected: accent.index == AccentStore.custom, size: size,
+                      pick: { accent.select(AccentStore.custom) }) {
+                Circle().fill(Self.rainbowSwatch).overlay {
+                    if let color = accent.savedCustomColor {
+                        Circle().fill(color).padding(4 * s)
+                    }
+                }
             }
         }
     }
@@ -406,16 +443,7 @@ struct SettingsSheet: View {
         case .appearance:
             group {
                 row(L10n.text("Look")) { SegmentedChoice(options: [L10n.text("Light"), L10n.text("Dark"), L10n.text("Auto")], selection: $appearance, scale: s) }
-                row(L10n.text("Accent colour")) {
-                    let accent = AccentStore.shared
-                    let colors = Self.accents.enumerated().map { index, color in
-                        (id: String(index), name: color.name, fill: AnyShapeStyle(color.color))
-                    }
-                    colourDots([(String(AccentStore.system), L10n.text("System accent colour"), Self.rainbowSwatch)] + colors,
-                               selected: String(accent.index), size: 20 * s) { id in
-                        if let i = Int(id) { accent.index = i }
-                    }
-                }
+                row(L10n.text("Accent colour")) { accentDots }
                 row(L10n.text("Text size"), last: true) {
                     SegmentedChoice(options: Self.sizeNames, selection: Binding(
                         get: { UIScale.clampedIndex(textSize) },

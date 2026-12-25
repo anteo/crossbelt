@@ -129,23 +129,66 @@ extension Menu {
 
 /// Keeps the accent choice in sync across views and persists it in preferences.
 @Observable
-final class AccentStore {
+final class AccentStore: NSObject {
     static let shared = AccentStore()
     static let system = -1
+    static let custom = -2
 
-    var index = UserDefaults.standard.object(forKey: "accent") as? Int ?? SettingsSheet.defaultAccentIndex {
+    private(set) var index = UserDefaults.standard.object(forKey: "accent") as? Int ?? SettingsSheet.defaultAccentIndex {
         didSet { UserDefaults.standard.set(index, forKey: "accent") }
     }
 
+    private var customComponents = UserDefaults.standard.array(forKey: "customAccent") as? [Double]
     private(set) var systemColorRevision = 0
     @ObservationIgnored private var systemColorsObserver: AnyCancellable?
 
+    var savedCustomColor: Color? {
+        guard let customComponents, customComponents.count == 3 else { return nil }
+        return Color(red: customComponents[0], green: customComponents[1], blue: customComponents[2])
+    }
+
     var customColor: Color? {
+        if index == Self.custom {
+            return savedCustomColor ?? SettingsSheet.accents[SettingsSheet.defaultAccentIndex].color
+        }
         guard SettingsSheet.accents.indices.contains(index) else { return nil }
         return SettingsSheet.accents[index].color
     }
 
-    private init() {
+    func select(_ selection: Int) {
+        guard selection == Self.custom else {
+            if index == Self.custom {
+                let panel = NSColorPanel.shared
+                panel.setTarget(nil)
+                panel.setAction(nil)
+                panel.orderOut(nil)
+            }
+            index = selection
+            return
+        }
+
+        let panel = NSColorPanel.shared
+        panel.showsAlpha = false
+        panel.isContinuous = true
+        panel.color = NSColor(savedCustomColor ?? .crossbelt)
+        panel.setTarget(self)
+        panel.setAction(#selector(updateCustomColor(_:)))
+        updateCustomColor(panel)
+        panel.makeKeyAndOrderFront(nil)
+    }
+
+    @objc private func updateCustomColor(_ panel: NSColorPanel) {
+        guard let rgb = panel.color.usingColorSpace(.sRGB) else { return }
+        let components = [Double(rgb.redComponent), Double(rgb.greenComponent), Double(rgb.blueComponent)]
+        if customComponents != components {
+            customComponents = components
+            UserDefaults.standard.set(components, forKey: "customAccent")
+        }
+        if index != Self.custom { index = Self.custom }
+    }
+
+    private override init() {
+        super.init()
         systemColorsObserver = NotificationCenter.default.publisher(for: NSColor.systemColorsDidChangeNotification)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.systemColorRevision += 1 }
