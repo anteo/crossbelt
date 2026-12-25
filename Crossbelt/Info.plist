@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>SUFeedURL</key>
+	<string>https://github.com/anteo/crossbelt/releases/latest/download/appcast.xml</string>
+	<key>SUPublicEDKey</key>
+	<string>lIzBKVTwzepoVCsM/HjSuek3W/1AuDV6Wtt2kfGFIgU=</string>
+	<key>SUAutomaticallyUpdate</key>
+	<true/>
+	<key>SUVerifyUpdateBeforeExtraction</key>
+	<true/>
+	<key>SURequireSignedFeed</key>
+	<true/>
+	<key>SURequireFeedBundleIdentifier</key>
+	<true/>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Crossbelt uses the microphone only while you speak into the search field.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Crossbelt turns your speech into text for the search field.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Crossbelt looks for file servers on your local network so you can open them from the sidebar.</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_smb._tcp</string>
+		<string>_afp._tcp</string>
+	</array>
+	<key>UTExportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>com.anteo.crossbelt.external-tool</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>com.anteo.crossbelt.pane-tab</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+		</dict>
+	</array>
+</dict>
+</plist>

@@ -11,16 +11,17 @@ from pathlib import Path
 from urllib.parse import quote
 
 
-APP_NAME = "Filetor+"
-REPO = "anteo/filetor-plus"
+APP_NAME = "Crossbelt"
+REPO = "anteo/crossbelt"
 GITHUB = f"https://github.com/{REPO}"
-RELEASE_BRANCH = "plus"
-PROJECT = Path("Filetor.xcodeproj/project.xcproj")
+RELEASE_BRANCH = "main"
+PROJECT = Path("Crossbelt.xcodeproj/project.xcproj")
 CHANGELOG = Path("CHANGELOG.md")
 APP_INFO = Path(f"build/Build/Products/Release/{APP_NAME}.app/Contents/Info.plist")
 ARCHIVE = Path(f"build/{APP_NAME}.zip")
 APPCAST = ARCHIVE.with_name("appcast.xml")
 SPARKLE_TOOLS = Path("build/SourcePackages/artifacts/sparkle/Sparkle/bin")
+# The signing key is stored under its original account in the release Keychain.
 SPARKLE_KEY_ACCOUNT = "com.anteo.Filetor"
 SPARKLE_NS = "http://www.andymatuschak.org/xml-namespaces/sparkle"
 VERSION_COMPONENT = r"(?:0|[1-9][0-9]*)"
@@ -235,13 +236,13 @@ def release(requested_version=None):
 
 
 if __name__ == "__main__":
-    lock_path = Path(output("git", "rev-parse", "--git-path", "filetor-release.lock"))
+    lock_path = Path(output("git", "rev-parse", "--git-path", "crossbelt-release.lock"))
     with lock_path.open("a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise SystemExit(f"A {APP_NAME} release is already running.")
         try:
-            release(os.environ.get("FILETOR_RELEASE_VERSION") or None)
+            release(os.environ.get("CROSSBELT_RELEASE_VERSION") or None)
         except subprocess.CalledProcessError as error:
             raise SystemExit(error.returncode)

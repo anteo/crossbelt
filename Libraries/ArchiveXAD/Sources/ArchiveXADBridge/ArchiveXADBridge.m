@@ -3,7 +3,7 @@
 #import <XADMaster/XADException.h>
 #import <XADMaster/XADPath.h>
 
-NSErrorDomain const FTXADErrorDomain = @"com.anteo.Filetor.XADMaster";
+NSErrorDomain const FTXADErrorDomain = @"com.anteo.Crossbelt.XADMaster";
 
 static void SetArchiveError(NSError **error, FTXADErrorCode code, XADError reason) {
     if (error) {

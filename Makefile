@@ -1,5 +1,5 @@
 CONFIGURATION ?= Release
-APP_BUNDLE := Filetor+.app
+APP_BUNDLE := Crossbelt.app
 APP := build/Build/Products/$(CONFIGURATION)/$(APP_BUNDLE)
 INSTALL_CONFIGURATION ?= Debug
 INSTALL_APP := build/Build/Products/$(INSTALL_CONFIGURATION)/$(APP_BUNDLE)
@@ -12,8 +12,8 @@ endif
 .PHONY: build run install zip release clean
 
 build:
-	xcodebuild -project Filetor.xcodeproj \
-		-scheme Filetor \
+	xcodebuild -project Crossbelt.xcodeproj \
+		-scheme Crossbelt \
 		-configuration "$(CONFIGURATION)" \
 		-destination 'platform=macOS' \
 		-derivedDataPath "$(CURDIR)/build" \
@@ -27,11 +27,11 @@ install:
 	swift scripts/install.swift "$(INSTALL_APP)" "$(INSTALLED_APP)"
 
 zip: build
-	rm -f "build/Filetor+.new.zip"
-	ditto -c -k --sequesterRsrc --keepParent "$(APP)" "build/Filetor+.new.zip"
-	mv -f "build/Filetor+.new.zip" "build/Filetor+.zip"
+	rm -f "build/Crossbelt.new.zip"
+	ditto -c -k --sequesterRsrc --keepParent "$(APP)" "build/Crossbelt.new.zip"
+	mv -f "build/Crossbelt.new.zip" "build/Crossbelt.zip"
 
-release: export FILETOR_RELEASE_VERSION := $(VERSION)
+release: export CROSSBELT_RELEASE_VERSION := $(VERSION)
 release:
 	python3 scripts/release.py
 
