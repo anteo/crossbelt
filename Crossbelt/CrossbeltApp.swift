@@ -67,7 +67,8 @@ struct WindowRoot: View {
 
 struct CrossbeltApp: App {
     @NSApplicationDelegateAdaptor(CrossbeltApplicationDelegate.self) private var lifecycle
-    static let forkCredit = L10n.text("Fork maintained by Anton Argirov")
+    static let upstreamCredit = L10n.text("Based on Filetor by David Praznik")
+    static let upstreamRepository = URL(string: "https://github.com/davidpraznik/Filetor")!
 
     init() {
         // Crossbelt has its own tabs; the system tab bar would draw over the toolbar.
@@ -119,20 +120,14 @@ struct CrossbeltCommands: Commands {
         CommandGroup(after: .newItem) { menuItems(.file) }
         CommandGroup(replacing: .appInfo) {
             Button(L10n.text("About Crossbelt")) {
-                let repo = "github.com/\(UpdateChecker.repo)"
-                let credits = NSMutableAttributedString(
-                    string: "\(CrossbeltApp.forkCredit)\n\(repo)",
-                    attributes: [.font: NSFont.systemFont(ofSize: 11)]
-                )
-                credits.addAttribute(.link, value: URL(string: "https://\(repo)")!, range: credits.mutableString.range(of: repo))
                 let center = NSMutableParagraphStyle()
                 center.alignment = .center
-                credits.addAttribute(.paragraphStyle, value: center, range: NSRange(location: 0, length: credits.length))
-                NSApp.orderFrontStandardAboutPanel(options: [
-                    .applicationVersion: UpdateChecker.installedVersionLabel,
-                    .version: "",
-                    .credits: credits,
+                let credits = NSAttributedString(string: CrossbeltApp.upstreamCredit, attributes: [
+                    .link: CrossbeltApp.upstreamRepository,
+                    .font: NSFont.systemFont(ofSize: 11),
+                    .paragraphStyle: center,
                 ])
+                NSApp.orderFrontStandardAboutPanel(options: [.credits: credits])
             }
             Button(L10n.text("Check for updates")) { UpdateChecker.shared.check() }
                 .disabled(!UpdateChecker.shared.canCheckForUpdates)

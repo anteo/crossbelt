@@ -88,11 +88,16 @@ struct SettingsSheet: View {
         }
     }
 
-    private func row<Trailing: View>(_ title: String, _ subtitle: String? = nil, last: Bool = false, @ViewBuilder trailing: () -> Trailing) -> some View {
+    private func row<Trailing: View>(_ title: String, _ subtitle: String? = nil, last: Bool = false,
+                                     link: URL? = nil, @ViewBuilder trailing: () -> Trailing) -> some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
+                    if let link {
+                        Link(title, destination: link)
+                    } else {
+                        Text(title)
+                    }
                     if let subtitle {
                         Text(subtitle).font(.system(size: 11 * s)).foregroundStyle(.secondary)
                     }
@@ -631,7 +636,7 @@ struct SettingsSheet: View {
         case .about:
             group {
                 row(aboutLine) { EmptyView() }
-                row(CrossbeltApp.forkCredit) { EmptyView() }
+                row(CrossbeltApp.upstreamCredit, link: CrossbeltApp.upstreamRepository) { EmptyView() }
                 row("anteo.github.io/crossbelt") {
                     Link(L10n.text("Open"), destination: URL(string: "https://anteo.github.io/crossbelt/")!)
                 }

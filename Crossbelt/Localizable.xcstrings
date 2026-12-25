@@ -2799,6 +2799,17 @@
         }
       }
     },
+    "Based on Filetor by David Praznik" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Основано на Filetor Дэвида Празника"
+          }
+        }
+      }
+    },
     "Before name" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -5911,17 +5922,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Создаваемые папки"
-          }
-        }
-      }
-    },
-    "Fork maintained by Anton Argirov" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Форк поддерживает Антон Аргиров"
           }
         }
       }
