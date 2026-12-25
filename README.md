@@ -159,7 +159,7 @@ The builds are not signed with a paid Apple Developer account and are not notari
 2. Open System Settings > Privacy & Security and scroll down to the Security section.
 3. Click Open Anyway next to Filetor and confirm.
 
-You only need to do this once.
+macOS may ask you to do this again after an update. If no message or button appears and the app still does not open, log out of your Mac, log back in and open Filetor again.
 
 ### Full Disk Access (optional)
 
