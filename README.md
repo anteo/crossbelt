@@ -126,7 +126,7 @@ Type what you need in the search field, for example "VectorCraft and Illustrator
 ## Settings
 
 <p>
-  <img src="docs/filetor-settings-v6.png" alt="Filetor Settings: Appearance and AI" width="100%">
+  <img src="docs/filetor-settings-v7.png" alt="Filetor Settings: Appearance and AI" width="100%">
 </p>
 
 - General: launch at login, open with two panes, show hidden files, search the local network for servers, automatic update check.
