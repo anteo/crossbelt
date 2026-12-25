@@ -135,6 +135,13 @@ struct FileListView: View {
             let count = n == 1 ? "1 item" : "\(n) items"
             return (pane.tagSearching ? "Searching, " : "") + (pane.savedSearchID != nil ? "\(count) in \(tag)" : "\(count) tagged \(tag)")
         }
+        if pane.viewMode == 3, pane.tagFilter == nil {
+            let n = pane.searchResults.count
+            let files = n >= 5000 ? "First 5000 files" : n == 1 ? "1 file" : "\(n) files"
+            if pane.searching { return "\(files), searching (\(pane.foldersScanned.formatted()) folders)" }
+            let free = freeText
+            return "\(files) in all subfolders" + (free.isEmpty ? "" : ", " + free)
+        }
         if pane.searchActive {
             let n = pane.searchResults.count
             let results = n == 1 ? "1 result" : "\(n) results"

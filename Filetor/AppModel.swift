@@ -442,6 +442,7 @@ final class AppModel {
 
     func newFolder() {
         let pane = active
+        if pane.viewMode == 3 { pane.viewMode = 0 }   // flat view shows no folders
         let dir = pane.currentURL
         // The disk work runs off the main thread: an external disk that is waking up can take seconds,
         // and the window must stay usable meanwhile.
@@ -492,6 +493,7 @@ final class AppModel {
         guard let first = urls.first else { return }
         let dir = first.deletingLastPathComponent()
         let pane = active
+        if pane.viewMode == 3 { pane.viewMode = 0 }
         let chosen = Array(urls)
         Task { [weak self, weak pane] in
             let result = await Task.detached(priority: .userInitiated) { () -> Result<(folder: URL, moves: [(from: URL, to: URL)]), Error> in

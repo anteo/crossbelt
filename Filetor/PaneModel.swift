@@ -64,7 +64,7 @@ final class PaneModel: Identifiable {
     @ObservationIgnored private var tagTask: Task<Void, Never>?
     var title: String { tagFilter ?? CloudLocation.title(for: currentURL) }
     @ObservationIgnored private var searchTask: Task<Void, Never>?
-    var searchActive: Bool { tagFilter == nil && (aiQuery != nil || (searchSubfolders && !filter.isEmpty)) }
+    var searchActive: Bool { tagFilter == nil && (viewMode == 3 || aiQuery != nil || (searchSubfolders && !filter.isEmpty)) }
     /// A search the AI turned from a sentence into filters. Searches all subfolders of the current folder.
     var aiQuery: AIQuery? { didSet { restartSearch() } }
     var aiAsking = false
@@ -91,7 +91,7 @@ final class PaneModel: Identifiable {
             aiAsking = false
             aiMessage = nil
             if aiQuery != nil { aiQuery = nil }
-            else if searchSubfolders { restartSearch() }
+            else if searchSubfolders || viewMode == 3 { restartSearch() }
         }
     }
 
@@ -125,8 +125,13 @@ final class PaneModel: Identifiable {
         aiQuery = nil
         filter = ""
     }
-    /// 0 = list, 1 = icons, 2 = columns (columns not built yet, shows the list)
-    var viewMode = 0 { didSet { saveFolderView() } }
+    /// 0 = list, 1 = icons, 2 = columns, 3 = flat view (the files of all subfolders in one list)
+    var viewMode = 0 {
+        didSet {
+            saveFolderView()
+            if (oldValue == 3) != (viewMode == 3) { restartSearch() }
+        }
+    }
     var showHidden = UserDefaults.standard.bool(forKey: "showHidden")
 
     private var backStack: [URL] = []
@@ -151,7 +156,7 @@ final class PaneModel: Identifiable {
     private func ordered(_ list: [FileItem]) -> [FileItem] {
         let sorted = list.sorted(using: sortOrder)
         let foldersFirst = UserDefaults.standard.object(forKey: "foldersFirst") as? Bool ?? true
-        guard foldersFirst else { return sorted }
+        guard foldersFirst, viewMode != 3 else { return sorted }
         return sorted.filter { $0.isDirectory } + sorted.filter { !$0.isDirectory }
     }
 
@@ -420,6 +425,7 @@ final class PaneModel: Identifiable {
     func reloadKeepingSelection() {
         reload(keepSelection: true)
         if tagFilter != nil { startTagQuery() }
+        else if viewMode == 3 { restartSearch() }
     }
 
     // MARK: Tags
@@ -582,9 +588,10 @@ final class PaneModel: Identifiable {
         let query = filter
         let ai = aiQuery
         let hidden = showHidden
+        let filesOnly = viewMode == 3
         let stream = AsyncStream<SearchBatch> { cont in
             let worker = Task.detached(priority: .userInitiated) {
-                Self.scan(root: root, query: query, ai: ai, hidden: hidden, into: cont)
+                Self.scan(root: root, query: query, ai: ai, hidden: hidden, filesOnly: filesOnly, into: cont)
                 cont.finish()
             }
             cont.onTermination = { _ in worker.cancel() }
@@ -606,7 +613,7 @@ final class PaneModel: Identifiable {
         }
     }
 
-    nonisolated private static func scan(root: URL, query: String, ai: AIQuery?, hidden: Bool, into cont: AsyncStream<SearchBatch>.Continuation) {
+    nonisolated private static func scan(root: URL, query: String, ai: AIQuery?, hidden: Bool, filesOnly: Bool, into cont: AsyncStream<SearchBatch>.Continuation) {
         var options: FileManager.DirectoryEnumerationOptions = [.skipsPackageDescendants]
         if !hidden { options.insert(.skipsHiddenFiles) }
         guard let en = FileManager.default.enumerator(
@@ -619,8 +626,10 @@ final class PaneModel: Identifiable {
             if Task.isCancelled { return }
             let values = try? url.resourceValues(forKeys: Set(AIQuery.resourceKeys))
             if values?.isDirectory == true { folders += 1 }
-            let hit: Bool
-            if let ai { hit = values.map { ai.matches(url, $0) } ?? false } else { hit = url.lastPathComponent.localizedCaseInsensitiveContains(query) }
+            var hit: Bool
+            if let ai { hit = values.map { ai.matches(url, $0) } ?? false } else { hit = query.isEmpty || url.lastPathComponent.localizedCaseInsensitiveContains(query) }
+            // Flat view lists files only. A package (an app, a .sketch document) counts as a file.
+            if filesOnly, values?.isDirectory == true, (try? url.resourceValues(forKeys: [.isPackageKey]))?.isPackage != true { hit = false }
             if hit {
                 batch.append(url)
                 found += 1
