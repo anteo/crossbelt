@@ -30,19 +30,23 @@ Type what you need in the search field, for example "VectorCraft and Illustrator
 
 **Browsing**
 - Two panes side by side, with tabs in each pane. Swap the panes or switch to a single pane.
-- List, icon and column views, a filter field and an info panel with details and a preview.
+- List, icon, column, flat and gallery views, a filter field and an info panel with details and a preview.
+- Flat View lists the files of all subfolders in one list.
+- Gallery View shows a large preview of the selected file with a strip of thumbnails under it. Arrow keys move along the strip.
+- Typed filters in the search field: `ext:pdf`, `kind:image` (image, video, audio, folder), `size:>10mb`, `date:week` (today, week, month, year). Combine several of them. They work without AI, and clicking the field lists them.
 - Search in subfolders: turn it on next to the filter field and the list shows matches from all subfolders, with a Folder column and a Stop button.
 - Folders open in place as a tree in the list view, with a disclosure arrow.
 - Columns of the list view (order and width) stay the same in both panes.
 - Open folders and tabs of both panes are restored when you start the app.
 - Sidebar with Favorites, Folders (a tree of your home folder and the folders below it), Locations (cloud storage such as iCloud Drive, Google Drive, Dropbox and OneDrive, disks with eject, and Network), Searches and Tags. Drag the sections, and the rows inside Locations, into your own order. Each part can be shown or hidden in Settings > Window, or with a right-click in the sidebar.
-- Right-click a folder in the path bar for the same actions as in the list.
+- Right-click a folder in the path bar for the same actions as in the list. The icon, column and gallery views have the same right-click menu as the list.
 - The view mode and the sort order are remembered for each folder. In column view the chain of open folders is restored when you start the app.
 - Quick Look on the space bar. On a folder or an archive, the space bar shows what is inside it.
 - Themed folder icons (optional): Finder or Glass folders, with symbols for common folders such as Documents, Downloads, Pictures, Designs, Code, Public and Applications. Choose a multicolour or a single folder colour (Settings > Appearance).
 
 **Moving files**
 - Drag and drop between the panes, the sidebar and the Drop Stack. Copy by default, hold Command to move.
+- Drop Stack collects files from different folders. It is a small window that opens from its toolbar button, or by itself while you drag files, and can be moved anywhere. You can also add files to it from the right-click menu.
 - Copy to Other Pane, Move to Other Pane, Copy to… and Move to… with a progress indicator and conflict handling.
 - Undo and redo (⌘Z, ⇧⌘Z) for rename, move to Trash, new file or folder, copy and move.
 - Rename in the row, like in Finder.
