@@ -165,6 +165,8 @@ You only need to do this once.
 
 Without it, macOS asks for permission for each protected folder separately. To stop the prompts, open System Settings > Privacy & Security > Full Disk Access, drag Filetor.app into the list and restart Filetor. Settings > Folder access shows whether it is on.
 
+On macOS 27.3 and later, turning on Full Disk Access shows a warning that your Mac will not be able to protect your data from Filetor. macOS shows this warning for apps that get this access, because it really does let an app read, change and delete your files. Filetor is a file manager, so it needs access to the folders you want to work with. You can leave Full Disk Access off and allow folders one by one when macOS asks, or use the option in macOS 27.3 to limit the access to folders you choose.
+
 The builds are not signed with a paid Apple Developer account, so macOS drops this permission after an update. Remove Filetor from the list and drag it in again.
 
 ## Build from source
