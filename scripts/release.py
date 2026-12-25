@@ -21,8 +21,7 @@ APP_INFO = Path(f"build/Build/Products/Release/{APP_NAME}.app/Contents/Info.plis
 ARCHIVE = Path(f"build/{APP_NAME}.zip")
 APPCAST = ARCHIVE.with_name("appcast.xml")
 SPARKLE_TOOLS = Path("build/SourcePackages/artifacts/sparkle/Sparkle/bin")
-# The signing key is stored under its original account in the release Keychain.
-SPARKLE_KEY_ACCOUNT = "com.anteo.Filetor"
+SPARKLE_KEY_ACCOUNT = "com.anteo.Crossbelt"
 SPARKLE_NS = "http://www.andymatuschak.org/xml-namespaces/sparkle"
 VERSION_COMPONENT = r"(?:0|[1-9][0-9]*)"
 VERSION = rf"{VERSION_COMPONENT}\.{VERSION_COMPONENT}\.{VERSION_COMPONENT}"
