@@ -6,6 +6,10 @@
 
 - Filetor+ is now **Crossbelt**, with a new app icon and refreshed branding on the website and in the README.
 
+### Languages
+
+- Crossbelt now supports German, French, Spanish, Brazilian Portuguese, Simplified Chinese, Japanese, and Italian, alongside English and Russian. Choose your interface language in **System Settings → General → Language & Region → Applications**. **Settings → General** in Crossbelt shows the active language.
+
 ### Bug fixes
 
 - Fix high CPU usage while idle by reusing each window's model across interface updates. This prevents unnecessary folder reads on local disks and mounted shares.

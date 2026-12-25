@@ -3,6 +3,13 @@ import Foundation
 nonisolated enum AppLanguage: String {
     case english = "en"
     case russian = "ru"
+    case german = "de"
+    case french = "fr"
+    case spanish = "es"
+    case brazilianPortuguese = "pt-BR"
+    case simplifiedChinese = "zh-Hans"
+    case japanese = "ja"
+    case italian = "it"
 
     static let current = Bundle.main.preferredLocalizations.first.flatMap(AppLanguage.init(rawValue:)) ?? .english
 
@@ -10,6 +17,13 @@ nonisolated enum AppLanguage: String {
         switch self {
         case .english: "English"
         case .russian: "Русский"
+        case .german: "Deutsch"
+        case .french: "Français"
+        case .spanish: "Español"
+        case .brazilianPortuguese: "Português (Brasil)"
+        case .simplifiedChinese: "简体中文"
+        case .japanese: "日本語"
+        case .italian: "Italiano"
         }
     }
 
