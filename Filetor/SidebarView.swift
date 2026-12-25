@@ -366,7 +366,6 @@ struct SidebarView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14 * s) {
-                dropStack
                 ForEach(order, id: \.self) { title in
                     sectionView(title)
                 }
@@ -563,56 +562,6 @@ struct SidebarView: View {
                 }
             }
         }
-    }
-
-    @State private var dropTargeted = false
-
-    private var dropStack: some View {
-        VStack(alignment: .leading, spacing: 6 * s) {
-            Text("Drop Stack")
-                .font(.system(size: 11.5 * s, weight: .semibold))
-                .foregroundStyle(Color.primary.opacity(0.4))
-                .padding(.horizontal, 8)
-            if app.dropStack.isEmpty {
-                VStack(spacing: 4 * s) {
-                    Image(systemName: "square.3.layers.3d")
-                        .font(.system(size: 16 * s, weight: .light))
-                    Text("Drag files here to collect them")
-                        .font(.system(size: 13 * s))
-                        .multilineTextAlignment(.center)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .foregroundStyle(Color.primary.opacity(0.5))
-                .padding(.horizontal, 16)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 12 * s)
-            } else {
-                VStack(spacing: 0) {
-                    DropStackList(urls: app.dropStack, scale: s) { removed in
-                        app.dropStack.removeAll { removed.contains($0) }
-                    }
-                    .frame(height: DropStackList.rowHeight(s) * CGFloat(app.dropStack.count))
-                    Button("Clear") { app.dropStack.removeAll() }
-                        .buttonStyle(.plain)
-                        .font(.system(size: 11.5 * s))
-                        .foregroundStyle(Color.primary.opacity(0.5))
-                        .padding(.top, 4 * s)
-                        .frame(maxWidth: .infinity, alignment: .trailing)
-                        .padding(.horizontal, 8)
-                }
-                .padding(.vertical, 6 * s)
-            }
-        }
-        .overlay(
-            RoundedRectangle(cornerRadius: 8)
-                .strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
-                .foregroundStyle(dropTargeted ? Color.filetor : Color.primary.opacity(0.3))
-                .padding(.top, 20 * s)
-        )
-        .dropDestination(for: URL.self) { urls, _ in
-            for u in urls where !app.dropStack.contains(u) { app.dropStack.append(u) }
-            return true
-        } isTargeted: { dropTargeted = $0 }
     }
 }
 

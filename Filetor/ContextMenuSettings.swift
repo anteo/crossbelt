@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 // MARK: Built-in commands
 
 enum MenuCommand: String, CaseIterable, Identifiable {
-    case openWith, copyToPane, moveToPane, tags, compress, archiveProject, imageTools
+    case openWith, copyToPane, moveToPane, addToDropStack, tags, compress, archiveProject, imageTools
     case copyPath, touch, getInfo, share, reveal, terminal, favorites, deleteNow
     case newFolderWithSelection, showPackage, showInFolder, containingWindow, containingTab
 
@@ -16,6 +16,7 @@ enum MenuCommand: String, CaseIterable, Identifiable {
         case .openWith: "Open With"
         case .copyToPane: "Copy to Other Pane"
         case .moveToPane: "Move to Other Pane"
+        case .addToDropStack: "Add to Drop Stack"
         case .tags: "Tags"
         case .compress: "Compress and Decompress"
         case .archiveProject: "Archive Project…"
@@ -77,7 +78,7 @@ enum MenuLayout {
 
     static let defaults: [String] = [
         "f:open", "c:openWith", "s:1",
-        "f:rename", "c:copyToPane", "c:moveToPane", "s:2",
+        "f:rename", "c:copyToPane", "c:moveToPane", "c:addToDropStack", "s:2",
         "c:tags", "s:3",
         "c:compress", "c:archiveProject", "c:imageTools", "c:newFolderWithSelection", "s:4",
         "c:copyPath", "c:touch", "c:getInfo", "c:share", "c:reveal", "c:terminal", "c:showPackage", "s:5",

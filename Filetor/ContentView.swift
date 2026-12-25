@@ -127,6 +127,7 @@ struct ContentView: View {
         .navigationTitle(pane.title)
         .toolbar(removing: .sidebarToggle)
         .background(NativeToolbarRemover(trigger: "\(app.sidebarVisibility)"))
+        .background(AnchorView { app.dropStackWindow.attach(app, windowView: $0) })
         .background {
             // Keyboard shortcuts (the toolbar buttons are drawn by CustomToolbar).
             Group {
@@ -147,6 +148,8 @@ struct ContentView: View {
                     Button("Close Search") { app.showSearchPopup = false }.keyboardShortcut(.escape, modifiers: [])
                 } else if app.showShortcuts {
                     Button("Close Shortcuts") { app.showShortcuts = false }.keyboardShortcut(.escape, modifiers: [])
+                } else if app.dropStackOpen {
+                    Button("Close Drop Stack") { app.dropStackWindow.close() }.keyboardShortcut(.escape, modifiers: [])
                 }
             }
             .opacity(0)

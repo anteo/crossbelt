@@ -25,6 +25,7 @@ enum ToolCatalog {
         "title": ("Title", "textformat"),
         "search": ("Search", "magnifyingglass"),
         "view": ("View", "list.bullet"),
+        "dropStack": ("Drop Stack", "square.3.layers.3d"),
         "space": ("Space", "rectangle.dashed"),
         "flex": ("Flexible Space", "arrow.left.and.right"),
     ]
@@ -102,11 +103,11 @@ enum ToolCatalog {
         "quickLook", "hidden", "newFolder", "projectFolder", "newFile", "newTab",
         "open", "rename", "duplicate", "copy", "move", "trash", "compress",
         "decompress", "convert", "optimize", "stripMeta", "touch", "copyPath", "terminal", "reload",
-        "airdrop", "connect", "info", "customize", "search", "space", "flex",
+        "airdrop", "dropStack", "connect", "info", "customize", "search", "space", "flex",
     ]
 
     static let defaultKinds: [String] = [
-        "sidebar", "backfwd", "title", "flex", "airdrop", "terminal", "touch", "customize", "reload",
+        "sidebar", "backfwd", "title", "flex", "airdrop", "dropStack", "terminal", "touch", "customize", "reload",
         "newFolder", "copyPath", "connect", "swap", "view", "dual", "search",
     ]
 }
@@ -127,6 +128,25 @@ final class ToolbarModel {
             entries = ToolCatalog.defaultKinds.map { ToolbarEntry(kind: $0) }
         }
         showLabels = UserDefaults.standard.object(forKey: Self.labelsKey) as? Bool ?? true
+        addDropStackOnce()
+    }
+
+    /// Drop Stack moved from the sidebar to the toolbar: a saved toolbar gets the button once.
+    /// Removing it later is respected.
+    private func addDropStackOnce() {
+        let done = "toolbar.addedDropStack"
+        guard !UserDefaults.standard.bool(forKey: done) else { return }
+        UserDefaults.standard.set(true, forKey: done)
+        guard !contains("dropStack") else { return }
+        let entry = ToolbarEntry(kind: "dropStack")
+        if let i = entries.firstIndex(where: { $0.kind == "airdrop" }) {
+            entries.insert(entry, at: i + 1)
+        } else if let i = entries.firstIndex(where: { ["terminal", "view", "search"].contains($0.kind) }) {
+            entries.insert(entry, at: i)
+        } else {
+            entries.append(entry)
+        }
+        save()
     }
 
     func save() {

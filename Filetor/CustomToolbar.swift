@@ -52,17 +52,24 @@ struct CustomToolbar: View {
     private var model: ToolbarModel { app.toolbarModel }
     private var s: CGFloat { UIScale.value(textSize) }
 
-    private var buttonWidth: CGFloat { (model.showLabels ? 62 : 44) * s }
+    /// An icon button is as wide as its label plus the same space on both sides,
+    /// so the gaps between neighbouring labels are equal everywhere in the toolbar.
+    private func buttonWidth(_ kind: String) -> CGFloat {
+        guard model.showLabels else { return 44 * s }
+        let font = NSFont.systemFont(ofSize: 10.5 * s)
+        let label = (ToolCatalog.title(kind) as NSString).size(withAttributes: [.font: font]).width
+        return max(44 * s, label.rounded(.up) + 18 * s)
+    }
 
     private func width(_ kind: String) -> CGFloat {
         switch kind {
-        case "backfwd": return 100 * s
-        case "title": return 190 * s
-        case "search": return 180 * s
-        case "view": return 156 * s
+        case "backfwd": return 86 * s
+        case "title": return 202 * s
+        case "search": return 192 * s
+        case "view": return 164 * s
         case "space": return 18 * s
         case "flex": return 0
-        default: return buttonWidth
+        default: return buttonWidth(kind)
         }
     }
 
@@ -148,6 +155,8 @@ struct CustomToolbar: View {
                 Button("As Columns") { app.active.viewMode = 2 }
                 Button("Flat View") { app.active.viewMode = 3 }
             }
+        } else if entry.kind == "dropStack" {
+            Button("Drop Stack") { app.dropStackWindow.toggle() }
         } else if let def = ToolCatalog.def(entry.kind) {
             Button(def.title) { def.run(app) }
                 .disabled(isDisabled(def))
@@ -165,6 +174,8 @@ struct CustomToolbar: View {
             Spacer(minLength: 0)
         case "space":
             Spacer().frame(width: 18 * s)
+        case "dropStack":
+            DropStackButton(app: app, showLabel: model.showLabels, width: width("dropStack"))
         case "backfwd":
             VStack(spacing: 3) {
                 HStack(spacing: 0) {
@@ -188,17 +199,20 @@ struct CustomToolbar: View {
                 .buttonStyle(NavHalfStyle())
                 .clipShape(Capsule())
                 .background(Capsule().fill(Color.primary.opacity(0.07)))
+                // Same height as the icon buttons, so that all labels sit on one line.
+                .frame(height: 30 * s)
                 if model.showLabels {
                     Text("Back/Forward").font(.system(size: 10.5 * s)).foregroundStyle(.secondary)
                 }
             }
-            .frame(width: 100 * s, alignment: .leading)
+            .frame(width: width("backfwd"))
         case "title":
             Text(app.active.title)
                 .font(.system(size: 18 * s, weight: .semibold))
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .frame(width: 190 * s, alignment: .leading)
+                .padding(.leading, 12 * s)
         case "view":
             @Bindable var pane = app.active
             VStack(spacing: 3) {
@@ -210,7 +224,7 @@ struct CustomToolbar: View {
                             .frame(width: 34 * s, height: 24 * s)
                             .background {
                                 if pane.viewMode == i {
-                                    RoundedRectangle(cornerRadius: 6).fill(Color(nsColor: .controlBackgroundColor))
+                                    Capsule().fill(Color(nsColor: .controlBackgroundColor))
                                         .shadow(color: .black.opacity(0.12), radius: 0.8, y: 0.5)
                                 }
                             }
@@ -219,25 +233,26 @@ struct CustomToolbar: View {
                             .help(["As List", "As Icons", "As Columns", "Flat View"][i])
                     }
                 }
-                .padding(2)
-                .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.07)))
+                .padding(2 * s)
+                .background(Capsule().fill(Color.primary.opacity(0.07)))
                 .frame(height: 30 * s)
                 if model.showLabels {
                     Text("View").font(.system(size: 10.5 * s)).foregroundStyle(Color.primary.opacity(0.6))
                 }
             }
-            .frame(width: 154 * s)
+            .frame(width: width("view"))
         case "search":
             @Bindable var pane = app.active
             VStack(spacing: 3) {
                 FilterField(text: $pane.filter, subfolders: $pane.searchSubfolders, focusTrigger: app.focusSearch, onAsk: { pane.askAI(pane.filter) })
                     .onAppear { app.searchFieldVisible = true; app.showFilterBar = false }
                     .onDisappear { app.searchFieldVisible = false }
+                    .frame(height: 30 * s)
                 if model.showLabels {
                     Text("Search").font(.system(size: 10.5 * s)).foregroundStyle(.secondary)
                 }
             }
-            .frame(width: 180 * s)
+            .frame(width: width("search"))
         default:
             if let def = ToolCatalog.def(entry.kind) {
                 Button { def.run(app) } label: {
@@ -258,7 +273,7 @@ struct CustomToolbar: View {
                             Text(def.title).font(.system(size: 10.5 * s)).foregroundStyle(Color.primary.opacity(0.6)).lineLimit(1)
                         }
                     }
-                    .frame(width: buttonWidth - 4)
+                    .frame(width: width(entry.kind))
                 }
                 .buttonStyle(ToolButtonStyle())
                 .disabled(isDisabled(def))
@@ -344,10 +359,10 @@ struct FilterField: View {
             }
         }
         .font(.system(size: 12.5 * s))
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4 * s)
-        .frame(width: 174 * s)
-        .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 8))
+        .padding(.horizontal, 10)
+        // A capsule as high as the View and Back/Forward controls.
+        .frame(width: 184 * s, height: 28 * s)
+        .background(Color.primary.opacity(0.07), in: Capsule())
     }
 }
 

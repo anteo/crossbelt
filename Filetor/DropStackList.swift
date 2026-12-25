@@ -8,13 +8,47 @@ struct DropStackList: NSViewRepresentable {
     let scale: CGFloat
     let onRemove: (Set<URL>) -> Void
 
-    static func rowHeight(_ s: CGFloat) -> CGFloat { 24 * s }
+    static func rowHeight(_ s: CGFloat) -> CGFloat { 48 * s }
 
     final class StackTable: NSTableView {
         var onDelete: (() -> Void)?
         override func keyDown(with event: NSEvent) {
             if event.keyCode == 51 || event.keyCode == 117 { onDelete?() } else { super.keyDown(with: event) }
         }
+    }
+
+    /// A rounded grey row; the remove button shows while the row is under the pointer or selected.
+    final class StackRow: NSTableRowView {
+        weak var removeButton: NSButton? { didSet { update() } }
+        private var hovering = false { didSet { update() } }
+
+        override var isSelected: Bool { didSet { update() } }
+        override var isEmphasized: Bool {
+            get { false }
+            set {}
+        }
+
+        private func update() {
+            removeButton?.isHidden = !(hovering || isSelected)
+            needsDisplay = true
+        }
+
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            trackingAreas.forEach(removeTrackingArea)
+            addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+        }
+
+        override func mouseEntered(with event: NSEvent) { hovering = true }
+        override func mouseExited(with event: NSEvent) { hovering = false }
+
+        override func drawBackground(in dirtyRect: NSRect) {
+            guard hovering || isSelected else { return }
+            NSColor.labelColor.withAlphaComponent(isSelected ? 0.09 : 0.05).setFill()
+            NSBezierPath(roundedRect: bounds, xRadius: 6, yRadius: 6).fill()
+        }
+
+        override func drawSelection(in dirtyRect: NSRect) {}
     }
 
     func makeNSView(context: Context) -> NSScrollView {
@@ -61,8 +95,6 @@ struct DropStackList: NSViewRepresentable {
             c.urls = urls
             table.reloadData()
             table.selectRowIndexes(IndexSet(urls.indices.filter { keep.contains(urls[$0]) }), byExtendingSelection: false)
-        } else {
-            table.reloadData()
         }
     }
 
@@ -84,41 +116,61 @@ struct DropStackList: NSViewRepresentable {
             urls.indices.contains(row) ? urls[row] as NSURL : nil
         }
 
+        func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { StackRow() }
+
+        func tableView(_ tableView: NSTableView, didAdd rowView: NSTableRowView, forRow row: Int) {
+            guard let rowView = rowView as? StackRow, let cell = rowView.view(atColumn: 0) as? NSView else { return }
+            rowView.removeButton = cell.subviews.compactMap { $0 as? NSButton }.first
+        }
+
         func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
             guard urls.indices.contains(row) else { return nil }
             let s = parent.scale
             let url = urls[row]
             let cell = NSTableCellView()
 
-            let icon = NSImageView(image: ThemedFolderIcon.icon(forFile: url, side: 20 * s))
+            let icon = NSImageView(image: ThemedFolderIcon.icon(forFile: url, side: 32 * s))
+            icon.imageScaling = .scaleProportionallyUpOrDown
             icon.translatesAutoresizingMaskIntoConstraints = false
 
-            let text = NSTextField(labelWithString: url.lastPathComponent)
-            text.font = .systemFont(ofSize: 13 * s)
-            text.lineBreakMode = .byTruncatingTail
+            let name = NSTextField(labelWithString: url.lastPathComponent)
+            name.font = .systemFont(ofSize: 14 * s)
+            name.lineBreakMode = .byTruncatingMiddle
+
+            let folder = NSTextField(labelWithString: url.deletingLastPathComponent().lastPathComponent)
+            folder.font = .systemFont(ofSize: 12 * s)
+            folder.textColor = .secondaryLabelColor
+            folder.lineBreakMode = .byTruncatingMiddle
+
+            let text = NSStackView(views: [name, folder])
+            text.orientation = .vertical
+            text.alignment = .leading
+            text.spacing = 2
             text.translatesAutoresizingMaskIntoConstraints = false
+            for label in [name, folder] { label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal) }
 
             let remove = NSButton()
             remove.isBordered = false
             remove.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: "Remove")?
-                .withSymbolConfiguration(.init(pointSize: 9 * s, weight: .semibold))
+                .withSymbolConfiguration(.init(pointSize: 10 * s, weight: .semibold))
             remove.contentTintColor = NSColor.secondaryLabelColor
             remove.toolTip = "Remove from Drop Stack"
             remove.target = self
             remove.action = #selector(removeOne(_:))
-            remove.tag = row
+            remove.isHidden = true
             remove.translatesAutoresizingMaskIntoConstraints = false
 
+            cell.toolTip = url.path
             cell.addSubview(icon); cell.addSubview(text); cell.addSubview(remove)
             NSLayoutConstraint.activate([
-                icon.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 6),
+                icon.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 8),
                 icon.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
-                icon.widthAnchor.constraint(equalToConstant: 16 * s),
-                icon.heightAnchor.constraint(equalToConstant: 16 * s),
-                text.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 6 * s),
+                icon.widthAnchor.constraint(equalToConstant: 32 * s),
+                icon.heightAnchor.constraint(equalToConstant: 32 * s),
+                text.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 12),
                 text.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
-                text.trailingAnchor.constraint(lessThanOrEqualTo: remove.leadingAnchor, constant: -4),
-                remove.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -6),
+                text.trailingAnchor.constraint(equalTo: remove.leadingAnchor, constant: -8),
+                remove.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -8),
                 remove.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
                 remove.widthAnchor.constraint(equalToConstant: 16 * s),
             ])
@@ -126,8 +178,9 @@ struct DropStackList: NSViewRepresentable {
         }
 
         @objc func removeOne(_ sender: NSButton) {
-            guard urls.indices.contains(sender.tag) else { return }
-            parent.onRemove([urls[sender.tag]])
+            let row = table?.row(for: sender) ?? -1
+            guard urls.indices.contains(row) else { return }
+            parent.onRemove([urls[row]])
         }
 
         func removeSelected() {

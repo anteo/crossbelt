@@ -868,6 +868,15 @@ struct FileTableView: NSViewRepresentable {
                 menu.addItem(item("Copy to Other Pane") { [weak self] in self?.parent.app.transfer(urls, move: false) })
             case .moveToPane:
                 menu.addItem(item("Move to Other Pane") { [weak self] in self?.parent.app.transfer(urls, move: true) })
+            case .addToDropStack:
+                // Only when something in the selection is not in the Drop Stack yet.
+                guard urls.contains(where: { !parent.app.dropStack.contains($0) }) else { return }
+                menu.addItem(item("Add to Drop Stack") { [weak self] in
+                    guard let app = self?.parent.app else { return }
+                    app.addToDropStack(urls.sorted { $0.path < $1.path })
+                    // The count on the toolbar button shows the result; without the button, show the window.
+                    if app.dropStackWindow.buttonView?.window == nil { app.dropStackWindow.show(byDrag: false) }
+                })
             case .tags:
                 menu.addItem(tagsItem(urls))
             case .compress:

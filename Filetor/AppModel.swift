@@ -106,8 +106,15 @@ final class AppModel {
         didSet { UserDefaults.standard.set(showInfo, forKey: "showInfoPanel") }
     }
     let updater = UpdateChecker()
-    /// Files collected in the sidebar Drop Stack.
+    /// Files collected in the Drop Stack.
     var dropStack: [URL] = []
+    /// True while the Drop Stack window is open.
+    var dropStackOpen = false
+    let dropStackWindow = DropStackWindow()
+
+    func addToDropStack(_ urls: [URL]) {
+        for url in urls where url.isFileURL && !dropStack.contains(url) { dropStack.append(url) }
+    }
     /// The favorite being dragged out of the sidebar (set while the drag lasts).
     var draggingFavorite: URL?
 
