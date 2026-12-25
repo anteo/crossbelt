@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Branding
+
+- Filetor+ is now **Crossbelt**, with a new app icon and refreshed branding on the website and in the README.
+
 ### Bug fixes
 
 - Fix high CPU usage while idle by reusing each window's model across interface updates. This prevents unnecessary folder reads on local disks and mounted shares.
