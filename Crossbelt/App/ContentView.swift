@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 
 struct ContentView: View {
     let app: AppModel
-    @AppStorage("appearance") private var appearance = 0
+    @AppStorage("appearance") private var appearance = 2
     @AppStorage("showSidebar") private var showSidebar = true
     @AppStorage("textSize") private var textSize = 1
 

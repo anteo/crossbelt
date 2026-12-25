@@ -239,7 +239,7 @@ struct PaneFileIcon: View {
     private let selected: Bool
     private let interaction: PaneItemInteraction?
 
-    @AppStorage("themedFolders") private var themedFolders = false
+    @AppStorage(ThemedFolderIcon.preferenceKey) private var themedFolders = ThemedFolderIcon.enabledByDefault
     @AppStorage("folderColor") private var folderColor = "multi"
     @State private var image: NSImage?
     @State private var mediaPreview: NSImage?

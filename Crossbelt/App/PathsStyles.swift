@@ -133,7 +133,7 @@ final class AccentStore {
     static let shared = AccentStore()
     static let system = -1
 
-    var index = UserDefaults.standard.object(forKey: "accent") as? Int ?? AccentStore.system {
+    var index = UserDefaults.standard.object(forKey: "accent") as? Int ?? SettingsSheet.defaultAccentIndex {
         didSet { UserDefaults.standard.set(index, forKey: "accent") }
     }
 

@@ -12,7 +12,7 @@ struct SidebarView: View {
     let app: AppModel
     @Environment(\.appearsActive) private var appearsActive
     @AppStorage("textSize") private var textSize = 1
-    @AppStorage("themedFolders") private var themedFolders = false
+    @AppStorage(ThemedFolderIcon.preferenceKey) private var themedFolders = ThemedFolderIcon.enabledByDefault
     @AppStorage("folderColor") private var folderColor = "multi"
 
     private var favorites: [Place] { app.favorites.urls.map { app.favorites.place(for: $0) } }

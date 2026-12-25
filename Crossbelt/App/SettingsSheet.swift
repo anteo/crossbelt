@@ -32,10 +32,10 @@ struct SettingsSheet: View {
     let app: AppModel
     @Environment(\.closePanel) private var dismiss
 
-    @AppStorage("appearance") private var appearance = 0
+    @AppStorage("appearance") private var appearance = 2
     @AppStorage("textSize") private var textSize = 1
     @AppStorage("listIconSize") private var listIconSize = 17.0
-    @AppStorage("themedFolders") private var themedFolders = false
+    @AppStorage(ThemedFolderIcon.preferenceKey) private var themedFolders = ThemedFolderIcon.enabledByDefault
     @AppStorage("folderColor") private var folderColor = "multi"
     @AppStorage("striped") private var striped = true
     @AppStorage("statusBar") private var statusBar = true
@@ -62,6 +62,8 @@ struct SettingsSheet: View {
     @State private var localModels: [String] = []
     @State private var testing = false
 
+    static let defaultAccentIndex = 4 // Orange
+    // Keep the palette order stable because the selected index is stored in preferences.
     static let accents: [(name: String, color: Color)] = [
         (L10n.text("Blue"), .blue), (L10n.text("Purple"), .purple), (L10n.text("Pink"), Color(red: 1.0, green: 0.16, blue: 0.67)),
         (L10n.text("Red"), .red), (L10n.text("Orange"), .orange), (L10n.text("Green"), .green), (L10n.text("Graphite"), .gray),

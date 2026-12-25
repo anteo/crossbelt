@@ -10,7 +10,7 @@ struct FileListView: View {
     @AppStorage("statusBar") private var statusBar = true
     @AppStorage("listIconSize") private var listIconSize = 17.0
     @AppStorage("gridIconSize") private var gridIconSize = 48.0
-    @AppStorage("themedFolders") private var themedFolders = false
+    @AppStorage(ThemedFolderIcon.preferenceKey) private var themedFolders = ThemedFolderIcon.enabledByDefault
     @AppStorage("folderColor") private var folderColor = "multi"
     @State private var freeSpace: (url: URL, text: String)?
     var isActive = false

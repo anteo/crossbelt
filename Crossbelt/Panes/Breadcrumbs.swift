@@ -38,7 +38,7 @@ struct PaneHeaderBar<Icon: View, Title: View, Status: View, Actions: View>: View
         HStack(spacing: 0) {
             icon()
                 .font(.system(size: 26 * scale))
-                .foregroundStyle(Color.primary.opacity(0.55))
+                .foregroundStyle(Color.crossbelt)
                 .frame(width: 32 * scale)
                 .padding(.leading, 14)
 

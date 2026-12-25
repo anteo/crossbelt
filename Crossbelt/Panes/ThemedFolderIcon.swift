@@ -96,6 +96,9 @@ nonisolated enum FolderTheme: CaseIterable, Sendable {
 
 /// Draws the themed glass folders. Everything is drawn in a 120 x 100 grid, like the mockup.
 enum ThemedFolderIcon {
+    static let preferenceKey = "themedFolders"
+    static let enabledByDefault = true
+
     private static let cache = NSCache<NSString, NSImage>()
 
     // NSCache supports access from multiple threads.
@@ -147,7 +150,8 @@ enum ThemedFolderIcon {
 
     /// The glass icon for a folder when the theme is on, otherwise the system icon.
     static func icon(forFile url: URL, side: CGFloat, tint: FolderTint? = nil) -> NSImage {
-        if UserDefaults.standard.bool(forKey: "themedFolders") {
+        let isEnabled = UserDefaults.standard.object(forKey: preferenceKey) as? Bool ?? enabledByDefault
+        if isEnabled {
             let item = FileItem(url: url)
             let linkDestinationIsFolder = item.isLink && !item.isPackage && linksToFolder(item)
             if let style = style(for: item, linkDestinationIsFolder: linkDestinationIsFolder) {
@@ -225,17 +229,17 @@ enum ThemedFolderIcon {
         }
         let glass = panel(8, 22, 104, 72, 8)
         ctx.addPath(glass)
-        ctx.setFillColor(light.withAlphaComponent(0.6).cgColor)
+        ctx.setFillColor(light.withAlphaComponent(0.78).cgColor)
         ctx.fillPath()
 
         ctx.saveGState()
         ctx.addPath(glass)
         ctx.clip()
-        ctx.drawLinearGradient(white([(0, 0.42), (0.45, 0.08), (1, 0.16)]),
+        ctx.drawLinearGradient(white([(0, 0.26), (0.45, 0.04), (1, 0.1)]),
                                start: CGPoint(x: 0, y: 22), end: CGPoint(x: 0, y: 94), options: all)
         ctx.translateBy(x: 28.8, y: 25.6)
         ctx.scaleBy(x: 78, y: 54)
-        ctx.drawRadialGradient(white([(0, 0.45), (1, 0)]), startCenter: .zero, startRadius: 0,
+        ctx.drawRadialGradient(white([(0, 0.26), (1, 0)]), startCenter: .zero, startRadius: 0,
                                endCenter: .zero, endRadius: 1, options: [])
         ctx.restoreGState()
 
@@ -252,11 +256,11 @@ enum ThemedFolderIcon {
         ctx.saveGState()
         ctx.addPath(glass)
         ctx.clip()
-        ctx.drawLinearGradient(white([(0.5, 0), (1, 0.3)]), start: CGPoint(x: 0, y: 22), end: CGPoint(x: 0, y: 94), options: all)
+        ctx.drawLinearGradient(white([(0.5, 0), (1, 0.17)]), start: CGPoint(x: 0, y: 22), end: CGPoint(x: 0, y: 94), options: all)
         // Glow of light at the top of the glass, in the middle.
         ctx.translateBy(x: 60, y: 22)
         ctx.scaleBy(x: 42, y: 15)
-        ctx.drawRadialGradient(white([(0, 0.75), (0.45, 0.25), (1, 0)]), startCenter: .zero, startRadius: 0,
+        ctx.drawRadialGradient(white([(0, 0.55), (0.45, 0.18), (1, 0)]), startCenter: .zero, startRadius: 0,
                                endCenter: .zero, endRadius: 1, options: [])
         ctx.restoreGState()
         // Edge light: bright at the top left, gone by the middle, nothing at the bottom right.
