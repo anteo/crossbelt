@@ -67,7 +67,6 @@ struct SettingsSheet: View {
     @AppStorage("aiOtherModel") private var aiOtherModel = ""
     @AppStorage("aiLocalAddress") private var aiLocalAddress = AIStore.defaultLocalAddress
     @AppStorage("aiLocalModel") private var aiLocalModel = ""
-    @AppStorage("aiSendContents") private var aiSendContents = false
     @State private var apiKeyText = ""
     @State private var otherStatus = ""
     @State private var localStatus = ""
@@ -577,7 +576,7 @@ struct SettingsSheet: View {
             }
             .opacity(aiProvider == AIProvider.local.rawValue ? 0.55 : 1)
             group("Privacy") {
-                switchRow("Send file contents", subtitle: "Off: only names, dates, sizes and kinds are sent", isOn: $aiSendContents, last: true)
+                row("What is sent", "Only your sentence and today's date. File names and contents are never sent.", last: true) { EmptyView() }
             }
             Text("Nothing is changed without your confirmation. With Local, nothing leaves this Mac.")
                 .font(.system(size: 12 * s))
