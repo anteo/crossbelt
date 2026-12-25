@@ -4,6 +4,8 @@
 
 Crossbelt is a free, open-source dual-pane file manager for macOS, written in Swift and SwiftUI. Browse folders and archives side by side, move files between local and remote locations, compare folders, rename files in batches and run your own tools from the file list.
 
+Crossbelt is available in **nine languages** (English, French, German, Italian, Japanese, Brazilian Portuguese, Russian, Simplified Chinese, and Spanish). The interface follows the app language set in macOS.
+
 I maintain Crossbelt as a fork of [the original Filetor by David Praznik](https://github.com/davidpraznik/Filetor).
 
 ![Crossbelt with two file panes, Favorites, Glass folder icons, and the Drop Stack](docs/crossbelt-window.png)
