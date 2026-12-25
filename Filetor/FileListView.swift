@@ -84,9 +84,11 @@ struct FileListView: View {
     @ViewBuilder
     private var tableContent: some View {
         if pane.viewMode == 1 {
-            IconGridView(pane: pane, scale: scale, foldersFirst: foldersFirst, gridIconSize: gridIconSide, showExtensions: showExtensions, iconPreviews: iconPreviews, themed: themedFolders, tint: FolderTint.index(folderColor))
+            IconGridView(pane: pane, app: app, scale: scale, foldersFirst: foldersFirst, gridIconSize: gridIconSide, showExtensions: showExtensions, iconPreviews: iconPreviews, themed: themedFolders, tint: FolderTint.index(folderColor))
         } else if pane.viewMode == 2 {
-            ColumnsView(pane: pane, scale: scale)
+            ColumnsView(pane: pane, app: app, scale: scale)
+        } else if pane.viewMode == 4 {
+            GalleryView(pane: pane, app: app, scale: scale, showExtensions: showExtensions, themed: themedFolders)
         } else {
             listTable
         }

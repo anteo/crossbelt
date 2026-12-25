@@ -68,7 +68,7 @@ struct CustomToolbar: View {
         case "backfwd": return 86 * s
         case "title": return 202 * s
         case "search": return 192 * s
-        case "view": return 164 * s
+        case "view": return 200 * s
         case "space": return 18 * s
         case "flex": return 0
         default: return buttonWidth(kind)
@@ -159,6 +159,7 @@ struct CustomToolbar: View {
                 Button("As Icons") { app.active.viewMode = 1 }
                 Button("As Columns") { app.active.viewMode = 2 }
                 Button("Flat View") { app.active.viewMode = 3 }
+                Button("Gallery View") { app.active.viewMode = 4 }
             }
         } else if entry.kind == "dropStack" {
             Button("Drop Stack") { app.dropStackWindow.toggle() }
@@ -222,7 +223,7 @@ struct CustomToolbar: View {
             @Bindable var pane = app.active
             VStack(spacing: 3) {
                 HStack(spacing: 2) {
-                    ForEach(Array(["list.bullet", "square.grid.2x2", "rectangle.split.3x1", "list.bullet.indent"].enumerated()), id: \.offset) { i, name in
+                    ForEach(Array(["list.bullet", "square.grid.2x2", "rectangle.split.3x1", "list.bullet.indent", "squares.below.rectangle"].enumerated()), id: \.offset) { i, name in
                         Image(systemName: name)
                             .font(.system(size: 13 * s))
                             .foregroundStyle(pane.viewMode == i ? AnyShapeStyle(Color.filetor) : AnyShapeStyle(Color.primary.opacity(0.6)))
@@ -235,7 +236,7 @@ struct CustomToolbar: View {
                             }
                             .contentShape(Rectangle())
                             .onTapGesture { pane.viewMode = i }
-                            .help(["As List", "As Icons", "As Columns", "Flat View"][i])
+                            .help(["As List", "As Icons", "As Columns", "Flat View", "Gallery View"][i])
                     }
                 }
                 .padding(2 * s)

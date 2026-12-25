@@ -3,6 +3,7 @@ import SwiftUI
 /// Column view: each selected folder opens its contents in a new column to the right.
 struct ColumnsView: View {
     let pane: PaneModel
+    let app: AppModel
     let scale: CGFloat
     private var roots: [URL] { [pane.currentURL] + pane.columnChain }
 
@@ -18,7 +19,7 @@ struct ColumnsView: View {
             ScrollView(.horizontal) {
                 HStack(spacing: 0) {
                     ForEach(Array(roots.enumerated()), id: \.offset) { i, url in
-                        ColumnList(url: url, scale: scale, showHidden: pane.showHidden, selected: picked(i)) { item in
+                        ColumnList(pane: pane, app: app, url: url, isFirst: i == 0, scale: scale, showHidden: pane.showHidden, selected: picked(i)) { item in
                             choose(item, in: i)
                         } open: { item in
                             pane.open([item.url])
@@ -44,7 +45,11 @@ struct ColumnsView: View {
 }
 
 private struct ColumnList: View {
+    let pane: PaneModel
+    let app: AppModel
     let url: URL
+    /// The empty space of the first column has a menu; the commands there act on the folder of the pane.
+    let isFirst: Bool
     let scale: CGFloat
     let showHidden: Bool
     let selected: URL?
@@ -62,6 +67,7 @@ private struct ColumnList: View {
     }
 
     var body: some View {
+        GeometryReader { area in
         ScrollView {
             LazyVStack(spacing: 0) {
                 ForEach(items) { item in
@@ -71,7 +77,11 @@ private struct ColumnList: View {
                             .resizable()
                             .frame(width: 17 * scale, height: 17 * scale)
                             .id("\(themedFolders)\(folderColor)")
-                        Text(item.name).lineLimit(1)
+                        if app.renameTarget == item.url && pane === app.active {
+                            InlineNameField(pane: pane, app: app, fontSize: 13 * scale, alignment: .leading)
+                        } else {
+                            Text(item.name).lineLimit(1)
+                        }
                         Spacer(minLength: 0)
                         if item.isDirectory {
                             Image(systemName: "chevron.right")
@@ -85,11 +95,26 @@ private struct ColumnList: View {
                     .frame(height: 24 * scale)
                     .background(on ? Color.filetor : Color.clear)
                     .contentShape(Rectangle())
+                    .overlay(FileMenuCatcher(pane: pane, app: app, url: item.url, items: { items }, prepare: {
+                        InlineNameField.finish(pane, app)
+                        if selected != item.url { onSelect(item) }
+                    }))
                     .draggable(item.url)
                     .onTapGesture(count: 2) { open(item) }
-                    .onTapGesture { onSelect(item) }
+                    .onTapGesture {
+                        InlineNameField.finish(pane, app)
+                        onSelect(item)
+                    }
                 }
             }
+            .frame(maxWidth: .infinity, minHeight: area.size.height, alignment: .top)
+            .background {
+                if isFirst {
+                    FileMenuCatcher(pane: pane, app: app, url: nil, items: { items },
+                                    prepare: { InlineNameField.finish(pane, app) })
+                }
+            }
+        }
         }
     }
 }

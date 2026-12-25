@@ -818,12 +818,17 @@ struct FileTableView: NSViewRepresentable {
             if row >= 0, row < items.count, !table.selectedRowIndexes.contains(row) {
                 table.selectRowIndexes([row], byExtendingSelection: false)
             }
-            if row < 0 {
+            let urls = row < 0 ? [] : Set(table.selectedRowIndexes.compactMap { $0 < items.count ? items[$0].url : nil })
+            fillFileMenu(menu, urls: urls)
+        }
+
+        /// The right-click menu for these items; with none, the menu of the empty space. Also used by the gallery view.
+        func fillFileMenu(_ menu: NSMenu, urls: Set<URL>) {
+            if urls.isEmpty {
                 menu.addItem(item("New Folder") { [weak self] in self?.parent.app.newFolder() })
                 menu.addItem(item("New Project Folder…") { [weak self] in self?.parent.app.projectDialog = true })
                 return
             }
-            let urls = Set(table.selectedRowIndexes.compactMap { $0 < items.count ? items[$0].url : nil })
             let apps = parent.app.openApps(for: urls)
             for id in MenuLayout.load() { addEntry(id, to: menu, urls: urls, apps: apps) }
             tidySeparators(menu)

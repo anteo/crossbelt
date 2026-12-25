@@ -4,6 +4,7 @@ import QuickLookThumbnailing
 /// Icon view: grid of large icons with names under them.
 struct IconGridView: View {
     let pane: PaneModel
+    let app: AppModel
     let scale: CGFloat
     let foldersFirst: Bool
     let gridIconSize: CGFloat
@@ -13,6 +14,7 @@ struct IconGridView: View {
     let tint: Int
 
     var body: some View {
+        GeometryReader { area in
         ScrollView {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: max(96, gridIconSize + 44) * scale), spacing: 6)], spacing: 10) {
                 ForEach(pane.sortedItems) { item in
@@ -20,21 +22,28 @@ struct IconGridView: View {
                     VStack(spacing: 4) {
                         GridIcon(item: item, side: gridIconSize * scale, preview: iconPreviews,
                                  style: themed ? ThemedFolderIcon.style(for: item) : nil)
-                        Text(item.displayName(showExtension: showExtensions))
-                            .font(.system(size: 12 * scale))
-                            .multilineTextAlignment(.center)
-                            .lineLimit(2)
-                            .foregroundStyle(selected ? Color.white : Color.primary)
-                            .padding(.horizontal, 4)
-                            .background(RoundedRectangle(cornerRadius: 4).fill(selected ? Color.filetor : Color.clear))
+                        if app.renameTarget == item.url && pane === app.active {
+                            InlineNameField(pane: pane, app: app, fontSize: 12 * scale)
+                        } else {
+                            Text(item.displayName(showExtension: showExtensions))
+                                .font(.system(size: 12 * scale))
+                                .multilineTextAlignment(.center)
+                                .lineLimit(2)
+                                .foregroundStyle(selected ? Color.white : Color.primary)
+                                .padding(.horizontal, 4)
+                                .background(RoundedRectangle(cornerRadius: 4).fill(selected ? Color.filetor : Color.clear))
+                        }
                     }
                     .padding(6)
                     .frame(maxWidth: .infinity)
                     .background(RoundedRectangle(cornerRadius: 8).fill(selected ? Color.primary.opacity(0.08) : Color.clear))
                     .contentShape(Rectangle())
+                    .overlay(FileMenuCatcher(pane: pane, app: app, url: item.url, items: { pane.sortedItems },
+                                             prepare: { InlineNameField.finish(pane, app) }))
                     .draggable(item.url)
                     .onTapGesture(count: 2) { pane.open([item.url]) }
                     .onTapGesture {
+                        InlineNameField.finish(pane, app)
                         if NSEvent.modifierFlags.contains(.command) {
                             if selected { pane.selection.remove(item.url) } else { pane.selection.insert(item.url) }
                         } else {
@@ -44,9 +53,17 @@ struct IconGridView: View {
                 }
             }
             .padding(12)
+            // Fills the view, so that a right-click on the empty space has a menu too.
+            .frame(maxWidth: .infinity, minHeight: area.size.height, alignment: .top)
+            .background(FileMenuCatcher(pane: pane, app: app, url: nil, items: { pane.sortedItems },
+                                        prepare: { InlineNameField.finish(pane, app) }))
+        }
         }
         .background(Color(nsColor: .textBackgroundColor))
-        .onTapGesture { pane.selection = [] }
+        .onTapGesture {
+            InlineNameField.finish(pane, app)
+            pane.selection = []
+        }
     }
 }
 

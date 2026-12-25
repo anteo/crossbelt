@@ -126,7 +126,7 @@ final class PaneModel: Identifiable {
         aiQuery = nil
         filter = ""
     }
-    /// 0 = list, 1 = icons, 2 = columns, 3 = flat view (the files of all subfolders in one list)
+    /// 0 = list, 1 = icons, 2 = columns, 3 = flat view (the files of all subfolders in one list), 4 = gallery
     var viewMode = 0 {
         didSet {
             saveFolderView()
