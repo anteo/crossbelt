@@ -26,7 +26,7 @@
 
 - Customize Toolbar now lists built-in controls only. Saved layouts drop external actions and keep the order of the remaining buttons. [Crossbelt `e782214`](https://github.com/anteo/crossbelt/commit/e782214198d240c7b3d424d1aa1502376636759f)
 
-- Use the icon-size slider in Gallery View to resize the thumbnail strip. Gallery View and Icons share the same saved size.
+- Use the icon-size slider in Gallery View to resize the thumbnail strip. Gallery View and Icons share the same saved size. [Crossbelt `97da754`](https://github.com/anteo/crossbelt/commit/97da754ac471fdd5f96a011da2571b48c65694c2)
 
 ### Adapted from upstream Filetor 1.5.1
 

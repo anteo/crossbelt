@@ -8,26 +8,31 @@ Crossbelt is available in **nine languages** (English, French, German, Italian, 
 
 I maintain Crossbelt as a fork of [the original Filetor by David Praznik](https://github.com/davidpraznik/Filetor).
 
-![Crossbelt with two file panes, Favorites, Glass folder icons, and the Drop Stack](docs/crossbelt-window.png)
+![Crossbelt with two file panes, Favorites, Glass folder icons, and the Drop Stack and Transfers toolbar buttons](docs/crossbelt-window.png)
 
 ## Features
 
 ### Browsing
 
 - Browse two folders side by side, swap the panes or switch to one pane. Drag tabs to reorder them and hover to reveal their close buttons. Open folders and tabs are restored at startup.
-- Choose list, icon or column view independently in each pane. List view shares column order and widths across panes. Use disclosure arrows to expand folders inline, or open the info panel for details and a preview.
+- Choose List, Icons, Columns, Flat View, or Gallery View independently in each pane. List view shares column order and widths across panes. Use disclosure arrows to expand folders inline, or open the info panel for details and a preview.
+- **Flat View** lists files from the current folder and its subfolders together. The **Folder** column shows each file’s location relative to the current folder. [See Flat View](docs/site-media/full/flat-view.webp).
+- **Gallery View** shows a large preview of the selected file above a strip of thumbnails. Use the arrow keys to browse.
 - Crossbelt remembers the view and sort order for each local folder. At startup it also restores the chain of open folders in column view.
 - Select files by dragging a rectangle in icon or column view. Use Page Up, Page Down, Home and End to navigate long lists and grids.
-- In icon view, use the slider or the **−** and **+** buttons below the folder path to change icon size. Crossbelt remembers this size independently of list row height.
+- In Icons and Gallery View, use the slider or the **−** and **+** buttons below the folder path to change icon size. Both views share a saved size. List row height has its own setting.
 - The sidebar brings together Favorites, cloud storage such as iCloud Drive, Google Drive, Dropbox and OneDrive, disks with eject controls, network connections, saved searches and Finder tags. Drag sections and Location rows to reorder them. Show or hide sections in **Settings → Window** or from the sidebar’s context menu.
 - Enable **Folders** in the sidebar to browse your home folder as a tree. The tree reveals the active pane’s folder and remembers expanded branches.
 - Right-click a folder in the path bar for the same actions available in the file list. Press the space bar for Quick Look, including a view of what is inside a folder or archive.
 - In **View**, toggle hidden files, file extensions and icon previews, keep folders on top, or calculate all folder sizes. Use **Calculate Folder Sizes** to run it on selected folders, including supported remote folders.
 - In **Settings → Appearance**, choose Finder or Glass folder icons. Glass adds symbols to common folders such as Documents, Downloads, Pictures, Designs, Code, Public and Applications, with multicolour or single-colour styles. Glass icons also appear in the sidebar’s **Folders** tree.
 
+![Gallery View with a large photo preview, a thumbnail strip, and an icon-size slider below the folder path](docs/site-media/gallery-view.webp)
+
 ### Moving and managing files
 
-- Drag and drop between the panes, the sidebar and the Drop Stack. Copy by default, or hold **⌘** to move. The **Drop Stack** lets you collect files from multiple folders before moving or copying them together.
+- Drag files between panes and folders. In **Settings → General → Drag and drop**, choose **Copy**, **Move**, or **Like Finder**. Like Finder moves files within a volume and copies them between volumes.
+- **Drop Stack** opens when you start dragging files. Drop files into it from several folders, then copy or move them together. Use the toolbar button to reopen the stack and see how many files it holds. Drag the panel by its header to move it and use the pin to keep it open.
 - Use **Copy to Other Pane**, **Move to Other Pane**, **Copy to…** or **Move to…** for transfers with progress and conflict handling.
 - Rename in place. **File → New File** creates an empty `untitled.txt` and starts inline renaming. **New Folder** starts inline renaming the same way.
 - Undo and redo supported renames, moves to Trash, file and folder creation, copies and moves with **⌘Z** and **⇧⌘Z**. Undo can remove a verified new copy from a network or removable volume. If undo encounters an item it cannot process, you can retry it, skip it or stop.
@@ -38,15 +43,17 @@ I maintain Crossbelt as a fork of [the original Filetor by David Praznik](https:
 - **Show Package Contents** opens an app or package as a folder.
 - Copy paths, reveal items in Finder or open a folder in Terminal.
 
+![The floating Drop Stack below its toolbar button, with three files from different folders](docs/site-media/drop-stack.webp)
+
 ### Transfers
 
 Crossbelt tracks longer file operations in a shared **Transfers** queue. Copies, moves, project archiving, deletion and folder synchronization can run in the background while you keep browsing. Several jobs can run at the same time.
 
-Open **View → Transfers** to see active jobs. Copies and moves show which items are running, waiting or failed, with transfer speed and estimated time remaining when available. You can cancel supported jobs and retry eligible failed items.
+Open **View → Transfers** at any time. The customizable toolbar button counts active operations and shows a warning when a transfer fails. Copies and moves show per-file progress, transfer speed and estimated time remaining when available. You can cancel supported jobs and retry eligible failed items.
 
-![Transfers pop-up showing file copy progress in Crossbelt](docs/site-media/transfers-popup.webp)
+![The floating Transfers panel showing a file icon and progress percentage during a copy](docs/site-media/transfers-popup.webp)
 
-Choose **Move Transfers to Sidebar** in the pop-up to keep overall progress and the current file in view. Click **Expand Transfers** in the sidebar to return to the detailed list.
+Drag the panel by its header or pin it to keep it open. Choose **Move Transfers to Sidebar** for a compact view of overall progress and the current file. Click **Expand Transfers** in the sidebar to return to the detailed list.
 
 ### Batch Rename and file metadata
 
