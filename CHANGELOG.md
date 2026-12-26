@@ -10,6 +10,8 @@
 
 - Keep floating panel backgrounds inside their rounded corners. [Crossbelt `3e2af9f`](https://github.com/anteo/crossbelt/commit/3e2af9fe2d42573bdc8d6524ca1d9d2c61ddff81), [Filetor `7d2c164`](https://github.com/davidpraznik/Filetor/commit/7d2c16480507d09a315e931d97685e51ff2ac4f1)
 
+- Choose **Like Finder** in **Settings → General** to move dragged files within a volume and copy them between volumes. [Crossbelt `528cc9e`](https://github.com/anteo/crossbelt/commit/528cc9e86c3b92a290d9734e6273e4ae379931cf), [Filetor `23e94a9`](https://github.com/davidpraznik/Filetor/commit/23e94a93a752601a63965f5c3b1c61fc10be73d0)
+
 ### Adapted from upstream Filetor 1.6.1
 
 - Describe what the AI Search model receives in Settings and remove the unused file-content switch. [Crossbelt `59023e0`](https://github.com/anteo/crossbelt/commit/59023e0debbbaafef42a6cf130df6494729733ac), [Filetor `99b3fdd`](https://github.com/davidpraznik/Filetor/commit/99b3fdd75534e67b8e8217541baf80bca5043479)
