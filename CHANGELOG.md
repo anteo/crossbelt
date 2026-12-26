@@ -6,6 +6,18 @@
 
 - File previews in list and icon views have rounded corners and a subtle shadow. Square text previews appear on a portrait page, while other previews keep their proportions. [Crossbelt `50f465a`](https://github.com/anteo/crossbelt/commit/50f465a92ad9aec75554074a08e07330b459c105)
 
+- Clearing Drop Stack and removing items from it use the same **Undo** and **Redo** history as file operations. **Clear** closes the stack. [Crossbelt `4294db5`](https://github.com/anteo/crossbelt/commit/4294db5ec3836b576ae6a6ce80ba5aa0084d7930)
+
+- Drop Stack remembers where you scrolled when you close and reopen it. [Crossbelt `4294db5`](https://github.com/anteo/crossbelt/commit/4294db5ec3836b576ae6a6ce80ba5aa0084d7930)
+
+- Drop Stack closes after a successful copy or move from the stack. Moved items leave the stack, and Undo of a move restores the entries alongside the original files. [Crossbelt `4294db5`](https://github.com/anteo/crossbelt/commit/4294db5ec3836b576ae6a6ce80ba5aa0084d7930)
+
+- Adding files focuses Drop Stack, selects the added items, and scrolls to show them. [Crossbelt `4294db5`](https://github.com/anteo/crossbelt/commit/4294db5ec3836b576ae6a6ce80ba5aa0084d7930)
+
+- Tab keeps focus in the file list when only one pane is visible. [Crossbelt `489dae1`](https://github.com/anteo/crossbelt/commit/489dae142e249665e2923719cb303c0ca8f882a9)
+
+- The Network server list uses the selected Crossbelt accent for highlighted rows. [Crossbelt `0fae69c`](https://github.com/anteo/crossbelt/commit/0fae69cc1a902a17dcc9fc802b33469e80ab540b)
+
 ### Adapted from upstream Filetor 1.5.1
 
 - Keep floating panel backgrounds inside their rounded corners. [Crossbelt `3e2af9f`](https://github.com/anteo/crossbelt/commit/3e2af9fe2d42573bdc8d6524ca1d9d2c61ddff81), [Filetor `7d2c164`](https://github.com/davidpraznik/Filetor/commit/7d2c16480507d09a315e931d97685e51ff2ac4f1)
@@ -23,6 +35,8 @@
 - Use **Gallery View** to preview a selected file above a strip of thumbnails. Use the left and right arrow keys to browse. [Crossbelt `8f475e9`](https://github.com/anteo/crossbelt/commit/8f475e9303b62458c6479900a2da9098a17f26f1), [Filetor `f284ef1`](https://github.com/davidpraznik/Filetor/commit/f284ef1f937e6c93b7ac441d3020a1a5be720b3d)
 
 - **Drop Stack** opens below its toolbar button when you drag files. The button shows the number of collected files and reopens the stack after you close it. [Crossbelt `b988ead`](https://github.com/anteo/crossbelt/commit/b988eadf6b1ca0a24cef1e2700c56af2d01bb073), [Filetor `454e3ce`](https://github.com/davidpraznik/Filetor/commit/454e3ce2e35ceb00c1d1db259b3e18668af26617)
+
+- Animate the Drop Stack toolbar badge as the file count changes. [Crossbelt `8a2c021`](https://github.com/anteo/crossbelt/commit/8a2c021d8ba1cc2ff22a84743c9a5250261d7724), [Filetor `454e3ce`](https://github.com/davidpraznik/Filetor/commit/454e3ce2e35ceb00c1d1db259b3e18668af26617)
 
 ## 2.0.0
 
