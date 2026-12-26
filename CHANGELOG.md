@@ -18,13 +18,13 @@
 
 - The Network server list uses the selected Crossbelt accent for highlighted rows. [Crossbelt `0fae69c`](https://github.com/anteo/crossbelt/commit/0fae69cc1a902a17dcc9fc802b33469e80ab540b)
 
-- Drag the Drop Stack and Transfers panels by their headers, including outside the Crossbelt window. Pin either panel to keep it open until you close it with its close button. Both panels return to their default positions when reopened.
+- Drag the Drop Stack and Transfers panels by their headers, including outside the Crossbelt window. Pin either panel to keep it open until you close it with its close button. Both panels return to their default positions when reopened. [Crossbelt `8b1041c`](https://github.com/anteo/crossbelt/commit/8b1041cc862aa562935cb91a4219d7a5e837368f)
 
-- Customize the Transfers toolbar button and see active operations and errors at a glance. Open Transfers from the View menu at any time, including when there are no active transfers.
+- Customize the Transfers toolbar button and see active operations and errors at a glance. Open Transfers from the View menu at any time, including when there are no active transfers. [Crossbelt `0b002e6`](https://github.com/anteo/crossbelt/commit/0b002e68889d6f46014a01d1d735f004658c9348)
 
-- Transfer rows show the file icon and status, with error details spanning the space below the file path.
+- Transfer rows show the file icon and status, with error details spanning the space below the file path. [Crossbelt `d1f1a80`](https://github.com/anteo/crossbelt/commit/d1f1a80b985cc1f71fce2077f56c62028ea14467)
 
-- Customize Toolbar now lists built-in controls only. Saved layouts drop external actions and keep the order of the remaining buttons.
+- Customize Toolbar now lists built-in controls only. Saved layouts drop external actions and keep the order of the remaining buttons. [Crossbelt `e782214`](https://github.com/anteo/crossbelt/commit/e782214198d240c7b3d424d1aa1502376636759f)
 
 ### Adapted from upstream Filetor 1.5.1
 
