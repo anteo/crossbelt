@@ -22,6 +22,8 @@
 
 - Use **Gallery View** to preview a selected file above a strip of thumbnails. Use the left and right arrow keys to browse. [Crossbelt `8f475e9`](https://github.com/anteo/crossbelt/commit/8f475e9303b62458c6479900a2da9098a17f26f1), [Filetor `f284ef1`](https://github.com/davidpraznik/Filetor/commit/f284ef1f937e6c93b7ac441d3020a1a5be720b3d)
 
+- Detach **Drop Stack** into a floating window and attach it back to the sidebar with its files and selection intact. [Crossbelt `1f22311`](https://github.com/anteo/crossbelt/commit/1f2231190a45204e749e1d0c89863b1a4bded0c0), [Filetor `454e3ce`](https://github.com/davidpraznik/Filetor/commit/454e3ce2e35ceb00c1d1db259b3e18668af26617)
+
 ## 2.0.0
 
 ### Branding
