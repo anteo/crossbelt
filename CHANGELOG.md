@@ -6,6 +6,8 @@
 
 - Gallery View reuses the same Quick Look viewer as you browse files. [Crossbelt `6aa477a`](https://github.com/anteo/crossbelt/commit/6aa477a96e0c77bdfb4e9a152e80589aa653a0de)
 
+- Opening Gallery View expands the active pane. The split returns when you leave Gallery View, and you can bring back the second pane at any time from the View menu or toolbar.
+
 ## 2.1.0
 
 ### Improvements

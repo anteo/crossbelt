@@ -185,8 +185,8 @@ struct ContentView: View {
         .modifier(AppDialogs(app: app))
         .onChange(of: showSidebar) { _, v in app.sidebarVisibility = v ? .all : .detailOnly }
         .onChange(of: app.sidebarVisibility) { _, v in showSidebar = (v != .detailOnly) }
-        .onChange(of: app.dual) { _, dual in
-            if !dual { app.activeIndex = 0 }
+        .onChange(of: app.isGalleryExpanded) { _, expanded in
+            if !expanded { app.endInactiveGalleryExpansion() }
         }
     }
 }
@@ -205,7 +205,7 @@ struct PaneContainer: View {
                 pane: pane,
                 app: app,
                 isActive: app.dual && app.activeIndex == index,
-                isBesideSidebar: index == 0 && app.sidebarVisibility != .detailOnly
+                isBesideSidebar: (!app.dual || index == 0) && app.sidebarVisibility != .detailOnly
             )
             .id(pane.id)
         }
@@ -366,48 +366,48 @@ struct DualPaneView: View {
     private let centerSnapDistance: CGFloat = 50
 
     private var showsNetwork: Bool {
-        app.groups.prefix(app.dual ? 2 : 1).contains { $0.current.location is NetworkPane }
+        app.visibleGroups.contains { $0.current.location is NetworkPane }
     }
 
     var body: some View {
-        let showsTabStrip = app.groups.prefix(app.dual ? 2 : 1).contains { $0.tabs.count > 1 }
+        let showsTabStrip = app.visibleGroups.contains { $0.tabs.count > 1 }
         GeometryReader { geo in
-            if app.dual {
-                let dividerWidth = min(handleWidth, geo.size.width)
-                let usableWidth = geo.size.width - dividerWidth
-                let minRatio = minPaneWidth / max(usableWidth, 2 * minPaneWidth)
-                let leftWidth = usableWidth * min(max(ratio, minRatio), 1 - minRatio)
-                HStack(spacing: 0) {
-                    PaneContainer(app: app, index: 0, showsTabStrip: showsTabStrip)
-                        .frame(width: leftWidth)
-                    Rectangle()
-                        .fill(Color.clear)
-                        .frame(width: dividerWidth)
-                        .overlay { Divider() }
-                        .contentShape(Rectangle())
-                        .onHover { inside in
-                            if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
-                        }
-                        .gesture(
-                            DragGesture(minimumDistance: 1, coordinateSpace: .named("dualSplit"))
-                                .onChanged { v in
-                                    guard minRatio < 0.5 else { return }
-                                    if abs(v.location.x - geo.size.width / 2) <= centerSnapDistance {
-                                        ratio = 0.5
-                                        return
+            let dual = app.dual
+            let dividerWidth = min(handleWidth, geo.size.width)
+            let usableWidth = geo.size.width - dividerWidth
+            let minRatio = minPaneWidth / max(usableWidth, 2 * minPaneWidth)
+            let leftWidth = usableWidth * min(max(ratio, minRatio), 1 - minRatio)
+            HStack(spacing: 0) {
+                ForEach(app.visiblePaneIndices, id: \.self) { index in
+                    let paneWidth = index == 0 ? leftWidth : usableWidth - leftWidth
+                    PaneContainer(app: app, index: index, showsTabStrip: showsTabStrip)
+                        .frame(width: dual ? paneWidth : geo.size.width)
+                    if dual && index == 0 {
+                        Rectangle()
+                            .fill(Color.clear)
+                            .frame(width: dividerWidth)
+                            .overlay { Divider() }
+                            .contentShape(Rectangle())
+                            .onHover { inside in
+                                if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
+                            }
+                            .gesture(
+                                DragGesture(minimumDistance: 1, coordinateSpace: .named("dualSplit"))
+                                    .onChanged { v in
+                                        guard minRatio < 0.5 else { return }
+                                        if abs(v.location.x - geo.size.width / 2) <= centerSnapDistance {
+                                            ratio = 0.5
+                                            return
+                                        }
+                                        let dragRatio = (v.location.x - dividerWidth / 2) / usableWidth
+                                        ratio = min(max(dragRatio, minRatio), 1 - minRatio)
                                     }
-                                    let dragRatio = (v.location.x - dividerWidth / 2) / usableWidth
-                                    ratio = min(max(dragRatio, minRatio), 1 - minRatio)
-                                }
-                        )
-                        .onTapGesture(count: 2) { ratio = 0.5 }
-                    PaneContainer(app: app, index: 1, showsTabStrip: showsTabStrip)
-                        .frame(width: usableWidth - leftWidth)
+                            )
+                            .onTapGesture(count: 2) { ratio = 0.5 }
+                    }
                 }
-                .coordinateSpace(name: "dualSplit")
-            } else {
-                PaneContainer(app: app, index: 0, showsTabStrip: showsTabStrip)
             }
+            .coordinateSpace(name: "dualSplit")
         }
         .onAppear {
             guard !requestedInitialFocus else { return }

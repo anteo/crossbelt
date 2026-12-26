@@ -173,7 +173,21 @@ final class AppModel {
     let groups: [PaneGroup]
     @ObservationIgnored var openFileWindow: ((FileWindowRequest) -> Void)?
     var activeIndex = 0
-    var dual = UserDefaults.standard.object(forKey: "startDual") as? Bool ?? true
+    private var showsBothPanes = UserDefaults.standard.object(forKey: "startDual") as? Bool ?? true
+    private var expandedGalleryTabID: UUID?
+    var dual: Bool {
+        get { showsBothPanes && !isGalleryExpanded }
+        set {
+            expandedGalleryTabID = nil
+            showsBothPanes = newValue
+            if !newValue, activeIndex != 0 {
+                activeIndex = 0
+                active.contentFocusRequest += 1
+            }
+        }
+    }
+    var visiblePaneIndices: Range<Int> { dual ? groups.indices : activeIndex..<(activeIndex + 1) }
+    var visibleGroups: ArraySlice<PaneGroup> { groups[visiblePaneIndices] }
     let transfers: TransferManager
     let toolbarModel = ToolbarModel()
     var sidebarVisibility: NavigationSplitViewVisibility =
@@ -690,6 +704,27 @@ final class AppModel {
     var active: PaneModel { activeGroup.current }
     var activeFileSelection: Set<URL> { Set(active.selectedFiles(ordered: false).map(\.url)) }
 
+    var isGalleryExpanded: Bool {
+        guard let expandedGalleryTabID else { return false }
+        let pane = active
+        return pane.id == expandedGalleryTabID && pane.viewMode == PaneModel.galleryViewMode
+            && !(pane.location is NetworkPane)
+    }
+
+    func setViewMode(_ mode: Int, in pane: PaneModel) {
+        guard pane.viewMode != mode else { return }
+        if pane === active {
+            let expandsGallery = mode == PaneModel.galleryViewMode && dual && !(pane.location is NetworkPane)
+            expandedGalleryTabID = expandsGallery ? pane.id : nil
+        }
+        pane.viewMode = mode
+    }
+
+    /// Also discard the expansion when navigation or a tab change takes the pane out of Gallery View.
+    func endInactiveGalleryExpansion() {
+        if !isGalleryExpanded { expandedGalleryTabID = nil }
+    }
+
     var comparisonDirectories: (left: URL, right: URL)? {
         guard dual, let left = groups[0].current.fileDirectory,
               let right = groups[1].current.fileDirectory,
@@ -743,7 +778,7 @@ final class AppModel {
     }
 
     func activate(_ pane: PaneModel) {
-        if let index = groups.firstIndex(where: { $0.current === pane }), activeIndex != index {
+        if let index = visiblePaneIndices.first(where: { groups[$0].current === pane }), activeIndex != index {
             activeIndex = index
         }
     }
@@ -1604,7 +1639,7 @@ final class AppModel {
 
     private func transferSelection(to directory: URL, in preferredPane: PaneModel, didSelect: (() -> Void)? = nil) -> (([URL]) -> Void)? {
         let destination = FileReference(directory)
-        let showingDestination = groups.prefix(dual ? 2 : 1).filter {
+        let showingDestination = visibleGroups.filter {
             $0.current.fileWriteDirectory.map { destination.sameLocation(as: $0) } ?? false
         }
         guard let group = showingDestination.first(where: { $0.current === preferredPane }) ?? showingDestination.first else { return nil }
@@ -1612,7 +1647,7 @@ final class AppModel {
         let revision = group.tabSelectionRevision
         return pane.selectionAfterTransfer(to: directory, didSelect: didSelect) { [weak self, weak group, weak pane] in
             guard let self, let group, let pane, group.tabSelectionRevision == revision, group.current === pane else { return false }
-            return self.groups.prefix(self.dual ? 2 : 1).contains { $0 === group }
+            return self.visibleGroups.contains { $0 === group }
         }
     }
 

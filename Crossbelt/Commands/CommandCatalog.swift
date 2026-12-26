@@ -709,7 +709,7 @@ struct AppCommand: Identifiable {
                   let pane = $0.pane
                   let displayedMode = pane.viewMode == PaneModel.flatViewMode && !pane.isFlatView ? 0 : pane.viewMode
                   return displayedMode == mode
-              }, run: { $0.pane.viewMode = mode })
+              }, run: { $0.app.setViewMode(mode, in: $0.pane) })
     }
 
     private static func fileViewOption(
