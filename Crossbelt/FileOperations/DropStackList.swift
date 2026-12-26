@@ -5,13 +5,13 @@ import AppKit
 /// and dragging a selection moves all selected files at once.
 struct DropStackList: NSViewRepresentable {
     let urls: [URL]
+    let selection: Set<URL>
     let scale: CGFloat
     let themedFolders: Bool
     let tint: FolderTint
     let selectionColor: Color?
     let maximumHeight: CGFloat
     let focusRequest: Int
-    let selectAllRequest: Int
     let app: AppModel
     let onFocusChange: (Bool) -> Void
 
@@ -20,11 +20,20 @@ struct DropStackList: NSViewRepresentable {
     var height: CGFloat { min(maximumHeight, rowHeight * CGFloat(min(urls.count, Self.visibleRowLimit))) }
 
     final class StackTable: NSTableView {
+        weak var ownerApp: AppModel?
         var onDelete: (() -> Void)?
         var commandSelection: (() -> [URL])?
         var focusFilePane: (() -> Bool)?
         var selectStack: (() -> Void)?
         var onFocusChange: ((Bool) -> Void)?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let panel = window as? DropStackWindow {
+                panel.initialFirstResponder = self
+                if panel.isKeyWindow { panel.makeFirstResponder(self) }
+            }
+        }
 
         override func becomeFirstResponder() -> Bool {
             guard super.becomeFirstResponder() else { return false }
@@ -73,6 +82,7 @@ struct DropStackList: NSViewRepresentable {
     func makeNSView(context: Context) -> NSScrollView {
         let c = context.coordinator
         let table = StackTable()
+        table.ownerApp = app
         table.headerView = nil
         table.style = .plain
         table.backgroundColor = .clear
@@ -116,12 +126,13 @@ struct DropStackList: NSViewRepresentable {
         scroll.autohidesScrollers = true
         c.table = table
         c.startMonitoringTransferKeys()
-        table.reloadData()
+        c.restoreSelection(in: table, reload: true)
         return scroll
     }
 
     static func dismantleNSView(_ scroll: NSScrollView, coordinator: Coordinator) {
         coordinator.stopMonitoringTransferKeys()
+        coordinator.table?.delegate = nil
     }
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
@@ -131,28 +142,21 @@ struct DropStackList: NSViewRepresentable {
         let iconsChanged = c.parent.themedFolders != themedFolders || (themedFolders && c.parent.tint != tint)
         let selectionColorChanged = selectionColor != c.parent.selectionColor
         let shouldFocus = c.parent.focusRequest != focusRequest
-        let shouldSelectAll = c.parent.selectAllRequest != selectAllRequest
         c.parent = self
         guard let table = c.table else { return }
         if selectionColorChanged {
             FileSelectionRowView.updateColor(selectionColor, in: table)
         }
         if scaleChanged { table.rowHeight = rowHeight }
-        if urlsChanged {
-            // Keep the selection of files that are still in the list.
-            let keep = Set(table.selectedRowIndexes.compactMap { c.urls.indices.contains($0) ? c.urls[$0] : nil })
-            c.urls = urls
-            table.reloadData()
-            table.selectRowIndexes(IndexSet(urls.indices.filter { keep.contains(urls[$0]) }), byExtendingSelection: false)
-        } else if scaleChanged || iconsChanged {
-            table.reloadData()
-        }
-        if shouldSelectAll {
-            table.selectRowIndexes(IndexSet(integersIn: urls.indices), byExtendingSelection: false)
-        }
-        if shouldFocus || shouldSelectAll {
+        c.urls = urls
+        c.restoreSelection(in: table, reload: urlsChanged || scaleChanged || iconsChanged)
+        if shouldFocus {
             DispatchQueue.main.async { [weak table] in
-                guard let table, let window = table.window, window.isKeyWindow else { return }
+                guard let table, let window = table.window else { return }
+                if let panel = window as? DropStackWindow, panel.parent?.isKeyWindow == true {
+                    panel.makeKeyAndOrderFront(nil)
+                }
+                guard window.isKeyWindow else { return }
                 window.makeFirstResponder(table)
             }
         }
@@ -165,6 +169,7 @@ struct DropStackList: NSViewRepresentable {
         var urls: [URL]
         weak var table: NSTableView?
         private var transferKeyMonitor: Any?
+        private var restoringSelection = false
 
         init(_ parent: DropStackList) {
             self.parent = parent
@@ -191,6 +196,20 @@ struct DropStackList: NSViewRepresentable {
         }
 
         func numberOfRows(in tableView: NSTableView) -> Int { urls.count }
+
+        func restoreSelection(in table: NSTableView, reload: Bool = false) {
+            restoringSelection = true
+            defer { restoringSelection = false }
+            if reload { table.reloadData() }
+            let rows = IndexSet(urls.indices.filter { parent.selection.contains(urls[$0]) })
+            if table.selectedRowIndexes != rows {
+                table.selectRowIndexes(rows, byExtendingSelection: false)
+            }
+        }
+
+        func tableViewSelectionDidChange(_ notification: Notification) {
+            if !restoringSelection { parent.app.dropStackSelection = Set(selectedURLs) }
+        }
 
         func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? {
             urls.indices.contains(row) ? urls[row] as NSURL : nil

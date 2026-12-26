@@ -10,7 +10,6 @@ nonisolated struct Place: Identifiable, Hashable, Sendable {
 
 struct SidebarView: View {
     let app: AppModel
-    @Environment(\.appearsActive) private var appearsActive
     @AppStorage("textSize") private var textSize = 1
     @AppStorage(ThemedFolderIcon.preferenceKey) private var themedFolders = ThemedFolderIcon.enabledByDefault
     @AppStorage("folderColor") private var folderColor = "multi"
@@ -510,8 +509,8 @@ struct SidebarView: View {
                         .padding(.bottom, 8)
                 }
 
-                if app.isDropStackVisible(hiddenSections: hiddenRaw) {
-                    dropStack(maximumListHeight: geometry.size.height * 0.45)
+                if app.isDockedDropStackVisible(hiddenSections: hiddenRaw) {
+                    DropStackCard(app: app, maximumListHeight: geometry.size.height * 0.45)
                         .padding(.horizontal, 10)
                         .padding(.bottom, 10)
                 }
@@ -712,89 +711,6 @@ struct SidebarView: View {
                 }
             }
         }
-    }
-
-    @State private var dropTargeted = false
-    @State private var dropStackFocused = false
-
-    private func dropStack(maximumListHeight: CGFloat) -> some View {
-        let urls = app.dropStack
-        let focused = dropStackFocused && appearsActive
-        let list = DropStackList(
-            urls: urls, scale: s, themedFolders: themedFolders, tint: FolderTint(folderColor),
-            selectionColor: AccentStore.shared.customColor,
-            maximumHeight: maximumListHeight, focusRequest: app.dropStackFocusRequest,
-            selectAllRequest: app.dropStackSelectAllRequest,
-            app: app, onFocusChange: { dropStackFocused = $0 }
-        )
-
-        return VStack(spacing: 8 * s) {
-            ZStack {
-                if urls.isEmpty {
-                    VStack(spacing: 4 * s) {
-                        Image(systemName: "square.3.layers.3d")
-                            .font(.system(size: 16 * s, weight: .light))
-                        Text(L10n.text("Drag files here to collect them"))
-                            .font(.system(size: 13 * s))
-                            .multilineTextAlignment(.center)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .foregroundStyle(Color.primary.opacity(0.5))
-                    .padding(.horizontal, 16)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 12 * s)
-                } else {
-                    Color.clear.frame(height: list.height)
-                }
-            }
-            .overlay { list }
-            .padding(.top, urls.isEmpty ? 0 : 6 * s)
-
-            if !urls.isEmpty {
-                dropStackFooter(count: urls.count)
-                    .padding(.horizontal, 8)
-                    .padding(.bottom, 6 * s)
-            }
-        }
-        .overlay {
-            RoundedRectangle(cornerRadius: 8)
-                .strokeBorder(style: StrokeStyle(lineWidth: focused ? 2 : 1, dash: focused ? [] : [4, 3]))
-                .foregroundStyle(focused || dropTargeted ? Color.crossbelt : Color.primary.opacity(0.3))
-                .allowsHitTesting(false)
-        }
-        .contentShape(Rectangle())
-        .dropDestination(for: URL.self) { urls, _ in
-            app.addToDropStack(urls)
-            return true
-        } isTargeted: { dropTargeted = $0 }
-        .onDisappear { dropStackFocused = false }
-    }
-
-    private func dropStackFooter(count: Int) -> some View {
-        let fileCount = Text(L10n.count("%lld files", count))
-            .foregroundStyle(.secondary)
-
-        return ViewThatFits(in: .horizontal) {
-            HStack(spacing: 6) {
-                fileCount
-                Spacer(minLength: 0)
-                dropStackActions
-            }
-            VStack(alignment: .leading, spacing: 4 * s) {
-                fileCount
-                dropStackActions.frame(maxWidth: .infinity, alignment: .trailing)
-            }
-        }
-        .font(.system(size: 11.5 * s))
-    }
-
-    private var dropStackActions: some View {
-        HStack(spacing: 6) {
-            let select = CommandCatalog["selectAll"]
-            Button(select.title) { select.perform(in: CommandContext(app: app, dropStack: app.dropStack)) }
-            Button(L10n.text("Clear")) { CommandCatalog["clearDropStack"].perform(in: CommandContext(app: app)) }
-        }
-        .buttonStyle(.plain)
     }
 }
 

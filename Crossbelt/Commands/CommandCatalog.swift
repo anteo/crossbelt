@@ -123,7 +123,7 @@ struct CommandContext {
 
     static func focused(_ app: AppModel) -> Self {
         let stack = NSApp.keyWindow?.firstResponder as? DropStackList.StackTable
-        return Self(app: app, dropStack: stack?.commandSelection?())
+        return Self(app: app, dropStack: stack?.ownerApp === app ? stack?.commandSelection?() : nil)
     }
 
     var transferDirectory: URL? {
@@ -363,6 +363,9 @@ struct AppCommand: Identifiable {
         .init(id: "dual", title: L10n.text("Dual Browser"), section: .view, menu: .view, group: 1,
               toolbar: .init("dual", "rectangle.split.2x1"), state: { $0.app.dual },
               displayTitle: { $0.app.dual ? L10n.text("Show One Pane") : L10n.text("Show Two Panes") }, run: { $0.app.dual.toggle() }),
+        .init(id: "toggleDetachedDropStack", title: L10n.text("Detach Drop Stack"), section: .view, menu: .view, group: 1,
+              displayTitle: { $0.app.dropStackDetached ? L10n.text("Attach Drop Stack to Sidebar") : L10n.text("Detach Drop Stack") },
+              run: { $0.app.setDropStackDetached(!$0.app.dropStackDetached) }),
         .init(id: "swap", title: L10n.text("Swap Panes"), section: .view, menu: .view, group: 1,
               toolbar: .init("swap", "arrow.left.arrow.right", title: L10n.text("Swap Panes (toolbar)")),
               isEnabled: { $0.app.dual }, run: { $0.app.swapPanes() }),

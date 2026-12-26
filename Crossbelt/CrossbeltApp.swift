@@ -115,7 +115,8 @@ struct CrossbeltApp: App {
 }
 
 struct CrossbeltCommands: Commands {
-    @FocusedValue(\.appModel) private var focused: AppModel?
+    @FocusedValue(\.appModel) private var focusedWindowApp: AppModel?
+    private var focused: AppModel? { (NSApp.keyWindow as? DropStackWindow)?.app ?? focusedWindowApp }
     var body: some Commands {
         CommandGroup(after: .newItem) { menuItems(.file) }
         CommandGroup(replacing: .appInfo) {

@@ -111,6 +111,7 @@ struct ContentView: View {
         .navigationTitle(pane.title)
         .toolbar(removing: .sidebarToggle)
         .background(NativeToolbarRemover(trigger: "\(app.sidebarVisibility)"))
+        .background(DropStackWindowHost(app: app, detached: app.dropStackDetached))
         .background { windowShortcutAliases }
         .sheet(item: Binding<FileOperationPrompt?>(
             get: {

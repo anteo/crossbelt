@@ -146,7 +146,12 @@ final class AppModel {
         (UserDefaults.standard.object(forKey: "showSidebar") as? Bool ?? true) ? .all : .detailOnly
 
     func isDropStackVisible(hiddenSections: String = UserDefaults.standard.string(forKey: "hiddenSidebarSections") ?? "") -> Bool {
-        sidebarVisibility != .detailOnly && !hiddenSections.split(separator: ",").contains(Substring(Self.dropStackSection))
+        dropStackDetached || isDockedDropStackVisible(hiddenSections: hiddenSections)
+    }
+
+    func isDockedDropStackVisible(hiddenSections: String = UserDefaults.standard.string(forKey: "hiddenSidebarSections") ?? "") -> Bool {
+        !dropStackDetached && sidebarVisibility != .detailOnly
+            && !hiddenSections.split(separator: ",").contains(Substring(Self.dropStackSection))
     }
 
     var showCustomize = false
@@ -255,14 +260,33 @@ final class AppModel {
         didSet { UserDefaults.standard.set(showInfo, forKey: "showInfoPanel") }
     }
     var updater: UpdateChecker { .shared }
-    /// Files collected in the sidebar Drop Stack.
-    var dropStack: [URL] = []
+    /// The sidebar and the detached window share one list and selection.
+    var dropStack: [URL] = [] {
+        didSet { dropStackSelection.formIntersection(dropStack) }
+    }
+    var dropStackSelection: Set<URL> = []
+    private(set) var dropStackDetached = false
     private(set) var dropStackFocusRequest = 0
-    private(set) var dropStackSelectAllRequest = 0
 
     func selectAllInDropStack() {
-        dropStackSelectAllRequest += 1
+        dropStackSelection = Set(dropStack)
+        dropStackFocusRequest += 1
     }
+
+    func setDropStackDetached(_ detached: Bool) {
+        guard detached != dropStackDetached else { return }
+        if !detached {
+            sidebarVisibility = .all
+            let defaults = UserDefaults.standard
+            let sections = (defaults.string(forKey: "hiddenSidebarSections") ?? "").split(separator: ",")
+            if sections.contains(Substring(Self.dropStackSection)) {
+                let remaining = sections.filter { $0 != Self.dropStackSection }
+                defaults.set(remaining.joined(separator: ","), forKey: "hiddenSidebarSections")
+            }
+        }
+        dropStackDetached = detached
+    }
+
     /// The favorite being dragged out of the sidebar (set while the drag lasts).
     var draggingFavorite: URL?
 
@@ -586,6 +610,9 @@ final class AppModel {
 
     func focusActivePane() -> Bool {
         guard canFocusContent(of: active) else { return false }
+        if let panel = NSApp.keyWindow as? DropStackWindow, panel.app === self {
+            panel.parent?.makeKeyAndOrderFront(nil)
+        }
         active.contentFocusRequest += 1
         return true
     }
@@ -987,7 +1014,9 @@ final class AppModel {
     }
 
     func closeTab() {
-        if activeGroup.tabs.count > 1 {
+        if let panel = NSApp.keyWindow as? DropStackWindow, panel.app === self {
+            setDropStackDetached(false)
+        } else if activeGroup.tabs.count > 1 {
             activeGroup.close(at: activeGroup.selected)
         } else {
             NSApp.keyWindow?.performClose(nil)
