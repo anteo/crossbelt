@@ -2,11 +2,11 @@
 
 ## Unreleased
 
-- Gallery View preloads nearby photos from mounted network volumes. Quick Look also reads nearby photos ahead of time when you browse with the space bar.
+- Gallery View preloads nearby photos from mounted network volumes. Quick Look also reads nearby photos ahead of time when you browse with the space bar. [Crossbelt `939eb85`](https://github.com/anteo/crossbelt/commit/939eb85d9f3cf704a9ee4054f77ab96f20d4edcb)
 
 - Gallery View reuses the same Quick Look viewer as you browse files. [Crossbelt `6aa477a`](https://github.com/anteo/crossbelt/commit/6aa477a96e0c77bdfb4e9a152e80589aa653a0de)
 
-- Opening Gallery View expands the active pane. The split returns when you leave Gallery View, and you can bring back the second pane at any time from the View menu or toolbar.
+- Opening Gallery View expands the active pane. The split returns when you leave Gallery View, and you can bring back the second pane at any time from the View menu or toolbar. [Crossbelt `4f0bc5f`](https://github.com/anteo/crossbelt/commit/4f0bc5fafbea298909a8d9af2e05bf7123b13a48)
 
 ## 2.1.0
 
