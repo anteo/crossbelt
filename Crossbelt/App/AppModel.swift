@@ -667,7 +667,7 @@ final class AppModel {
               command.isPaneFocusCommand else { return false }
         let context = CommandContext(app: self, sourcePane: pane)
         guard command.canRun(in: context) else { return false }
-        if isEditing { return command.id == "switchPane" && event.isUnmodifiedTab }
+        if isEditing { return dual && command.id == "switchPane" && event.isUnmodifiedTab }
         return event.isARepeat || command.perform(in: context)
     }
 

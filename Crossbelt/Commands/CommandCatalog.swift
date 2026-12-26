@@ -450,7 +450,7 @@ struct AppCommand: Identifiable {
             } else { c.app.openConnect() }
         }),
         .init(id: "switchPane", title: L10n.text("Switch Pane"), section: .navigation, shortcuts: [.init(.tab, [], scope: .pane, keyCodes: [48])],
-              isEnabled: { $0.app.dual }, run: { _ = $0.app.focusOtherPane(from: $0.pane) }),
+              run: { _ = $0.app.focusOtherPane(from: $0.pane) }),
         .init(id: "focusLeftPane", title: L10n.text("Focus Left Pane"), section: .navigation, menu: .go, group: 2, run: { context in
             context.app.focusContent(of: context.app.groups[0].current)
         }),
