@@ -163,7 +163,7 @@ struct ContentView: View {
             app.downloadSorter.start()
         }
         .modifier(ToolPanels(app: app))
-        .floatingPanel(isPresented: $model.showSettings) {
+        .floatingPanel(isPresented: $model.showSettings, inset: 12) {
             SettingsSheet(app: app)
         }
         .floatingPanel(isPresented: $model.showFolderAccess) {

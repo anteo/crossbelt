@@ -8,7 +8,7 @@
 
 ### Bug fixes
 
-- Keep the backgrounds of floating panels inside their rounded corners.
+- Keep floating panel backgrounds inside their rounded corners and leave space around Settings in shorter windows.
 
 ## 2.0.0
 
