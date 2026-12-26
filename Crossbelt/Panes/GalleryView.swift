@@ -19,12 +19,14 @@ struct GalleryView: View, FilePaneCommandTarget {
     var body: some View {
         let entries = keyboardItems
         let current = selectedItem(in: entries)
+        let prefetchPlan = current.flatMap { PhotoPreviewPrefetch.Plan(current: $0, in: entries) }
         let generation = pane.navigationGeneration
         let isCurrent = { pane.isCurrentFileView(generation, mode: PaneModel.galleryViewMode) }
         let drop = FilePaneDrop(app: app, pane: pane, isCurrent: isCurrent)
         VStack(spacing: 0) {
             ZStack {
-                GalleryFilePreview(item: current, app: app, scale: scale)
+                GalleryFilePreview(item: current, app: app, scale: scale,
+                                   prefetchedCopy: current.flatMap { PhotoPreviewPrefetch.shared.cachedCopy(for: $0) })
                     .padding(16 * scale)
                 if current == nil {
                     PaneContentBackground(fileDrop: drop, pane: pane, onClick: focus, isCurrent: isCurrent)
@@ -60,6 +62,9 @@ struct GalleryView: View, FilePaneCommandTarget {
             if isCurrent(), let first, selectedItem(in: entries) == nil {
                 setFileSelection([first])
             }
+        }
+        .task(id: prefetchPlan) {
+            if let prefetchPlan { await PhotoPreviewPrefetch.shared.prefetch(prefetchPlan, for: .gallery) }
         }
     }
 
@@ -167,19 +172,21 @@ private struct GalleryFilePreview: View {
     let item: FileItem?
     let app: AppModel
     let scale: CGFloat
+    let prefetchedCopy: LocalFileWorkspace.ExportedCopy?
     @State private var selection: Selection? = nil
 
-    init(item: FileItem?, app: AppModel, scale: CGFloat) {
+    init(item: FileItem?, app: AppModel, scale: CGFloat, prefetchedCopy: LocalFileWorkspace.ExportedCopy?) {
         self.item = item
         self.app = app
         self.scale = scale
+        self.prefetchedCopy = prefetchedCopy
     }
 
     var body: some View {
         let revision = item.map(GalleryPreviewRevision.init)
         let selected = revision.map { revision in
             if let selection, selection.revision == revision { return selection }
-            return Selection(revision: revision)
+            return Selection(revision: revision, copy: prefetchedCopy)
         }
         let nativeURL = item.flatMap { app.fileSystems.nativeURL(at: $0.url) }
         let canPreview = item.map { !$0.expandable && app.fileSystems.canPreview($0) } ?? false
@@ -209,6 +216,7 @@ private struct GalleryFilePreview: View {
             }
         }
         .onChange(of: revision, initial: true) { _, revision in
+            // Pin the chosen URL for this selection so a later prefetch cannot reset its zoom.
             if selection?.revision != revision { selection = selected }
         }
         .task(id: selected?.loading == true ? revision : nil) {

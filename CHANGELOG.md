@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Gallery View preloads nearby photos from mounted network volumes. Quick Look also reads nearby photos ahead of time when you browse with the space bar.
+
 - Gallery View reuses the same Quick Look viewer as you browse files. [Crossbelt `6aa477a`](https://github.com/anteo/crossbelt/commit/6aa477a96e0c77bdfb4e9a152e80589aa653a0de)
 
 ## 2.1.0

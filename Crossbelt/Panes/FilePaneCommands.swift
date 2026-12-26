@@ -90,6 +90,8 @@ final class FilePaneCommands: NSObject, QLPreviewPanelDataSource, QLPreviewPanel
     private var previewCopies: [URL: LocalFileWorkspace.ExportedCopy] = [:]
     private var previewDownload: Task<Void, Never>?
     private var previewDownloadURLs: [URL] = []
+    private var previewPrefetch: Task<Void, Never>?
+    private var previewPrefetchPlan: PhotoPreviewPrefetch.Plan?
 
     func registerPreview(for pane: PaneModel) {
         guard target?()?.pane === pane else { return }
@@ -207,6 +209,7 @@ final class FilePaneCommands: NSObject, QLPreviewPanelDataSource, QLPreviewPanel
     func beginPreview(in panel: QLPreviewPanel) {
         panel.dataSource = self
         panel.delegate = self
+        updatePreviewPrefetch(previewFiles)
     }
 
     func endPreview(in panel: QLPreviewPanel) {
@@ -223,6 +226,7 @@ final class FilePaneCommands: NSObject, QLPreviewPanelDataSource, QLPreviewPanel
         let files = previewFiles
         if previewDownload != nil, files.map(\.url) != previewDownloadURLs { cancelPreviewDownload() }
         guard isShowingPreview, let panel else { return }
+        updatePreviewPrefetch(files)
         let retained = Set(files.map(\.url))
         let oldCopies = previewCopies
         previewCopies = previewCopies.filter { retained.contains($0.key) }
@@ -305,7 +309,20 @@ final class FilePaneCommands: NSObject, QLPreviewPanelDataSource, QLPreviewPanel
 
     private func clearPreviewCopies() {
         cancelPreviewDownload()
+        updatePreviewPrefetch([])
         previewCopies.removeAll()
+    }
+
+    private func updatePreviewPrefetch(_ files: [FileItem]) {
+        let plan = files.first.flatMap { current in
+            target?().flatMap { PhotoPreviewPrefetch.Plan(current: current, in: $0.keyboardItems) }
+        }
+        guard plan != previewPrefetchPlan else { return }
+        previewPrefetchPlan = plan
+        previewPrefetch?.cancel()
+        previewPrefetch = plan.map { plan in
+            Task { await PhotoPreviewPrefetch.shared.prefetch(plan, for: .quickLook) }
+        }
     }
 
     func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int { previewURLs.count }
