@@ -88,7 +88,6 @@ struct GalleryView: View, FilePaneCommandTarget {
 
     private func thumbnail(_ item: FileItem, entries: [FileItem], isCurrent: @escaping () -> Bool) -> some View {
         let selected = pane.selection.contains(item.url)
-        let color = app.active === pane ? Color.crossbelt : Color(nsColor: .unemphasizedSelectedContentBackgroundColor)
         let interaction = PaneItemInteraction(
             select: { modifiers in select(item, modifiers: modifiers, in: entries) },
             open: { open(item) },
@@ -100,10 +99,8 @@ struct GalleryView: View, FilePaneCommandTarget {
                 return FileContextMenu.make(app: app, pane: pane, items: pane.selectedFiles())
             }
         )
-        return PaneFileIcon(item: item, side: 52 * scale, preview: iconPreviews, large: true)
-            .padding(5 * scale)
-            .background(selected ? color : .clear, in: RoundedRectangle(cornerRadius: 8 * scale))
-            .overlay { interaction }
+        return PaneFileIcon(item: item, side: 52 * scale, preview: iconPreviews, large: true,
+                            selected: selected, interaction: interaction)
             .help(item.name)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(item.displayName(showExtension: showExtensions))
