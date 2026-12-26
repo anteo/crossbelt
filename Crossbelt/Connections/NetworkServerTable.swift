@@ -27,6 +27,7 @@ struct NetworkServerTable: NSViewRepresentable {
     let scale: CGFloat
     let striped: Bool
     let canConnect: Bool
+    let selectionColor: Color?
     @Binding var selectedID: NetworkServer.ID?
     @Binding var sort: NetworkServerSort
     let connect: (NetworkServer) -> Void
@@ -74,11 +75,13 @@ struct NetworkServerTable: NSViewRepresentable {
         let c = context.coordinator
         guard let table = c.table else { return }
         let rowsChanged = servers != c.parent.servers || scale != c.parent.scale || nameLeadingInset != c.parent.nameLeadingInset
+        let selectionColorChanged = selectionColor != c.parent.selectionColor
         c.parent = self
         c.syncing = true
         defer { c.syncing = false }
 
         table.updatePaneRows(height: 25 * scale, striped: striped)
+        if selectionColorChanged { FileSelectionRowView.updateColor(selectionColor, in: table) }
         c.connectItem?.isEnabled = canConnect
         table.updatePaneHeader(column: sort.column, ascending: sort.ascending,
                                rowFont: rowFont, nameIconLeadingInset: nameIconLeadingInset)
@@ -100,6 +103,10 @@ struct NetworkServerTable: NSViewRepresentable {
         init(_ parent: NetworkServerTable) { self.parent = parent }
 
         func numberOfRows(in tableView: NSTableView) -> Int { parent.servers.count }
+
+        func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
+            FileSelectionRowView.make(in: tableView, owner: self, selectionColor: parent.selectionColor)
+        }
 
         func tableViewSelectionDidChange(_ notification: Notification) {
             guard !syncing, let table else { return }

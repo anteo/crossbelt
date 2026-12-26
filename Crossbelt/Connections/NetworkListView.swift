@@ -108,6 +108,7 @@ struct NetworkListView: View {
         return NetworkServerTable(
             app: app, pane: pane,
             servers: ordered, nameLeadingInset: nameLeadingInset, scale: scale, striped: striped, canConnect: canConnect,
+            selectionColor: AccentStore.shared.customColor,
             selectedID: $viewState.selectedID, sort: $viewState.sort, connect: connect
         )
     }
