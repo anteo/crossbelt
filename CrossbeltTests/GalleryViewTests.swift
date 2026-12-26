@@ -41,7 +41,7 @@ import Testing
     let entries = ["first", "second", "third"].map {
         FileItem(reference: FileReference(root.appending(path: $0)), isDirectory: false)
     }
-    let gallery = GalleryView(pane: pane, app: app, scale: 1, showExtensions: true, iconPreviews: true)
+    let gallery = GalleryView(pane: pane, app: app, scale: 1, gridIconSize: 48, showExtensions: true, iconPreviews: true)
     pane.selectIcon(entries[0], modifiers: [], in: entries)
 
     func arrow(_ code: UInt16, modifiers: NSEvent.ModifierFlags = []) throws -> NSEvent {

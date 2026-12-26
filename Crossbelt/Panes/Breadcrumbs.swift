@@ -206,7 +206,8 @@ struct FolderPaneHeader: View {
         let location = pane.pathRoot
         let readingMetadata = pane.showsMetadataReading
         let status = readingMetadata ? L10n.text("Reading metadata…") : self.status
-        PaneHeaderBar(scale: scale, gridIconSize: pane.viewMode == 1 ? $gridIconSize : nil) {
+        let showsIconSize = pane.viewMode == 1 || pane.viewMode == PaneModel.galleryViewMode
+        PaneHeaderBar(scale: scale, gridIconSize: showsIconSize ? $gridIconSize : nil) {
             Button { pane.navigate(to: location.url) } label: {
                 Image(systemName: location.icon)
                     .frame(maxWidth: .infinity)

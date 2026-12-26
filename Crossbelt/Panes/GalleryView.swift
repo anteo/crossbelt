@@ -6,8 +6,11 @@ struct GalleryView: View, FilePaneCommandTarget {
     let pane: PaneModel
     let app: AppModel
     let scale: CGFloat
+    let gridIconSize: CGFloat
     let showExtensions: Bool
     let iconPreviews: Bool
+
+    private var thumbnailSide: CGFloat { gridIconSize * scale }
 
     var keyboardItems: [FileItem] { pane.visibleFiles().filter { $0.folderReadError == nil } }
 
@@ -69,7 +72,8 @@ struct GalleryView: View, FilePaneCommandTarget {
     }
 
     private func strip(_ entries: [FileItem], current: FileItem?, isCurrent: @escaping () -> Bool) -> some View {
-        ScrollViewReader { proxy in
+        let verticalPadding = 6 * scale
+        return ScrollViewReader { proxy in
             ScrollView(.horizontal) {
                 LazyHStack(spacing: 6 * scale) {
                     ForEach(entries) { item in
@@ -77,11 +81,14 @@ struct GalleryView: View, FilePaneCommandTarget {
                     }
                 }
                 .padding(.horizontal, 12 * scale)
-                .padding(.vertical, 6 * scale)
+                .padding(.vertical, verticalPadding)
             }
-            .frame(height: 76 * scale)
+            .frame(height: thumbnailSide + 2 * (PaneIconGridLayout.iconSelectionInset + verticalPadding))
             .onChange(of: current?.id, initial: true) { _, id in
                 if let id { proxy.scrollTo(id) }
+            }
+            .onChange(of: thumbnailSide) { _, _ in
+                if let id = current?.id { proxy.scrollTo(id) }
             }
         }
     }
@@ -99,7 +106,7 @@ struct GalleryView: View, FilePaneCommandTarget {
                 return FileContextMenu.make(app: app, pane: pane, items: pane.selectedFiles())
             }
         )
-        return PaneFileIcon(item: item, side: 52 * scale, preview: iconPreviews, large: true,
+        return PaneFileIcon(item: item, side: thumbnailSide, preview: iconPreviews, large: true,
                             selected: selected, interaction: interaction)
             .help(item.name)
             .accessibilityElement(children: .ignore)
