@@ -231,6 +231,7 @@ private struct FloatingPanel<Panel: View>: ViewModifier {
                         .transition(.opacity)
                     panel()
                         .environment(\.closePanel, PanelCloser(action: { isPresented = false }))
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
                         .background {
                             RoundedRectangle(cornerRadius: 12)
                                 .fill(Color(nsColor: .windowBackgroundColor))
