@@ -102,7 +102,7 @@ final class PaneModel: Identifiable {
     private func applyFolderView() {
         guard currentURL.isFileURL,
               let saved = folderViews.last(where: { $0.path == FileReference(currentURL).path }),
-              (0...Self.flatViewMode).contains(saved.mode) else { return }
+              (0...Self.galleryViewMode).contains(saved.mode) else { return }
         applyingFolderView = true
         defer { applyingFolderView = false }
         viewMode = saved.mode
@@ -553,8 +553,9 @@ final class PaneModel: Identifiable {
         updatingSearch = false
     }
     static let flatViewMode = 3
+    static let galleryViewMode = 4
 
-    /// 0 = list, 1 = icons, 2 = columns, 3 = flat.
+    /// 0 = list, 1 = icons, 2 = columns, 3 = flat, 4 = gallery.
     var viewMode = 0 {
         didSet {
             guard viewMode != oldValue else { return }
@@ -572,6 +573,26 @@ final class PaneModel: Identifiable {
     var canShowFlatView: Bool { tagFilter == nil && searchFeatures.contains(.subfolders) }
     var isFlatView: Bool { viewMode == Self.flatViewMode && canShowFlatView }
     var usesFileTable: Bool { viewMode == 0 || viewMode == Self.flatViewMode }
+    private var usesIconSelection: Bool { viewMode == 1 || viewMode == Self.galleryViewMode }
+
+    func setIconSelection(_ urls: Set<URL>) {
+        selection = urls
+        if let position = iconSelectionCursor.position, !urls.contains(position) { iconSelectionCursor.reset() }
+    }
+
+    func selectIcon(_ item: FileItem, modifiers: NSEvent.ModifierFlags, in entries: [FileItem]) {
+        if modifiers.contains(.shift) {
+            if let range = iconSelectionCursor.extend(to: item.url, in: selection, ordered: entries) {
+                selection = range
+            }
+        } else if modifiers.contains(.command) {
+            let visible = Set(selectedFiles(in: entries).map(\.url))
+            selection = iconSelectionCursor.toggle(item.url, in: visible, ordered: entries)
+        } else {
+            selection = [item.url]
+            iconSelectionCursor.reset(to: item.url)
+        }
+    }
 
     var quickFileFind: QuickFileFind?
     var browsingDirectory: URL { viewMode == 2 ? columns.directory(at: currentURL) : currentURL }
@@ -942,7 +963,7 @@ final class PaneModel: Identifiable {
     }
 
     func revealKeyboardSelection(_ url: URL) {
-        if viewMode == 1 { iconSelectionCursor.reset(to: url) }
+        if usesIconSelection { iconSelectionCursor.reset(to: url) }
         if viewMode == 2 {
             if fileContent == .folder {
                 let column = columns.activeColumn
@@ -1539,7 +1560,7 @@ final class PaneModel: Identifiable {
         guard let first = results.first else { return }
         selectedURLs = Set(results.map(\.url))
         enclosingFolderSelection = first.url
-        if viewMode == 1 { iconSelectionCursor.reset(to: first.url) }
+        if usesIconSelection { iconSelectionCursor.reset(to: first.url) }
         if viewMode == 2 { columns.selectionCursor.reset(to: first.url) }
         pending.didSelect?(Set(results.map { $0.reference.path }))
     }
@@ -1582,7 +1603,7 @@ final class PaneModel: Identifiable {
                 surviving.remove(original)
                 surviving.insert(item.url)
                 enclosingFolderSelection = item.url
-                if viewMode == 1 { iconSelectionCursor.reset(to: item.url) }
+                if usesIconSelection { iconSelectionCursor.reset(to: item.url) }
                 if viewMode == 2 { columns.selectionCursor.reset(to: item.url) }
                 renameSelection = nil
             } else if pending.succeeded, !surviving.contains(original) {

@@ -106,6 +106,9 @@ struct FileListView: View {
             )
         } else if pane.viewMode == 2 {
             ColumnsView(pane: pane, app: app, scale: scale)
+        } else if pane.viewMode == PaneModel.galleryViewMode {
+            GalleryView(pane: pane, app: app, scale: scale, showExtensions: viewPreferences.showExtensions,
+                        iconPreviews: viewPreferences.iconPreviews)
         } else {
             listTable
         }

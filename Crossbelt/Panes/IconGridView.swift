@@ -15,8 +15,7 @@ struct IconGridView: View, FilePaneCommandTarget {
     let iconPreviews: Bool
 
     func setFileSelection(_ urls: Set<URL>) {
-        pane.selection = urls
-        if let position = pane.iconSelectionCursor.position, !urls.contains(position) { pane.iconSelectionCursor.reset() }
+        pane.setIconSelection(urls)
     }
 
     var body: some View {
@@ -74,17 +73,7 @@ struct IconGridView: View, FilePaneCommandTarget {
 
     private func select(_ item: FileItem, modifiers: NSEvent.ModifierFlags = [], in entries: [FileItem]) {
         focus()
-        if modifiers.contains(.shift) {
-            if let range = pane.iconSelectionCursor.extend(to: item.url, in: pane.selection, ordered: entries) {
-                pane.selection = range
-            }
-        } else if modifiers.contains(.command) {
-            let selection = Set(pane.selectedFiles(in: entries).map(\.url))
-            pane.selection = pane.iconSelectionCursor.toggle(item.url, in: selection, ordered: entries)
-        } else {
-            pane.selection = [item.url]
-            pane.iconSelectionCursor.reset(to: item.url)
-        }
+        pane.selectIcon(item, modifiers: modifiers, in: entries)
     }
 
     private func focus() {

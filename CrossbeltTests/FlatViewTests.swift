@@ -51,7 +51,7 @@ import Testing
     let pane = app.active
     pane.navigate(to: provider.root)
 
-    #expect(CommandCatalog.viewModes.map(\.id) == ["asIcons", "asList", "asColumns", "asFlat"])
+    #expect(CommandCatalog.viewModes.map(\.id) == ["asIcons", "asList", "asColumns", "asFlat", "asGallery"])
     try #require(CommandCatalog["asFlat"].perform(in: CommandContext(app: app)))
     #expect(pane.isFlatView)
     try #require(await waitForPane { !pane.searching && Set(pane.visibleFiles().map(\.url)) == [rootFile, nestedFile] })

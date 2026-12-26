@@ -359,6 +359,7 @@ struct AppCommand: Identifiable {
         viewMode("asList", L10n.text("As List"), 0, "list.bullet"),
         viewMode("asColumns", L10n.text("As Columns"), 2, "rectangle.split.3x1"),
         viewMode("asFlat", L10n.text("Flat View"), PaneModel.flatViewMode, "list.bullet.indent"),
+        viewMode("asGallery", L10n.text("Gallery View"), PaneModel.galleryViewMode, "squares.below.rectangle"),
         .init(id: "dual", title: L10n.text("Dual Browser"), section: .view, menu: .view, group: 1,
               toolbar: .init("dual", "rectangle.split.2x1"), state: { $0.app.dual },
               displayTitle: { $0.app.dual ? L10n.text("Show One Pane") : L10n.text("Show Two Panes") }, run: { $0.app.dual.toggle() }),
@@ -671,7 +672,7 @@ struct AppCommand: Identifiable {
     static let sharingServices: [NSSharingService.Name] = [.sendViaAirDrop, .composeEmail, .composeMessage]
 
     private static let byID = Dictionary(uniqueKeysWithValues: all.map { ($0.id, $0) })
-    static let viewModes = ["asIcons", "asList", "asColumns", "asFlat"].map { CommandCatalog[$0] }
+    static let viewModes = ["asIcons", "asList", "asColumns", "asFlat", "asGallery"].map { CommandCatalog[$0] }
 
     static subscript(id: String) -> AppCommand {
         guard let command = byID[id] else { preconditionFailure(L10n.format("Unknown Crossbelt command: %@", "\(id)")) }
