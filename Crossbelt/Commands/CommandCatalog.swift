@@ -392,9 +392,9 @@ struct AppCommand: Identifiable {
               toolbar: .init("info", "info.circle"), state: { $0.app.showInfo },
               displayTitle: { $0.app.showInfo ? L10n.text("Hide Info Panel") : L10n.text("Show Info Panel") }, run: { $0.app.showInfo.toggle() }),
         .init(id: "transfers", title: L10n.text("Transfers"), section: .view, menu: .view, group: 1,
-              isEnabled: { $0.app.transfers.canShowDetails }, state: { $0.app.showTransfers }, run: { context in
+              toolbar: .init("transfers", "arrow.up.arrow.down"), state: { $0.app.showTransfers }, run: { context in
             if context.app.showTransfers { context.app.closeTransfers() }
-            else { context.app.showTransfers = true }
+            else { context.app.openTransfers() }
         }),
         .init(id: "reload", title: L10n.text("Reload"), section: .view, shortcuts: [.init("r", [.command, .option])], menu: .view, group: 2,
               toolbar: .init("reload", "arrow.clockwise"), run: { $0.app.reloadActivePane() }),

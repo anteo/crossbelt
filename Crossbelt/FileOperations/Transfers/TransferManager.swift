@@ -98,11 +98,10 @@ final class TransferManager {
     var pendingFailureJobs: [TransferJob] { jobs.filter { unacknowledgedFailures.contains($0.id) && !$0.failedFiles.isEmpty } }
     var runningJobs: [TransferJob] { jobs.filter { !$0.isFinished } }
     var visibleJobs: [TransferJob] { jobs.filter(\.showsProgress) }
-    var detailJobs: [TransferJob] { jobs.filter { $0.showsProgress || ($0.isFinished && !$0.failedFiles.isEmpty) } }
+    var detailJobs: [TransferJob] { runningJobs + jobs.filter { $0.isFinished && !$0.failedFiles.isEmpty } }
     var hasVisibleActive: Bool { jobs.contains { $0.showsProgress && !$0.isFinished } }
     /// A finished transfer that left failed items stays in the list until it is retried or dismissed.
     var hasFailed: Bool { jobs.contains { $0.isFinished && !$0.failedFiles.isEmpty } }
-    var canShowDetails: Bool { hasVisibleActive || hasFailed }
     var overallProgress: Double? {
         let running = runningJobs
         let fractions = running.compactMap(\.overallFraction)
@@ -453,8 +452,7 @@ struct TransferList: View {
     private var manager: TransferManager { app.transfers }
 
     var body: some View {
-        let visible = manager.detailJobs
-        let jobs = visible.filter { !$0.isFinished } + visible.filter(\.isFinished)
+        let jobs = manager.detailJobs
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 HStack {
@@ -482,11 +480,20 @@ struct TransferList: View {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
-            ViewThatFits(in: .vertical) {
-                transferRows(jobs)
-                    .fixedSize(horizontal: false, vertical: true)
-                ScrollView {
+            if jobs.isEmpty {
+                Divider()
+                Text(L10n.text("No active transfers."))
+                    .font(.system(size: 13 * s))
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity)
+                    .padding(24 * s)
+            } else {
+                ViewThatFits(in: .vertical) {
                     transferRows(jobs)
+                        .fixedSize(horizontal: false, vertical: true)
+                    ScrollView {
+                        transferRows(jobs)
+                    }
                 }
             }
         }

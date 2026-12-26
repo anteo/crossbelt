@@ -95,6 +95,12 @@ private actor GatedUploadProvider: FileSystemProvider {
     defer { release.continuation.finish() }
     let provider = GatedExportProvider(started: started.continuation, release: release.stream)
     let app = AppModel(fileSystems: FileSystems(additional: [provider]))
+    let showDetails = app.transfers.onShowDetails
+    var detailsRequests = 0
+    app.transfers.onShowDetails = {
+        detailsRequests += 1
+        showDetails?()
+    }
     let destination = try temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: destination) }
     let source = provider.root.appending(path: "document")
@@ -102,13 +108,15 @@ private actor GatedUploadProvider: FileSystemProvider {
     app.transfers.start(items: [(src: source, dstDir: destination)], move: false)
     let job = try #require(app.transfers.jobs.first)
     #expect(!job.showsProgress)
-    #expect(!app.showTransfers && !app.showsSidebarTransfers && !app.showsToolbarTransfers)
+    #expect(app.transfers.runningJobs.count == 1)
+    #expect(app.transfers.detailJobs.first === job)
+    #expect(!app.showTransfers && !app.showsSidebarTransfers)
     for await _ in started.stream {}
 
     let displayed = try await waitForPane { job.showsProgress }
     try #require(displayed)
-    #expect(app.showTransfers || app.showsSidebarTransfers || app.showsToolbarTransfers)
-    app.showTransfers = false
+    #expect(detailsRequests == 1)
+    app.closeTransfers()
 
     let reported = try await waitForPane { job.doneBytes > 0 }
     try #require(reported)
@@ -118,6 +126,7 @@ private actor GatedUploadProvider: FileSystemProvider {
     #expect(job.files.first?.state == .active)
     #expect(!job.isFinished)
     #expect(!app.showTransfers)
+    #expect(detailsRequests == 1)
 
     release.continuation.finish()
     let finished = try await waitForPane { job.isFinished }

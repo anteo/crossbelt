@@ -270,8 +270,6 @@ struct CustomToolbar: View {
             let detailLeading = geo.frame(in: .global).minX
             let leadingInset = inset + max(0, 72 - detailLeading)
             let toolbarWidth = geo.size.width - leadingInset - inset
-            let showsTransfers = app.showsToolbarTransfers
-            let transfersWidth = showsTransfers ? buttonWidth + spacing : 0
             let wideToolbar = toolbarWidth >= 740 * s
             let showsSearchField = wideToolbar
                 || searchRevealed || searchFocused || app.showSearchOptions || !app.active.currentSearch.isEmpty
@@ -281,7 +279,7 @@ struct CustomToolbar: View {
             let centeredEntries = Array(model.entries.dropFirst(leadingEntries.count))
             let navigation = leadingEntries.first { $0.kind == "backfwd" }
             let showsTitle = leadingEntries.contains { $0.kind == "title" }
-            let overflowWidth = buttonWidth + transfersWidth
+            let overflowWidth = buttonWidth
             let compactView = !wideToolbar
             let firstControlWidth = centeredEntries.first.map { width($0.kind, compactView: compactView) + spacing } ?? 0
             let reservedControlsWidth = overflowWidth + firstControlWidth
@@ -299,7 +297,7 @@ struct CustomToolbar: View {
                 ? min(width("title"), max(0, remainingWidth - searchWidth - reservedControlsWidth - spacing))
                 : 0
             let controlsWidth = max(0, remainingWidth - searchWidth - (titleWidth > 0 ? titleWidth + spacing : 0))
-            let available = controlsWidth + spacing - transfersWidth
+            let available = controlsWidth + spacing
             let first = split(centeredEntries, available: available, compactView: compactView)
             let hiddenNavigation = showsNavigation ? nil : navigation
             let parts = hiddenNavigation != nil || first.hidden.contains(where: canOverflow)
@@ -331,9 +329,6 @@ struct CustomToolbar: View {
                             showOverflowMenu(hiddenButtons)
                         }
                         .background(ToolbarMenuAnchor(view: moreMenuAnchor).allowsHitTesting(false))
-                    }
-                    if showsTransfers {
-                        transferButton
                     }
                 }
                 .frame(width: controlsWidth)
@@ -649,6 +644,8 @@ struct CustomToolbar: View {
             folderTitle(width: width(entry.kind))
         case "view":
             viewSelector(compact: compactView)
+        case "transfers":
+            transferButton
         case "space":
             Color.clear.frame(width: width(entry.kind), height: controlHeight)
         default:
@@ -706,14 +703,14 @@ struct CustomToolbar: View {
 
     private func toolbarButton(
         _ title: String, symbol: String, tip: String? = nil, isOn: Bool = false,
-        showsBadge: Bool = false, action: @escaping () -> Void
+        iconColor: Color? = nil, showsBadge: Bool = false, action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
             itemLabel(title, width: buttonWidth) {
                 capsule {
                     Image(systemName: symbol)
                         .font(.system(size: 15 * s))
-                        .foregroundStyle(isOn ? Color.crossbelt : Color.primary.opacity(0.8))
+                        .foregroundStyle(iconColor ?? (isOn ? Color.crossbelt : Color.primary.opacity(0.8)))
                         .frame(width: iconWidth, height: controlHeight)
                         .overlay(alignment: .topTrailing) {
                             if showsBadge {
@@ -736,23 +733,7 @@ struct CustomToolbar: View {
         return toolbarButton(command.title, symbol: "square.3.layers.3d", isOn: app.dropStackOpen) {
             command.perform(in: commandContext)
         }
-        .overlay(alignment: .topTrailing) {
-            ZStack(alignment: .topTrailing) {
-                if count > 0 {
-                    Text(count.formatted())
-                        .font(.system(size: 9 * s, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 4 * s)
-                        .frame(minWidth: 14 * s, minHeight: 14 * s)
-                        .background(Color.crossbelt, in: Capsule())
-                        .id(count)
-                        .transition(reduceMotion ? .opacity : .scale(scale: 0.4))
-                }
-            }
-            .animation(reduceMotion ? .easeInOut(duration: 0.15) : .spring(response: 0.3, dampingFraction: 0.55), value: count)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
-        }
+        .overlay(alignment: .topTrailing) { countBadge(count) }
         .accessibilityValue(L10n.count("%lld files", count))
         .background(ToolbarMenuAnchor(view: dropStackAnchor).allowsHitTesting(false))
         .onAppear { app.dropStackToolbarAnchor = dropStackAnchor }
@@ -760,39 +741,36 @@ struct CustomToolbar: View {
     }
 
     private var transferButton: some View {
+        let command = CommandCatalog["transfers"]
         let hasFailed = app.transfers.hasFailed
-        let progress = app.transfers.overallProgress
-        let title = hasFailed ? L10n.text("Transfer Errors") : L10n.text("Transfers")
-        let label = hasFailed ? L10n.text("Failed") : progress.map { $0.formatted(.percent.precision(.fractionLength(0))) } ?? title
-
-        return Button { CommandCatalog["transfers"].perform(in: commandContext) } label: {
-            itemLabel(label, width: buttonWidth) {
-                capsule {
-                    ZStack {
-                        if let progress = hasFailed ? 1 : progress {
-                            Circle().stroke(Color.primary.opacity(0.18), lineWidth: 1.2 * s)
-                            Circle()
-                                .trim(from: 0, to: max(0.04, min(1, progress)))
-                                .stroke(hasFailed ? Color.orange : Color.crossbelt, style: StrokeStyle(lineWidth: 1.6 * s, lineCap: .round))
-                                .rotationEffect(.degrees(-90))
-                                .animation(.linear(duration: 0.25), value: progress)
-                            Image(systemName: hasFailed ? "exclamationmark" : "arrow.left.arrow.right")
-                                .font(.system(size: 8.5 * s, weight: hasFailed ? .semibold : .regular))
-                                .foregroundStyle(hasFailed ? Color.orange : Color.primary.opacity(0.6))
-                        } else {
-                            ProgressView().controlSize(.mini)
-                        }
-                    }
-                    .frame(width: 20 * s, height: 20 * s)
-                    .frame(width: iconWidth, height: controlHeight)
-                }
-            }
+        let count = app.transfers.runningJobs.count
+        return toolbarButton(command.title, symbol: hasFailed ? "exclamationmark.circle" : ToolCatalog.symbol("transfers"),
+                             tip: hasFailed ? L10n.text("Transfer Errors") : nil, isOn: app.showTransfers,
+                             iconColor: hasFailed ? .orange : nil) {
+            command.perform(in: commandContext)
         }
-        .buttonStyle(ToolButtonStyle())
-        .accessibilityLabel(title)
-        .help(title)
+        .overlay(alignment: .topTrailing) { countBadge(count) }
+        .accessibilityValue(L10n.format("%@ active", count.formatted()))
         .background(ToolbarMenuAnchor(view: transfersAnchor).allowsHitTesting(false))
         .onAppear { app.transfersToolbarAnchor = transfersAnchor }
+    }
+
+    private func countBadge(_ count: Int) -> some View {
+        ZStack(alignment: .topTrailing) {
+            if count > 0 {
+                Text(count.formatted())
+                    .font(.system(size: 9 * s, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 4 * s)
+                    .frame(minWidth: 14 * s, minHeight: 14 * s)
+                    .background(Color.crossbelt, in: Capsule())
+                    .id(count)
+                    .transition(reduceMotion ? .opacity : .scale(scale: 0.4))
+            }
+        }
+        .animation(reduceMotion ? .easeInOut(duration: 0.15) : .spring(response: 0.3, dampingFraction: 0.55), value: count)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 

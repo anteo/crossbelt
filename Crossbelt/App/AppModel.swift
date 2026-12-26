@@ -216,6 +216,7 @@ final class AppModel {
     /// The detailed list of running and failed transfers.
     var showTransfers = false
     var transfersPinned = false
+    @ObservationIgnored private var transfersOpenedAutomatically = false
     @ObservationIgnored weak var transfersToolbarAnchor: NSView?
     private var prefersSidebarTransfers = UserDefaults.standard.bool(forKey: "transfersInSidebar")
 
@@ -227,8 +228,14 @@ final class AppModel {
         return jobs.contains { $0.itemCount == 0 && !$0.isFinished }
     }
 
-    var showsToolbarTransfers: Bool {
-        transfers.hasFailed || (transfers.hasVisibleActive && !showTransfers && !showsSidebarTransfers)
+    func openTransfers(automatically: Bool = false) {
+        guard !automatically || !showTransfers else { return }
+        transfersOpenedAutomatically = automatically
+        showTransfers = true
+    }
+
+    func closeAutomaticTransfers() {
+        if transfersOpenedAutomatically { closeTransfers() }
     }
 
     func moveTransfersToSidebar() {
@@ -243,12 +250,13 @@ final class AppModel {
         guard fromCloseButton || !transfersPinned else { return }
         showTransfers = false
         transfersPinned = false
+        transfersOpenedAutomatically = false
     }
 
     func expandSidebarTransfers() {
         prefersSidebarTransfers = false
         UserDefaults.standard.set(false, forKey: "transfersInSidebar")
-        showTransfers = true
+        openTransfers()
     }
 
     func openGoTo() {
@@ -549,7 +557,7 @@ final class AppModel {
         transfers = TransferManager(fileSystems: fileSystems)
         transfers.onShowDetails = { [weak self] in
             guard let self, !self.prefersSidebarTransfers else { return }
-            self.showTransfers = true
+            self.openTransfers(automatically: true)
         }
         transfers.onFinished = { [weak self] folders in self?.refresh(in: folders) }
         transfers.onCompleted = { [weak self] move, records, batch in self?.recordTransferUndo(move: move, records: records, batch: batch) }

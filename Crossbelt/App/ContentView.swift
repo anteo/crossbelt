@@ -106,7 +106,7 @@ struct ContentView: View {
         .onChange(of: appearance) { _, v in Self.applyAppearance(v) }
         .onChange(of: FileViewPreferences.shared.calculateAllFolderSizes) { _, _ in app.reloadPanes() }
         .onChange(of: app.renameRequest(in: pane)?.id) { _, _ in app.discardInactiveRename() }
-        .onChange(of: app.transfers.detailJobs.isEmpty) { _, empty in if empty { app.closeTransfers() } }
+        .onChange(of: app.transfers.detailJobs.isEmpty) { _, empty in if empty { app.closeAutomaticTransfers() } }
         .navigationTitle(pane.title)
         .toolbar(removing: .sidebarToggle)
         .background(NativeToolbarRemover(trigger: "\(app.sidebarVisibility)"))

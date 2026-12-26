@@ -20,6 +20,8 @@
 
 - Drag the Drop Stack and Transfers panels by their headers, including outside the Crossbelt window. Pin either panel to keep it open until you close it with its close button. Both panels return to their default positions when reopened.
 
+- Customize the Transfers toolbar button and see active operations and errors at a glance. Open Transfers from the View menu at any time, including when there are no active transfers.
+
 ### Adapted from upstream Filetor 1.5.1
 
 - Keep floating panel backgrounds inside their rounded corners. [Crossbelt `3e2af9f`](https://github.com/anteo/crossbelt/commit/3e2af9fe2d42573bdc8d6524ca1d9d2c61ddff81), [Filetor `7d2c164`](https://github.com/davidpraznik/Filetor/commit/7d2c16480507d09a315e931d97685e51ff2ac4f1)

@@ -22,6 +22,30 @@ import SwiftUI
     #expect(ToolCatalog.command("copy")?.id == "copyToPane")
     #expect(ToolCatalog.command("info")?.id == "toggleInfoPanel")
     #expect(ToolCatalog.command("connect")?.id == "goToFolder")
+    #expect(ToolCatalog.palette.contains("transfers"))
+    #expect(ToolCatalog.defaultKinds.contains("transfers"))
+    #expect(ToolCatalog.symbol("transfers") != ToolCatalog.symbol("swap"))
+}
+
+@Test @MainActor func transfersOpenWithNoJobsOrToolbarItem() {
+    let app = AppModel()
+    app.toolbarModel.entries = []
+    let command = CommandCatalog["transfers"]
+    let context = CommandContext(app: app)
+    #expect(app.transfers.detailJobs.isEmpty)
+    #expect(command.perform(in: context))
+    #expect(app.showTransfers)
+
+    app.openTransfers(automatically: true)
+    app.closeAutomaticTransfers()
+    #expect(app.showTransfers)
+    #expect(!app.toolbarModel.contains("transfers"))
+
+    #expect(command.perform(in: context))
+    #expect(!app.showTransfers)
+    app.openTransfers(automatically: true)
+    app.closeAutomaticTransfers()
+    #expect(!app.showTransfers)
 }
 
 @Test @MainActor func shortcutOverridesKeepThreeBindingsAndRestoreDefaults() throws {
