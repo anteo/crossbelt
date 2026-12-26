@@ -974,7 +974,7 @@ struct FileTableView: NSViewRepresentable {
             guard isCurrent, let target = dropTarget(row: row, operation: op) else { return false }
             let operation = target.operation(for: info)
             guard !operation.isEmpty else { return false }
-            return target.receive(from: info.draggingPasteboard, move: operation == .move)
+            return target.receive(info, move: operation == .move)
         }
 
         private func dropTarget(row: Int, operation: NSTableView.DropOperation) -> FilePaneDrop? {
@@ -1187,10 +1187,10 @@ struct FileTableView: NSViewRepresentable {
     }
 }
 
-final class FileSelectionRowView: NSTableRowView {
+class FileSelectionRowView: NSTableRowView {
     private static let reuseIdentifier = NSUserInterfaceItemIdentifier("FileSelectionRow")
 
-    private var selectionColor: NSColor? {
+    var selectionColor: NSColor? {
         didSet {
             if isSelected, oldValue != selectionColor { needsDisplay = true }
         }

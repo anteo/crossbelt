@@ -92,6 +92,7 @@ struct CommandContext {
         let urls: [URL]
         let directory: URL
         let pane: PaneModel
+        var sourceStack: AppModel? = nil
     }
 
     let app: AppModel
@@ -122,8 +123,10 @@ struct CommandContext {
     }
 
     static func focused(_ app: AppModel) -> Self {
-        let stack = NSApp.keyWindow?.firstResponder as? DropStackList.StackTable
-        return Self(app: app, dropStack: stack?.ownerApp === app ? stack?.commandSelection?() : nil)
+        if let window = NSApp.keyWindow as? DropStackWindow, window.app === app {
+            return window.commandContext(for: app)
+        }
+        return Self(app: app)
     }
 
     var transferDirectory: URL? {
@@ -140,7 +143,9 @@ struct CommandContext {
     }
 
     func transfer(move: Bool) {
-        if let drop { app.dropTransfer(drop.urls, into: drop.directory, move: move, destinationPane: drop.pane) }
+        if let drop {
+            app.dropTransfer(drop.urls, into: drop.directory, move: move, destinationPane: drop.pane, sourceStack: drop.sourceStack)
+        }
         else if let dropStack { app.transferIntoActivePane(dropStack, move: move) }
         else { app.transfer(urls, move: move, from: pane) }
     }
@@ -463,7 +468,10 @@ struct AppCommand: Identifiable {
               run: { _ = $0.app.focusDropStack(from: $0.pane) }),
         .init(id: "focusActivePane", title: L10n.text("Focus File Pane"), section: .navigation,
               shortcuts: [.init(.tab, [], scope: .dropStack, keyCodes: [48])],
-              inPalette: false, isEnabled: { $0.app.canFocusContent(of: $0.app.active) }, run: { _ = $0.app.focusActivePane() }),
+              inPalette: false, isEnabled: { $0.app.canFocusContent(of: $0.app.active) }, run: { context in
+            if context.dropStack != nil { context.app.closeDropStack() }
+            _ = context.app.focusActivePane()
+        }),
         .init(id: "closeOverlay", title: L10n.text("Close Overlay"), section: .window, shortcuts: [.init(.escape, [], scope: .window)],
               inPalette: false, inShortcuts: false, isEnabled: {
                   let app = $0.app
@@ -508,8 +516,7 @@ struct AppCommand: Identifiable {
         .init(id: "removeFromDropStack", title: L10n.text("Remove from Drop Stack"), section: .files,
               shortcuts: [.init(.delete, [], scope: .dropStack, keyCodes: [51]), .init(.deleteForward, [], scope: .dropStack, keyCodes: [117])],
               inPalette: false, isEnabled: { $0.dropStack?.isEmpty == false }, run: { c in
-            let removed = Set(c.dropStack ?? [])
-            c.app.dropStack.removeAll { removed.contains($0) }
+            c.app.removeFromDropStack(Set(c.dropStack ?? []))
         }),
         .init(id: "archiveProject", title: L10n.text("Archive Project…"), section: .tools, menu: .tools, group: 1,
               requirement: .localSelection, isEnabled: { $0.items.count == 1 && $0.items.first?.isDirectory == true }, run: {
@@ -651,7 +658,10 @@ struct AppCommand: Identifiable {
             $0.app.showSettings = true
         }),
         .init(id: "clearDropStack", title: L10n.text("Clear Drop Stack"), section: .files, inShortcuts: false,
-              isEnabled: { !$0.app.dropStack.isEmpty }, run: { $0.app.dropStack.removeAll() }),
+              isEnabled: { !$0.app.dropStack.isEmpty }, run: { c in
+            c.app.removeFromDropStack(Set(c.app.dropStack), clearing: true)
+            c.app.closeDropStack()
+        }),
         .init(id: "browseNetwork", title: L10n.text("Browse Network"), section: .navigation, menu: .go, group: 1, run: {
             if !($0.pane.location is NetworkPane) { $0.pane.openLocation(NetworkPane(browser: $0.app.network)) }
         }),

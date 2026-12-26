@@ -131,7 +131,7 @@ struct PaneItemInteraction: NSViewRepresentable {
             guard let fileDrop else { return false }
             let operation = fileDrop.operation(for: sender)
             guard !operation.isEmpty else { return false }
-            return fileDrop.receive(from: sender.draggingPasteboard, move: operation == .move)
+            return fileDrop.receive(sender, move: operation == .move)
         }
 
         private func distance(from start: NSEvent, to end: NSEvent) -> CGFloat {

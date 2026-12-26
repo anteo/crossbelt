@@ -41,8 +41,30 @@ struct DropStackWindowHost: NSViewRepresentable {
 
 final class DropStackWindow: NSPanel {
     weak var app: AppModel?
+    weak var fileScrollView: DropStackList.StackScrollView?
     override var canBecomeKey: Bool { true }
     override func cancelOperation(_ sender: Any?) { app?.closeDropStack() }
+
+    func commandContext(for app: AppModel) -> CommandContext {
+        let selection = (firstResponder as? DropStackList.StackTable)?.commandSelection?() ?? []
+        return CommandContext(app: app, dropStack: selection)
+    }
+
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown, let app {
+            if let history = CommandCatalog.command(for: event, scope: .menu),
+               history.id == "undo" || history.id == "redo" {
+                if !event.isARepeat { history.perform(in: commandContext(for: app)) }
+                return
+            }
+            let command = CommandCatalog["focusActivePane"]
+            if command.activeShortcuts.contains(where: { $0.matches(event) }),
+               event.isARepeat || command.perform(in: commandContext(for: app)) {
+                return
+            }
+        }
+        super.sendEvent(event)
+    }
 }
 
 final class DropStackWindowController {
@@ -50,6 +72,8 @@ final class DropStackWindowController {
     private weak var owner: NSWindow?
     private(set) var panel: DropStackWindow?
     private var timer: Timer?
+    private var localClickMonitor: Any?
+    private var globalClickMonitor: Any?
     private let pasteboard = NSPasteboard(name: .drag)
     private var idleChange = 0
     private var handledChange: Int?
@@ -108,6 +132,7 @@ final class DropStackWindowController {
         panel.backgroundColor = .clear
         panel.hasShadow = false
         panel.isMovableByWindowBackground = true
+        panel.acceptsMouseMovedEvents = true
         panel.becomesKeyOnlyIfNeeded = true
         panel.hidesOnDeactivate = false
         panel.isReleasedWhenClosed = false
@@ -128,6 +153,7 @@ final class DropStackWindowController {
         let target = NSRect(x: x - m, y: top + m - size.height, width: size.width, height: size.height)
 
         self.panel = panel
+        monitorOutsideClicks(for: panel)
         panel.alphaValue = 0
         if let button, !reduceMotion {
             panel.setFrame(startFrame(button, size), display: false)
@@ -147,11 +173,18 @@ final class DropStackWindowController {
         }
     }
 
-    func closePanel(animated: Bool = false) {
+    func closePanel(animated: Bool = false, restoringFocus: Bool = true) {
         guard let panel else { return }
+        if let app, !app.dropStack.isEmpty, let scroll = panel.fileScrollView {
+            app.dropStackScrollOffset = scroll.verticalOffset
+        }
         self.panel = nil
+        if let localClickMonitor { NSEvent.removeMonitor(localClickMonitor) }
+        if let globalClickMonitor { NSEvent.removeMonitor(globalClickMonitor) }
+        localClickMonitor = nil
+        globalClickMonitor = nil
         let browser = panel.parent
-        let returnFocus = panel.isKeyWindow && browser?.isVisible == true
+        let returnFocus = restoringFocus && panel.isKeyWindow && browser?.isVisible == true
         if returnFocus {
             browser?.makeKeyAndOrderFront(nil)
             _ = app?.focusActivePane()
@@ -177,6 +210,32 @@ final class DropStackWindowController {
             panel.parent?.removeChildWindow(panel)
             panel.close()
         }
+    }
+
+    private func monitorOutsideClicks(for panel: DropStackWindow) {
+        let clicks: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+        localClickMonitor = NSEvent.addLocalMonitorForEvents(matching: clicks) { [weak self, weak panel] event in
+            guard let self, let panel, self.panel === panel else { return event }
+            if let window = event.window {
+                let point = window.convertToScreen(NSRect(origin: event.locationInWindow, size: .zero)).origin
+                let card = panel.frame.insetBy(dx: Self.margin, dy: Self.margin)
+                if window === panel, card.contains(point) { return event }
+                // Let the toolbar toggle handle its own click.
+                if window === owner, buttonRect?.contains(point) == true { return event }
+            }
+            dismissFromOutside()
+            return event
+        }
+        globalClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: clicks) { [weak self, weak panel] _ in
+            guard let self, let panel, self.panel === panel else { return }
+            dismissFromOutside()
+        }
+    }
+
+    private func dismissFromOutside() {
+        guard let app, app.dropStackOpen, !app.dropStackOpenedForDrag else { return }
+        app.closeDropStack()
+        closePanel(animated: true, restoringFocus: false)
     }
 
     /// Where the window starts and ends its way: the top of the card on the icon of the button.
@@ -211,7 +270,24 @@ final class DropStackWindowController {
         }
         animation.fromValue = NSValue(caTransform3D: transform(from))
         animation.toValue = NSValue(caTransform3D: transform(to))
-        layer.add(animation, forKey: "dropStackScale")
+
+        // Flatten the row layers before scaling so fractional pixels cannot open seams between them.
+        let animationKey = "dropStackScale"
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.rasterizationScale = view.window?.backingScaleFactor ?? 1
+        layer.shouldRasterize = true
+        if opening {
+            CATransaction.setCompletionBlock { [weak layer] in
+                guard let layer, layer.animation(forKey: animationKey) == nil else { return }
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                layer.shouldRasterize = false
+                CATransaction.commit()
+            }
+        }
+        layer.add(animation, forKey: animationKey)
+        CATransaction.commit()
     }
 
     /// Follows the number of files; the top edge stays where it is.
@@ -277,8 +353,12 @@ private struct DropStackPanelView: View {
     @State private var targeted = false
 
     var body: some View {
+        DropStackCardLayout { card }
+    }
+
+    private var card: some View {
         let s = UIScale.value(textSize)
-        VStack(alignment: .leading, spacing: 0) {
+        return VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Text(L10n.text("Drop Stack"))
                     .font(.system(size: 14 * s, weight: .semibold))
@@ -295,7 +375,7 @@ private struct DropStackPanelView: View {
                 .accessibilityLabel(L10n.text("Close"))
                 .help(L10n.text("Close"))
             }
-            .padding(.horizontal, 8)
+            .padding(.horizontal, 20)
             .padding(.bottom, 10 * s)
             // The header moves the window.
             .background(WindowDragArea())
@@ -311,30 +391,32 @@ private struct DropStackPanelView: View {
                         .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                .padding(.horizontal, 24)
+                .padding(.horizontal, 36)
                 .padding(.top, 28 * s)
                 .padding(.bottom, 36 * s)
                 .frame(maxWidth: .infinity)
             } else {
                 let list = DropStackList(urls: app.dropStack, selection: app.dropStackSelection,
                                          scale: s, themedFolders: themedFolders, tint: FolderTint(folderColor),
-                                         focusRequest: app.dropStackFocusRequest, app: app)
-                list.frame(height: list.height)
+                                         selectionColor: AccentStore.shared.customColor,
+                                         focusRequest: app.dropStackFocusRequest,
+                                         revealRequest: app.dropStackRevealRequest, app: app)
+                list.frame(maxWidth: .infinity).frame(height: list.height)
                 HStack {
                     Text(L10n.count("%lld files", app.dropStack.count))
                         .foregroundStyle(Color.primary.opacity(0.5))
                     Spacer(minLength: 0)
-                    Button(L10n.text("Clear")) { app.dropStack.removeAll() }
+                    Button(L10n.text("Clear")) { CommandCatalog["clearDropStack"].perform(in: CommandContext(app: app)) }
                         .buttonStyle(.plain)
                         .foregroundStyle(Color.crossbelt)
                 }
                 .font(.system(size: 12 * s))
-                .padding(.horizontal, 8)
+                .padding(.horizontal, 20)
                 .padding(.top, 12 * s)
                 .padding(.bottom, 2)
             }
         }
-        .padding(12)
+        .padding(.vertical, 12)
         .frame(width: 320 * s)
         .background {
             // A wide soft shadow plus a faint close one, like a macOS popover.
@@ -352,6 +434,18 @@ private struct DropStackPanelView: View {
         .fixedSize(horizontal: false, vertical: true)
         .padding(DropStackWindowController.margin)
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { onHeight($0) }
-        .frame(maxHeight: .infinity, alignment: .top)
+    }
+}
+
+/// Keeps the card at the top of the current window while AppKit catches up to its new height.
+private struct DropStackCardLayout: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let ideal = subviews.first?.sizeThatFits(.unspecified) ?? .zero
+        return CGSize(width: proposal.width ?? ideal.width, height: proposal.height ?? ideal.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, anchor: .topLeading,
+                              proposal: ProposedViewSize(width: bounds.width, height: nil))
     }
 }

@@ -9,19 +9,47 @@ struct DropStackList: NSViewRepresentable {
     let scale: CGFloat
     let themedFolders: Bool
     let tint: FolderTint
+    let selectionColor: Color?
     let focusRequest: Int
+    let revealRequest: UUID?
     let app: AppModel
 
     private static let visibleRowLimit = 8
     private var rowHeight: CGFloat { 48 * scale }
     var height: CGFloat { rowHeight * CGFloat(min(urls.count, Self.visibleRowLimit)) }
 
+    final class StackScrollView: NSScrollView {
+        var initialOffset: CGFloat?
+        var verticalOffset: CGFloat { initialOffset ?? contentView.bounds.minY }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            (window as? DropStackWindow)?.fileScrollView = self
+        }
+
+        override func layout() {
+            super.layout()
+            let clip = contentView
+            guard window != nil, let initialOffset, clip.bounds.height > 0 else { return }
+            self.initialOffset = nil
+            var target = clip.bounds
+            target.origin.y = initialOffset
+            clip.scroll(to: clip.constrainBoundsRect(target).origin)
+            reflectScrolledClipView(clip)
+        }
+
+        override func reflectScrolledClipView(_ clipView: NSClipView) {
+            super.reflectScrolledClipView(clipView)
+            (documentView as? StackTable)?.refreshHover()
+        }
+    }
+
     final class StackTable: NSTableView {
-        weak var ownerApp: AppModel?
         var onDelete: (() -> Void)?
         var commandSelection: (() -> [URL])?
-        var focusFilePane: (() -> Bool)?
         var selectStack: (() -> Void)?
+        private var hoverTrackingArea: NSTrackingArea?
+        private weak var hoveredRow: StackRow?
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
@@ -36,64 +64,84 @@ struct DropStackList: NSViewRepresentable {
             else { super.selectAll(sender) }
         }
 
-        override func performKeyEquivalent(with event: NSEvent) -> Bool {
-            if window?.firstResponder === self, handleFilePaneFocus(event) { return true }
-            return super.performKeyEquivalent(with: event)
+        override func ignoreModifierKeys(for session: NSDraggingSession) -> Bool {
+            // Let the receiving pane choose copy or move while both operations are available.
+            true
+        }
+
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            if let hoverTrackingArea { removeTrackingArea(hoverTrackingArea) }
+            let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self)
+            addTrackingArea(area)
+            hoverTrackingArea = area
+            refreshHover()
+        }
+
+        override func mouseEntered(with event: NSEvent) { updateHover(at: event.locationInWindow) }
+        override func mouseMoved(with event: NSEvent) { updateHover(at: event.locationInWindow) }
+        override func mouseExited(with event: NSEvent) { setHoveredRow(nil) }
+
+        func refreshHover() {
+            if let window { updateHover(at: window.mouseLocationOutsideOfEventStream) }
+        }
+
+        private func updateHover(at locationInWindow: NSPoint) {
+            let point = convert(locationInWindow, from: nil)
+            let index = visibleRect.contains(point) ? row(at: point) : -1
+            let row = index >= 0 ? rowView(atRow: index, makeIfNecessary: false) as? StackRow : nil
+            setHoveredRow(row)
+        }
+
+        private func setHoveredRow(_ row: StackRow?) {
+            guard hoveredRow !== row else { return }
+            hoveredRow?.hovering = false
+            hoveredRow = row
+            row?.hovering = true
         }
 
         override func keyDown(with event: NSEvent) {
-            if handleFilePaneFocus(event) { return }
             if CommandCatalog["removeFromDropStack"].activeShortcuts.contains(where: { $0.matches(event) }) {
                 onDelete?()
                 return
             }
             super.keyDown(with: event)
         }
-
-        private func handleFilePaneFocus(_ event: NSEvent) -> Bool {
-            CommandCatalog["focusActivePane"].activeShortcuts.contains { $0.matches(event) }
-                && (event.isARepeat || focusFilePane?() == true)
-        }
     }
 
-    /// A rounded grey row; the remove button shows while the row is under the pointer or selected.
-    final class StackRow: NSTableRowView {
-        weak var removeButton: NSButton? { didSet { update() } }
-        private var hovering = false { didSet { update() } }
+    final class StackCell: NSTableCellView {
+        let name = NSTextField(labelWithString: "")
+        let folder = NSTextField(labelWithString: "")
+        let remove = NSButton()
+    }
+
+    /// Keep the hover affordance and use the same selection as the file table.
+    final class StackRow: FileSelectionRowView {
+        weak var contents: StackCell? { didSet { update() } }
+        var hovering = false { didSet { update() } }
 
         override var isSelected: Bool { didSet { update() } }
-        override var isEmphasized: Bool {
-            get { false }
-            set {}
-        }
+        override var isEmphasized: Bool { didSet { update() } }
 
         private func update() {
-            removeButton?.isHidden = !(hovering || isSelected)
+            let emphasized = isSelected && isEmphasized
+            contents?.name.textColor = emphasized ? .white : .labelColor
+            contents?.folder.textColor = emphasized ? NSColor.white.withAlphaComponent(0.85) : .secondaryLabelColor
+            contents?.remove.contentTintColor = emphasized ? .white : .secondaryLabelColor
+            contents?.remove.isHidden = !hovering
             needsDisplay = true
         }
 
-        override func updateTrackingAreas() {
-            super.updateTrackingAreas()
-            trackingAreas.forEach(removeTrackingArea)
-            addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
-        }
-
-        override func mouseEntered(with event: NSEvent) { hovering = true }
-        override func mouseExited(with event: NSEvent) { hovering = false }
-
         override func drawBackground(in dirtyRect: NSRect) {
-            guard hovering || isSelected else { return }
-            NSColor.labelColor.withAlphaComponent(isSelected ? 0.09 : 0.05).setFill()
-            NSBezierPath(roundedRect: bounds, xRadius: 6, yRadius: 6).fill()
+            guard hovering, !isSelected else { return }
+            NSColor.labelColor.withAlphaComponent(0.05).setFill()
+            NSBezierPath(rect: dirtyRect.intersection(bounds)).fill()
         }
-
-        override func drawSelection(in dirtyRect: NSRect) {}
     }
 
     func makeNSView(context: Context) -> NSScrollView {
         let c = context.coordinator
         let table = StackTable()
-        table.ownerApp = app
         table.headerView = nil
         table.style = .plain
         table.backgroundColor = .clear
@@ -114,10 +162,6 @@ struct DropStackList: NSViewRepresentable {
         table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
         table.commandSelection = { [weak c] in c?.selectedURLs ?? [] }
         table.onDelete = { [weak c] in c?.removeSelected() }
-        table.focusFilePane = { [weak c] in
-            guard let c else { return false }
-            return CommandCatalog["focusActivePane"].perform(in: CommandContext(app: c.parent.app, dropStack: c.selectedURLs))
-        }
         table.selectStack = { [weak c] in
             guard let c else { return }
             CommandCatalog["selectAll"].perform(in: CommandContext(app: c.parent.app, dropStack: c.selectedURLs))
@@ -128,7 +172,8 @@ struct DropStackList: NSViewRepresentable {
                      action: #selector(Coordinator.removeSelectedAction), keyEquivalent: "").target = c
         table.menu = menu
 
-        let scroll = NSScrollView()
+        let scroll = StackScrollView()
+        scroll.initialOffset = app.dropStackScrollOffset
         scroll.documentView = table
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
@@ -137,6 +182,7 @@ struct DropStackList: NSViewRepresentable {
         c.table = table
         c.startMonitoringTransferKeys()
         c.restoreSelection(in: table, reload: true)
+        c.requestFocus(in: scroll, focus: false)
         return scroll
     }
 
@@ -150,22 +196,15 @@ struct DropStackList: NSViewRepresentable {
         let urlsChanged = c.urls != urls
         let scaleChanged = c.parent.scale != scale
         let iconsChanged = c.parent.themedFolders != themedFolders || (themedFolders && c.parent.tint != tint)
+        let selectionColorChanged = c.parent.selectionColor != selectionColor
         let shouldFocus = c.parent.focusRequest != focusRequest
         c.parent = self
         guard let table = c.table else { return }
+        if selectionColorChanged { FileSelectionRowView.updateColor(selectionColor, in: table) }
         if scaleChanged { table.rowHeight = rowHeight }
         c.urls = urls
         c.restoreSelection(in: table, reload: urlsChanged || scaleChanged || iconsChanged)
-        if shouldFocus {
-            DispatchQueue.main.async { [weak table] in
-                guard let table, let window = table.window else { return }
-                if let panel = window as? DropStackWindow, panel.parent?.isKeyWindow == true {
-                    panel.makeKeyAndOrderFront(nil)
-                }
-                guard window.isKeyWindow else { return }
-                window.makeFirstResponder(table)
-            }
-        }
+        c.requestFocus(in: scroll, focus: shouldFocus)
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -203,6 +242,29 @@ struct DropStackList: NSViewRepresentable {
 
         func numberOfRows(in tableView: NSTableView) -> Int { urls.count }
 
+        func requestFocus(in scroll: NSScrollView, focus: Bool) {
+            let app = parent.app
+            let request = parent.revealRequest
+            guard focus || request != nil else { return }
+            DispatchQueue.main.async { [weak table, weak scroll] in
+                guard let table, let panel = table.window as? DropStackWindow,
+                      app.dropStackOpen, !panel.ignoresMouseEvents else { return }
+                let reveal = request.map(app.consumeDropStackReveal) ?? false
+                guard focus || reveal else { return }
+                if reveal, let first = table.selectedRowIndexes.first, let last = table.selectedRowIndexes.last {
+                    scroll?.layoutSubtreeIfNeeded()
+                    // If the whole batch cannot fit, keep its first item in view.
+                    table.scrollRowToVisible(last)
+                    table.scrollRowToVisible(first)
+                }
+                if reveal, !NSApp.isActive { NSApp.activate() }
+                if !panel.isKeyWindow, reveal || panel.parent?.isKeyWindow == true {
+                    panel.makeKeyAndOrderFront(nil)
+                }
+                if panel.isKeyWindow { panel.makeFirstResponder(table) }
+            }
+        }
+
         func restoreSelection(in table: NSTableView, reload: Bool = false) {
             restoringSelection = true
             defer { restoringSelection = false }
@@ -221,28 +283,33 @@ struct DropStackList: NSViewRepresentable {
             urls.indices.contains(row) ? urls[row] as NSURL : nil
         }
 
-        func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { StackRow() }
+        func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
+            let view = StackRow()
+            view.selectionColor = parent.selectionColor.map { NSColor($0) }
+            return view
+        }
 
         func tableView(_ tableView: NSTableView, didAdd rowView: NSTableRowView, forRow row: Int) {
-            guard let rowView = rowView as? StackRow, let cell = rowView.view(atColumn: 0) as? NSView else { return }
-            rowView.removeButton = cell.subviews.compactMap { $0 as? NSButton }.first
+            (rowView as? StackRow)?.contents = rowView.view(atColumn: 0) as? StackCell
         }
 
         func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
             guard urls.indices.contains(row) else { return nil }
             let s = parent.scale
             let url = urls[row]
-            let cell = NSTableCellView()
+            let cell = StackCell()
 
             let icon = NSImageView(image: ThemedFolderIcon.icon(forFile: url, side: 32 * s, tint: parent.tint))
             icon.imageScaling = .scaleProportionallyUpOrDown
             icon.translatesAutoresizingMaskIntoConstraints = false
 
-            let name = NSTextField(labelWithString: url.lastPathComponent)
+            let name = cell.name
+            name.stringValue = url.lastPathComponent
             name.font = .systemFont(ofSize: 14 * s)
             name.lineBreakMode = .byTruncatingMiddle
 
-            let folder = NSTextField(labelWithString: url.deletingLastPathComponent().lastPathComponent)
+            let folder = cell.folder
+            folder.stringValue = url.deletingLastPathComponent().lastPathComponent
             folder.font = .systemFont(ofSize: 12 * s)
             folder.textColor = .secondaryLabelColor
             folder.lineBreakMode = .byTruncatingMiddle
@@ -254,7 +321,7 @@ struct DropStackList: NSViewRepresentable {
             text.translatesAutoresizingMaskIntoConstraints = false
             for label in [name, folder] { label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal) }
 
-            let remove = NSButton()
+            let remove = cell.remove
             remove.isBordered = false
             remove.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: L10n.text("Remove"))?
                 .withSymbolConfiguration(.init(pointSize: 10 * s, weight: .semibold))
@@ -270,14 +337,14 @@ struct DropStackList: NSViewRepresentable {
             cell.addSubview(text)
             cell.addSubview(remove)
             NSLayoutConstraint.activate([
-                icon.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 8),
+                icon.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 20),
                 icon.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
                 icon.widthAnchor.constraint(equalToConstant: 32 * s),
                 icon.heightAnchor.constraint(equalToConstant: 32 * s),
                 text.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 12),
                 text.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
                 text.trailingAnchor.constraint(equalTo: remove.leadingAnchor, constant: -8),
-                remove.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -8),
+                remove.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -20),
                 remove.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
                 remove.widthAnchor.constraint(equalToConstant: 16 * s),
             ])

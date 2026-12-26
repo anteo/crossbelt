@@ -3,6 +3,8 @@ import Observation
 
 @Observable
 final class TransferJob: Identifiable {
+    typealias Completion = (TransferJob, [TransferRecord]) -> Void
+
     let id = UUID()
     let title: String
     let canCancel: Bool
@@ -34,6 +36,7 @@ final class TransferJob: Identifiable {
     @ObservationIgnored var reviewedCopies: [URL: ReviewedFileCopy] = [:]
     @ObservationIgnored var worker: Task<[String], Never>?
     @ObservationIgnored var selectResults: (([URL]) -> Void)?
+    @ObservationIgnored var completion: Completion?
 
     init(title: String, canCancel: Bool = true, indeterminate: Bool = false, operationItemCount: Int = 0) {
         self.title = title
@@ -144,7 +147,8 @@ final class TransferManager {
     func start(items: [(src: URL, dstDir: URL)], move: Bool, conflict: ConflictChoice? = nil, batch: UUID? = nil,
                reviewedCopies: [URL: ReviewedFileCopy] = [:],
                registerUndo: (([TransferRecord]) -> Void)? = nil,
-               selectResults: (([URL]) -> Void)? = nil) {
+               selectResults: (([URL]) -> Void)? = nil,
+               completion: TransferJob.Completion? = nil) {
         guard !items.isEmpty else { return }
         let verb = move ? L10n.text("Moving") : L10n.text("Copying")
         let what = items.count == 1 ? items[0].src.lastPathComponent : L10n.count("%lld items", items.count)
@@ -156,6 +160,7 @@ final class TransferManager {
         job.items = items
         job.reviewedCopies = reviewedCopies
         job.selectResults = selectResults
+        job.completion = completion
         enqueue(job, opensDetails: true)
 
         let engine = TransferEngine(fileSystems: fileSystems, move: move, control: job.control, preset: conflict) { [weak self, weak job] info in
@@ -242,7 +247,9 @@ final class TransferManager {
             if move { affected.formUnion(pairs.map { FileReference($0.src.deletingLastPathComponent()) }) }
             job.selectResults?(last.files.compactMap(\.destination))
             self?.onFinished?(affected)
-            if let registerUndo {
+            if let completion = job.completion {
+                completion(job, engine.records)
+            } else if let registerUndo {
                 registerUndo(engine.records)
             } else if !engine.records.isEmpty || batch != nil {
                 self?.onCompleted?(move, engine.records, batch)
@@ -295,7 +302,8 @@ final class TransferManager {
         let reviewed = Dictionary(uniqueKeysWithValues: Set(again.map(\.src)).compactMap { source in
             job.reviewedCopies[source].map { (source, $0) }
         })
-        start(items: again, move: job.move, conflict: job.conflict, reviewedCopies: reviewed, selectResults: job.selectResults)
+        start(items: again, move: job.move, conflict: job.conflict, reviewedCopies: reviewed,
+              selectResults: job.selectResults, completion: job.completion)
     }
 
     private func askUser(_ info: ConflictInfo, for job: TransferJob) async -> ConflictAnswer {

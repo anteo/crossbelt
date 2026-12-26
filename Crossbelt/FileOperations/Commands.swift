@@ -1049,12 +1049,29 @@ struct SyncContent: View {
 // MARK: - Undo for copy and move
 
 extension AppModel {
-    func recordTransferUndo(move: Bool, records: [TransferRecord], batch: UUID? = nil) {
+    func recordTransferUndo(move: Bool, records: [TransferRecord], batch: UUID? = nil,
+                            stackChange: (stack: AppModel, removal: UndoStep.DropStackRemoval)? = nil) {
         if let batch { recordBatchPart(batch, records: records); return }
         guard !records.isEmpty else { return }
         let verb = move ? L10n.text("Move") : L10n.text("Copy")
         let title = records.count == 1 ? "\(verb) \"\(records[0].dst.lastPathComponent)\"" : L10n.format("%@ %@ items", "\(verb)", "\(records.count)")
-        pushUndo(title, retryOnFailure: true, work: Self.transferUndoWork(records))
+        let work = Self.transferUndoWork(records)
+        let stackMove = stackChange.map { change in
+            let entriesByPath = Dictionary(grouping: change.removal.entries.map(\.element)) { $0.standardizedFileURL.path }
+            var sources: [ObjectIdentifier: [URL]] = [:]
+            for (record, action) in zip(records, work.actions) where record.moved {
+                var location = record.src.standardizedFileURL
+                var matching: [URL] = []
+                // Folder merges record the individual children that were moved.
+                while location.path != "/" {
+                    matching.append(contentsOf: entriesByPath[location.path] ?? [])
+                    location.deleteLastPathComponent()
+                }
+                if !matching.isEmpty { sources[ObjectIdentifier(action)] = matching }
+            }
+            return UndoStep.DropStackMove(stack: change.stack, removal: change.removal, sources: sources)
+        }
+        pushUndo(title, retryOnFailure: true, work: work, dropStackMove: stackMove)
     }
 
     /// Once the last copy or Trash job finishes, the whole run is pushed as one step.

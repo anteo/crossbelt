@@ -11,9 +11,44 @@ struct SyncBatchState {
 }
 
 struct UndoStep {
+    struct DropStackRemoval {
+        let entries: [(offset: Int, element: URL)]
+        let selection: Set<URL>
+    }
+
+    struct DropStackMove {
+        weak var stack: AppModel?
+        let removal: DropStackRemoval
+        let sources: [ObjectIdentifier: [URL]]
+
+        func apply(_ actions: [FileUndoWork.Action], undoing: Bool) {
+            guard let stack else { return }
+            let affected = Set(actions.flatMap { sources[ObjectIdentifier($0)] ?? [] })
+            let entries = removal.entries.filter { entry in
+                affected.contains(entry.element) && (FileObjectIdentity(at: entry.element) != nil) == undoing
+            }
+            if undoing {
+                stack.restoreDropStack(DropStackRemoval(entries: entries, selection: removal.selection))
+            } else {
+                _ = stack.takeDropStackEntries(Set(entries.map(\.element)))
+            }
+        }
+    }
+
+    enum Action {
+        case files(FileUndoWork)
+        case dropStack(DropStackRemoval)
+    }
+
     let title: String
     let retryOnFailure: Bool
-    let work: FileUndoWork
+    let action: Action
+    var dropStackMove: DropStackMove? = nil
+
+    var work: FileUndoWork {
+        if case .files(let work) = action { return work }
+        return FileUndoWork(actions: [])
+    }
 }
 
 enum UndoFailureChoice { case retry, skip, stop }
@@ -48,7 +83,8 @@ private struct UndoAttempt {
 
     func historyStep(for actions: [FileUndoWork.Action]) -> UndoStep? {
         guard !actions.isEmpty else { return nil }
-        return UndoStep(title: step.title, retryOnFailure: step.retryOnFailure, work: FileUndoWork(actions: actions))
+        return UndoStep(title: step.title, retryOnFailure: step.retryOnFailure, action: .files(FileUndoWork(actions: actions)),
+                        dropStackMove: step.dropStackMove)
     }
 }
 
@@ -250,12 +286,18 @@ final class AppModel {
     }
     var updater: UpdateChecker { .shared }
     var dropStack: [URL] = [] {
-        didSet { dropStackSelection.formIntersection(dropStack) }
+        didSet {
+            dropStackSelection.formIntersection(dropStack)
+            if dropStack.isEmpty { dropStackScrollOffset = 0 }
+        }
     }
     var dropStackSelection: Set<URL> = []
+    @ObservationIgnored var dropStackScrollOffset: CGFloat = 0
     private(set) var dropStackOpen = false
     private(set) var dropStackOpenedForDrag = false
     private(set) var dropStackFocusRequest = 0
+    private(set) var dropStackRevealRequest: UUID?
+    @ObservationIgnored private var dropStackPresentation = 0
     @ObservationIgnored weak var dropStackToolbarAnchor: NSView?
 
     func selectAllInDropStack() {
@@ -263,8 +305,34 @@ final class AppModel {
         dropStackFocusRequest += 1
     }
 
+    func removeFromDropStack(_ urls: Set<URL>, clearing: Bool = false) {
+        guard let removal = takeDropStackEntries(urls) else { return }
+        let title = clearing ? L10n.text("Clear Drop Stack") : L10n.text("Remove from Drop Stack")
+        pushUndo(UndoStep(title: title, retryOnFailure: false, action: .dropStack(removal)))
+    }
+
+    fileprivate func takeDropStackEntries(_ urls: Set<URL>) -> UndoStep.DropStackRemoval? {
+        let entries = dropStack.enumerated().filter { urls.contains($0.element) }
+        guard !entries.isEmpty else { return nil }
+        let removal = UndoStep.DropStackRemoval(entries: entries, selection: dropStackSelection.intersection(urls))
+        dropStack.removeAll { urls.contains($0) }
+        return removal
+    }
+
+    fileprivate func restoreDropStack(_ removal: UndoStep.DropStackRemoval) {
+        guard !removal.entries.isEmpty else { return }
+        var restored = dropStack
+        var existing = Set(dropStack)
+        for (offset, url) in removal.entries where existing.insert(url).inserted {
+            restored.insert(url, at: min(offset, restored.count))
+        }
+        dropStack = restored
+        dropStackSelection.formUnion(removal.selection.intersection(removal.entries.map(\.element)))
+    }
+
     func showDropStack(forDrag: Bool = false) {
         if forDrag, dropStackOpen { return }
+        if !dropStackOpen { dropStackPresentation += 1 }
         dropStackOpenedForDrag = forDrag
         dropStackOpen = true
     }
@@ -272,6 +340,13 @@ final class AppModel {
     func closeDropStack() {
         dropStackOpenedForDrag = false
         dropStackOpen = false
+        dropStackRevealRequest = nil
+    }
+
+    func consumeDropStackReveal(_ request: UUID) -> Bool {
+        guard dropStackRevealRequest == request else { return false }
+        dropStackRevealRequest = nil
+        return true
     }
 
     func finishDropStackDrag() {
@@ -326,8 +401,12 @@ final class AppModel {
     var undoTitle: String? { undoSteps.last.map { L10n.format("Undo %@", $0.title) } }
     var redoTitle: String? { redoSteps.last.map { L10n.format("Redo %@", $0.title) } }
 
-    func pushUndo(_ title: String, retryOnFailure: Bool = false, work: FileUndoWork) {
-        let step = UndoStep(title: title, retryOnFailure: retryOnFailure, work: work)
+    func pushUndo(_ title: String, retryOnFailure: Bool = false, work: FileUndoWork,
+                  dropStackMove: UndoStep.DropStackMove? = nil) {
+        pushUndo(UndoStep(title: title, retryOnFailure: retryOnFailure, action: .files(work), dropStackMove: dropStackMove))
+    }
+
+    private func pushUndo(_ step: UndoStep) {
         if undoAttempt != nil { pendingUndoSteps.append(step) }
         else { appendUndoSteps([step]) }
     }
@@ -341,7 +420,7 @@ final class AppModel {
 
     private var textFieldHasFocus: Bool { NSApp.keyWindow?.firstResponder is NSTextView }
 
-    /// ⌘Z. In a text field it undoes the typing; otherwise it takes back the last file operation.
+    /// ⌘Z takes back the last operation when focus is outside a text field.
     func undo() { requestHistoryStep(undoing: true) }
     func redo() { requestHistoryStep(undoing: false) }
 
@@ -355,7 +434,21 @@ final class AppModel {
 
     func performHistoryStep(undoing: Bool) {
         guard undoAttempt == nil else { return }
-        guard let step = undoing ? undoSteps.popLast() : redoSteps.popLast() else { NSSound.beep(); return }
+        guard let step = undoing ? undoSteps.popLast() : redoSteps.popLast() else {
+            NSSound.beep()
+            return
+        }
+        if case .dropStack(let removal) = step.action {
+            if undoing {
+                restoreDropStack(removal)
+                redoSteps.append(step)
+            } else {
+                let removed = Set(removal.entries.map(\.element))
+                dropStack.removeAll { removed.contains($0) }
+                undoSteps.append(step)
+            }
+            return
+        }
         undoAttempt = UndoAttempt(step: step, undoing: undoing)
         runUndoAttempt()
     }
@@ -395,7 +488,9 @@ final class AppModel {
                 }.value
             }
             guard var current = undoAttempt, current.id == attempt.id else { return }
-            current.completed.append(contentsOf: current.remaining.suffix(result.completed).reversed())
+            let completed = Array(current.remaining.suffix(result.completed).reversed())
+            current.step.dropStackMove?.apply(completed, undoing: undoing)
+            current.completed.append(contentsOf: completed)
             current.remaining.removeLast(result.completed)
             undoAttempt = current
             if let error = result.error {
@@ -1445,16 +1540,40 @@ final class AppModel {
         var seen = Set(dropStack)
         let added = local.filter { seen.insert($0).inserted }
         if !added.isEmpty { dropStack.append(contentsOf: added) }
+        dropStackSelection = Set(local)
         showDropStack()
+        dropStackRevealRequest = UUID()
         return true
     }
 
-    func dropTransfer(_ urls: [URL], into dir: URL, move: Bool, destinationPane: PaneModel? = nil) {
+    func dropTransfer(_ urls: [URL], into dir: URL, move: Bool, destinationPane: PaneModel? = nil,
+                      sourceStack: AppModel? = nil) {
         let items = urls
             .filter { $0 != dir && !(move && $0.deletingLastPathComponent() == dir) }
             .map { (src: $0, dstDir: dir) }
         guard allowsTransfer(items.map(\.src), to: dir, move: move) else { return }
-        transfers.start(items: items, move: move, selectResults: transferSelection(to: dir, in: destinationPane ?? active))
+        let completion = sourceStack.map(dropStackTransferCompletion)
+        transfers.start(items: items, move: move, selectResults: transferSelection(to: dir, in: destinationPane ?? active),
+                        completion: completion)
+    }
+
+    private func dropStackTransferCompletion(_ stack: AppModel) -> TransferJob.Completion {
+        let presentation = stack.dropStackPresentation
+        return { [weak self, weak stack] job, records in
+            let completed = job.files.filter { $0.state == .done && $0.destination != nil }
+            // A merged folder can still contain items that were skipped.
+            let moved = job.move ? Set(completed.map(\.source).filter { FileObjectIdentity(at: $0) == nil }) : []
+            var removal: UndoStep.DropStackRemoval?
+            if job.move, let stack {
+                removal = stack.takeDropStackEntries(moved)
+            }
+            let stackChange = stack.flatMap { stack in removal.map { (stack, $0) } }
+            self?.recordTransferUndo(move: job.move, records: records, stackChange: stackChange)
+            if let stack, stack.dropStackPresentation == presentation, !job.wasCancelled,
+               !completed.isEmpty, completed.count == job.itemCount, !job.move || moved.count == completed.count {
+                stack.closeDropStack()
+            }
+        }
     }
 
     private func transferSelection(to directory: URL, in preferredPane: PaneModel, didSelect: (() -> Void)? = nil) -> (([URL]) -> Void)? {
@@ -1486,7 +1605,7 @@ final class AppModel {
 
     func transferIntoActivePane(_ urls: [URL], move: Bool) {
         guard let dir = active.fileWriteDirectory else { return }
-        dropTransfer(urls, into: dir, move: move)
+        dropTransfer(urls, into: dir, move: move, sourceStack: self)
     }
 
     func transfer(_ urls: Set<URL>, move: Bool, from source: PaneModel? = nil) {

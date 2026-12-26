@@ -431,10 +431,12 @@ struct FilePaneDrop {
     }
 
     @discardableResult
-    func receive(from pasteboard: NSPasteboard, move: Bool) -> Bool {
-        let urls = PaneFilePasteboard.read(from: pasteboard)
+    func receive(_ info: NSDraggingInfo, move: Bool) -> Bool {
+        let urls = PaneFilePasteboard.read(from: info.draggingPasteboard)
         guard isCurrent() else { return false }
-        let context = CommandContext(app: app, drop: .init(urls: urls, directory: directory, pane: pane))
+        let source = info.draggingSource as? DropStackList.StackTable
+        let stack = (source?.window as? DropStackWindow)?.app
+        let context = CommandContext(app: app, drop: .init(urls: urls, directory: directory, pane: pane, sourceStack: stack))
         return CommandCatalog[move ? "moveToPane" : "copyToPane"].perform(in: context)
     }
 }
