@@ -215,6 +215,7 @@ struct CustomToolbar: View {
     let app: AppModel
     @AppStorage("textSize") private var textSize = 1
     @AppStorage("aiProvider") private var aiProvider = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var moreMenuAnchor = ToolbarMenuAnchor.AnchorView()
     @State private var viewMenuAnchor = ToolbarMenuAnchor.AnchorView()
     @State private var dropStackAnchor = ToolbarMenuAnchor.AnchorView()
@@ -735,16 +736,21 @@ struct CustomToolbar: View {
             command.perform(in: commandContext)
         }
         .overlay(alignment: .topTrailing) {
-            if count > 0 {
-                Text(count.formatted())
-                    .font(.system(size: 9 * s, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 4 * s)
-                    .frame(minWidth: 14 * s, minHeight: 14 * s)
-                    .background(Color.crossbelt, in: Capsule())
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
+            ZStack(alignment: .topTrailing) {
+                if count > 0 {
+                    Text(count.formatted())
+                        .font(.system(size: 9 * s, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 4 * s)
+                        .frame(minWidth: 14 * s, minHeight: 14 * s)
+                        .background(Color.crossbelt, in: Capsule())
+                        .id(count)
+                        .transition(reduceMotion ? .opacity : .scale(scale: 0.4))
+                }
             }
+            .animation(reduceMotion ? .easeInOut(duration: 0.15) : .spring(response: 0.3, dampingFraction: 0.55), value: count)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
         }
         .accessibilityValue(L10n.count("%lld files", count))
         .background(ToolbarMenuAnchor(view: dropStackAnchor).allowsHitTesting(false))
