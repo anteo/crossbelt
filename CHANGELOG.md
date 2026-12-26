@@ -1,16 +1,16 @@
 # Changelog
 
-## Unreleased
+## 2.1.0
 
 ### Improvements
 
 - File previews in list and icon views have rounded corners and a subtle shadow. Square text previews appear on a portrait page, while other previews keep their proportions. [Crossbelt `50f465a`](https://github.com/anteo/crossbelt/commit/50f465a92ad9aec75554074a08e07330b459c105)
 
-- Clearing Drop Stack and removing items from it use the same **Undo** and **Redo** history as file operations. **Clear** closes the stack. [Crossbelt `4294db5`](https://github.com/anteo/crossbelt/commit/4294db5ec3836b576ae6a6ce80ba5aa0084d7930)
+- Clearing Drop Stack and removing items from it use the same **Undo** and **Redo** history as file operations. **Clear** closes an unpinned stack. [Crossbelt `4294db5`](https://github.com/anteo/crossbelt/commit/4294db5ec3836b576ae6a6ce80ba5aa0084d7930), [Crossbelt `8b1041c`](https://github.com/anteo/crossbelt/commit/8b1041cc862aa562935cb91a4219d7a5e837368f)
 
 - Drop Stack remembers where you scrolled when you close and reopen it. [Crossbelt `4294db5`](https://github.com/anteo/crossbelt/commit/4294db5ec3836b576ae6a6ce80ba5aa0084d7930)
 
-- Drop Stack closes after a successful copy or move from the stack. Moved items leave the stack, and Undo of a move restores the entries alongside the original files. [Crossbelt `4294db5`](https://github.com/anteo/crossbelt/commit/4294db5ec3836b576ae6a6ce80ba5aa0084d7930)
+- An unpinned Drop Stack closes after a successful copy or move from the stack. Moved items leave the stack, and Undo of a move restores the entries alongside the original files. [Crossbelt `4294db5`](https://github.com/anteo/crossbelt/commit/4294db5ec3836b576ae6a6ce80ba5aa0084d7930), [Crossbelt `8b1041c`](https://github.com/anteo/crossbelt/commit/8b1041cc862aa562935cb91a4219d7a5e837368f)
 
 - Adding files focuses Drop Stack, selects the added items, and scrolls to show them. [Crossbelt `4294db5`](https://github.com/anteo/crossbelt/commit/4294db5ec3836b576ae6a6ce80ba5aa0084d7930)
 
@@ -27,6 +27,8 @@
 - Customize Toolbar now lists built-in controls only. Saved layouts drop external actions and keep the order of the remaining buttons. [Crossbelt `e782214`](https://github.com/anteo/crossbelt/commit/e782214198d240c7b3d424d1aa1502376636759f)
 
 - Use the icon-size slider in Gallery View to resize the thumbnail strip. Gallery View and Icons share the same saved size. [Crossbelt `97da754`](https://github.com/anteo/crossbelt/commit/97da754ac471fdd5f96a011da2571b48c65694c2)
+
+- Choose which columns to show in Flat View and click a column heading to sort, just as in List View. [Crossbelt `68be3e7`](https://github.com/anteo/crossbelt/commit/68be3e758d557f22b0783e9083c47b0d9f383a08)
 
 ### Adapted from upstream Filetor 1.5.1
 
