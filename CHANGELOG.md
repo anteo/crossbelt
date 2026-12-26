@@ -4,12 +4,19 @@
 
 ### Improvements
 
-- File previews in list and icon views have rounded corners and a subtle shadow. Square text previews appear on a portrait page, while other previews keep their proportions.
+- File previews in list and icon views have rounded corners and a subtle shadow. Square text previews appear on a portrait page, while other previews keep their proportions. [Crossbelt `50f465a`](https://github.com/anteo/crossbelt/commit/50f465a92ad9aec75554074a08e07330b459c105)
 
-### Bug fixes
+### Adapted from upstream Filetor 1.5.1
 
-- Keep floating panel backgrounds inside their rounded corners and leave space around Settings in shorter windows.
-- Describe what the AI Search model receives in Settings and remove the unused file-content switch.
+- Keep floating panel backgrounds inside their rounded corners. [Crossbelt `3e2af9f`](https://github.com/anteo/crossbelt/commit/3e2af9fe2d42573bdc8d6524ca1d9d2c61ddff81), [Filetor `7d2c164`](https://github.com/davidpraznik/Filetor/commit/7d2c16480507d09a315e931d97685e51ff2ac4f1)
+
+### Adapted from upstream Filetor 1.6.1
+
+- Describe what the AI Search model receives in Settings and remove the unused file-content switch. [Crossbelt `59023e0`](https://github.com/anteo/crossbelt/commit/59023e0debbbaafef42a6cf130df6494729733ac), [Filetor `99b3fdd`](https://github.com/davidpraznik/Filetor/commit/99b3fdd75534e67b8e8217541baf80bca5043479)
+
+### Adapted from upstream Filetor 1.7.0
+
+- Use **Flat View** to list files in the current folder and its subfolders together. The **Folder** column shows each file’s location relative to the current folder. [Crossbelt `065f44d`](https://github.com/anteo/crossbelt/commit/065f44dc86bba88c3a4d6d7333df80b7094624ae), [Filetor `8b84591`](https://github.com/davidpraznik/Filetor/commit/8b84591a8d2524122275f008c3baa37bca0a78e0)
 
 ## 2.0.0
 
