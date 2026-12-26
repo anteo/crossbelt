@@ -91,7 +91,6 @@ struct ContentView: View {
         }
         .overlay {
             ZStack {
-                if app.showTransfers { TransfersOverlay(app: app).transition(.opacity) }
                 if app.showPalette { CommandPalette(app: app).transition(.opacity) }
                 if app.showGoTo { GoToFolderPopup(app: app).id(app.goToSession).transition(.opacity) }
                 if app.showQuickSelect { QuickSelectPopup(app: app, pane: pane).transition(.opacity) }
@@ -107,11 +106,12 @@ struct ContentView: View {
         .onChange(of: appearance) { _, v in Self.applyAppearance(v) }
         .onChange(of: FileViewPreferences.shared.calculateAllFolderSizes) { _, _ in app.reloadPanes() }
         .onChange(of: app.renameRequest(in: pane)?.id) { _, _ in app.discardInactiveRename() }
-        .onChange(of: app.transfers.detailJobs.isEmpty) { _, empty in if empty { app.showTransfers = false } }
+        .onChange(of: app.transfers.detailJobs.isEmpty) { _, empty in if empty { app.closeTransfers() } }
         .navigationTitle(pane.title)
         .toolbar(removing: .sidebarToggle)
         .background(NativeToolbarRemover(trigger: "\(app.sidebarVisibility)"))
         .background(DropStackWindowHost(app: app, isOpen: app.dropStackOpen))
+        .background(TransfersWindowHost(app: app, isOpen: app.showTransfers))
         .background { windowShortcutAliases }
         .sheet(item: Binding<FileOperationPrompt?>(
             get: {

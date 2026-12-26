@@ -215,6 +215,8 @@ final class AppModel {
     @ObservationIgnored private(set) var goToSession = UUID()
     /// The detailed list of running and failed transfers.
     var showTransfers = false
+    var transfersPinned = false
+    @ObservationIgnored weak var transfersToolbarAnchor: NSView?
     private var prefersSidebarTransfers = UserDefaults.standard.bool(forKey: "transfersInSidebar")
 
     var showsSidebarTransfers: Bool {
@@ -230,10 +232,17 @@ final class AppModel {
     }
 
     func moveTransfersToSidebar() {
+        guard !transfersPinned else { return }
         prefersSidebarTransfers = true
         UserDefaults.standard.set(true, forKey: "transfersInSidebar")
         sidebarVisibility = .all
+        closeTransfers()
+    }
+
+    func closeTransfers(fromCloseButton: Bool = false) {
+        guard fromCloseButton || !transfersPinned else { return }
         showTransfers = false
+        transfersPinned = false
     }
 
     func expandSidebarTransfers() {
@@ -294,6 +303,7 @@ final class AppModel {
     var dropStackSelection: Set<URL> = []
     @ObservationIgnored var dropStackScrollOffset: CGFloat = 0
     private(set) var dropStackOpen = false
+    private(set) var dropStackPinned = false
     private(set) var dropStackOpenedForDrag = false
     private(set) var dropStackFocusRequest = 0
     private(set) var dropStackRevealRequest: UUID?
@@ -337,7 +347,14 @@ final class AppModel {
         dropStackOpen = true
     }
 
-    func closeDropStack() {
+    func toggleDropStackPin() {
+        dropStackPinned.toggle()
+        if dropStackPinned { dropStackOpenedForDrag = false }
+    }
+
+    func closeDropStack(fromCloseButton: Bool = false) {
+        guard fromCloseButton || !dropStackPinned else { return }
+        dropStackPinned = false
         dropStackOpenedForDrag = false
         dropStackOpen = false
         dropStackRevealRequest = nil
@@ -730,7 +747,7 @@ final class AppModel {
     }
 
     func canFocusContent(of pane: PaneModel) -> Bool {
-        active === pane && !showGoTo && !showPalette && !showTransfers && !showSettings && !showQuickSelect
+        active === pane && !showGoTo && !showPalette && (!showTransfers || transfersPinned) && !showSettings && !showQuickSelect
             && !hasFileDialog
     }
 
@@ -1101,8 +1118,9 @@ final class AppModel {
     }
 
     func closeTab() {
-        if let panel = NSApp.keyWindow as? DropStackWindow, panel.app === self {
-            closeDropStack()
+        if let panel = NSApp.keyWindow as? ToolPanel, panel.app === self {
+            if panel is DropStackWindow { closeDropStack() }
+            else { closeTransfers() }
         } else if activeGroup.tabs.count > 1 {
             activeGroup.close(at: activeGroup.selected)
         } else {

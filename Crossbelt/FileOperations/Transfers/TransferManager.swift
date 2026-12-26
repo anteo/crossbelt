@@ -446,54 +446,39 @@ struct TransferFailureSheet: View {
     }
 }
 
-/// The detailed transfer list in the top right corner of the window.
-struct TransfersOverlay: View {
+struct TransferList: View {
     let app: AppModel
     @AppStorage("textSize") private var textSize = 1
-
-    var body: some View {
-        let toolbarHeight = CustomToolbar.height(scale: UIScale.value(textSize), showLabels: app.toolbarModel.showLabels)
-        ZStack(alignment: .topTrailing) {
-            Color.black.opacity(0.001)
-                .onTapGesture { app.showTransfers = false }
-            TransferList(manager: app.transfers, moveToSidebar: app.moveTransfersToSidebar) { app.showTransfers = false }
-            .background(RoundedRectangle(cornerRadius: 8).fill(Color(nsColor: .windowBackgroundColor)))
-            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.primary.opacity(0.15), lineWidth: 0.5))
-            .shadow(color: .black.opacity(0.18), radius: 14, y: 5)
-            .padding(.top, toolbarHeight + 4)
-            .padding(.trailing, 14)
-            .padding(.bottom, 14)
-        }
-    }
-}
-
-struct TransferList: View {
-    let manager: TransferManager
-    let moveToSidebar: () -> Void
-    let close: () -> Void
-    @AppStorage("textSize") private var textSize = 1
     private var s: CGFloat { UIScale.value(textSize) }
+    private var manager: TransferManager { app.transfers }
 
     var body: some View {
         let visible = manager.detailJobs
         let jobs = visible.filter { !$0.isFinished } + visible.filter(\.isFinished)
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text(L10n.text("Transfers")).font(.system(size: 14 * s, weight: .medium))
-                Spacer(minLength: 8)
-                Text(summary(for: jobs)).font(.system(size: 12 * s)).foregroundStyle(.secondary)
+                HStack {
+                    Text(L10n.text("Transfers")).font(.system(size: 14 * s, weight: .medium))
+                    Spacer(minLength: 8)
+                    Text(summary(for: jobs)).font(.system(size: 12 * s)).foregroundStyle(.secondary)
+                }
+                .frame(minHeight: 22 * s)
+                .overlay { ToolPanelDragHandle().accessibilityHidden(true) }
                 if manager.hasFailed {
                     Button(L10n.text("Dismiss All")) { manager.dismissFinished() }
                         .buttonStyle(.link)
                         .font(.system(size: 12 * s))
                         .help(L10n.text("Dismiss finished transfers"))
                 }
-                transferIconButton("arrow.down.right.and.arrow.up.left", L10n.text("Move Transfers to Sidebar"), action: moveToSidebar)
-                Button(action: close) { Image(systemName: "xmark").font(.system(size: 10 * s, weight: .semibold)) }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.secondary)
-                    .accessibilityLabel(L10n.text("Hide Transfers"))
-                    .help(L10n.text("Hide Transfers"))
+                HStack(spacing: 8 * s) {
+                    ToolPanelButton(symbol: "arrow.down.right.and.arrow.up.left", title: L10n.text("Move Transfers to Sidebar"),
+                                    scale: s, action: app.moveTransfersToSidebar)
+                        .disabled(app.transfersPinned)
+                    ToolPanelButton.pin(pinned: app.transfersPinned, scale: s) { app.transfersPinned.toggle() }
+                    ToolPanelButton(symbol: "xmark", title: L10n.text("Hide Transfers"), scale: s) {
+                        app.closeTransfers(fromCloseButton: true)
+                    }
+                }
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 10)

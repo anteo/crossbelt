@@ -219,6 +219,7 @@ struct CustomToolbar: View {
     @State private var moreMenuAnchor = ToolbarMenuAnchor.AnchorView()
     @State private var viewMenuAnchor = ToolbarMenuAnchor.AnchorView()
     @State private var dropStackAnchor = ToolbarMenuAnchor.AnchorView()
+    @State private var transfersAnchor = ToolbarMenuAnchor.AnchorView()
     @State private var searchRevealed = false
     @State private var speech = SpeechInput()
     @State private var dictationID: UUID?
@@ -790,6 +791,8 @@ struct CustomToolbar: View {
         .buttonStyle(ToolButtonStyle())
         .accessibilityLabel(title)
         .help(title)
+        .background(ToolbarMenuAnchor(view: transfersAnchor).allowsHitTesting(false))
+        .onAppear { app.transfersToolbarAnchor = transfersAnchor }
     }
 }
 

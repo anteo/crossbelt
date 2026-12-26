@@ -392,7 +392,10 @@ struct AppCommand: Identifiable {
               toolbar: .init("info", "info.circle"), state: { $0.app.showInfo },
               displayTitle: { $0.app.showInfo ? L10n.text("Hide Info Panel") : L10n.text("Show Info Panel") }, run: { $0.app.showInfo.toggle() }),
         .init(id: "transfers", title: L10n.text("Transfers"), section: .view, menu: .view, group: 1,
-              isEnabled: { $0.app.transfers.canShowDetails }, state: { $0.app.showTransfers }, run: { $0.app.showTransfers.toggle() }),
+              isEnabled: { $0.app.transfers.canShowDetails }, state: { $0.app.showTransfers }, run: { context in
+            if context.app.showTransfers { context.app.closeTransfers() }
+            else { context.app.showTransfers = true }
+        }),
         .init(id: "reload", title: L10n.text("Reload"), section: .view, shortcuts: [.init("r", [.command, .option])], menu: .view, group: 2,
               toolbar: .init("reload", "arrow.clockwise"), run: { $0.app.reloadActivePane() }),
         .init(id: "sortBy", title: L10n.text("Sort by"), section: .view, menu: .view, group: 2, inPalette: false,
@@ -475,12 +478,12 @@ struct AppCommand: Identifiable {
         .init(id: "closeOverlay", title: L10n.text("Close Overlay"), section: .window, shortcuts: [.init(.escape, [], scope: .window)],
               inPalette: false, inShortcuts: false, isEnabled: {
                   let app = $0.app
-                  return app.hasFileDialog || app.showTransfers || app.showPalette || app.showGoTo
+                  return app.hasFileDialog || (app.showTransfers && !app.transfersPinned) || app.showPalette || app.showGoTo
                       || app.showQuickSelect || app.showShortcuts || app.showSearchOptions
               }, run: { c in
             if c.app.hasFileDialog { c.app.dismissFileDialog() }
             else if c.app.showQuickSelect { c.app.dismissFileOverlay(\.showQuickSelect) }
-            else if c.app.showTransfers { c.app.showTransfers = false }
+            else if c.app.showTransfers, !c.app.transfersPinned { c.app.closeTransfers() }
             else if c.app.showPalette { c.app.dismissFileOverlay(\.showPalette) }
             else if c.app.showGoTo { c.app.dismissFileOverlay(\.showGoTo) }
             else if c.app.showSearchOptions { c.app.dismissFileOverlay(\.showSearchOptions) }

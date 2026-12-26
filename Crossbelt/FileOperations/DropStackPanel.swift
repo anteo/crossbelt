@@ -7,43 +7,24 @@ struct DropStackWindowHost: NSViewRepresentable {
     let app: AppModel
     let isOpen: Bool
 
-    final class Anchor: NSView {
-        var windowChanged: (() -> Void)?
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            windowChanged?()
-        }
-
-        override func hitTest(_ point: NSPoint) -> NSView? { nil }
-    }
-
     func makeCoordinator() -> DropStackWindowController { DropStackWindowController(app: app) }
 
-    func makeNSView(context: Context) -> Anchor {
-        let view = Anchor()
+    func makeNSView(context: Context) -> ToolPanelAnchor {
+        let view = ToolPanelAnchor()
         let controller = context.coordinator
-        view.windowChanged = { [weak view, weak controller] in
-            if let view { controller?.schedule(for: view) }
-        }
+        view.windowChanged = { [weak controller] in controller?.synchronize(in: $0) }
         return view
     }
 
-    func updateNSView(_ view: Anchor, context: Context) {
-        context.coordinator.schedule(for: view)
-    }
+    func updateNSView(_ view: ToolPanelAnchor, context: Context) { view.synchronize() }
 
-    static func dismantleNSView(_ view: Anchor, coordinator: DropStackWindowController) {
+    static func dismantleNSView(_ view: ToolPanelAnchor, coordinator: DropStackWindowController) {
         view.windowChanged = nil
         coordinator.synchronize(in: nil)
     }
 }
-
-final class DropStackWindow: NSPanel {
-    weak var app: AppModel?
+final class DropStackWindow: ToolPanel {
     weak var fileScrollView: DropStackList.StackScrollView?
-    override var canBecomeKey: Bool { true }
-    override func cancelOperation(_ sender: Any?) { app?.closeDropStack() }
 
     func commandContext(for app: AppModel) -> CommandContext {
         let selection = (firstResponder as? DropStackList.StackTable)?.commandSelection?() ?? []
@@ -67,13 +48,8 @@ final class DropStackWindow: NSPanel {
     }
 }
 
-final class DropStackWindowController {
-    private weak var app: AppModel?
-    private weak var owner: NSWindow?
-    private(set) var panel: DropStackWindow?
+final class DropStackWindowController: ToolPanelController<DropStackWindow> {
     private var timer: Timer?
-    private var localClickMonitor: Any?
-    private var globalClickMonitor: Any?
     private let pasteboard = NSPasteboard(name: .drag)
     private var idleChange = 0
     private var handledChange: Int?
@@ -82,20 +58,11 @@ final class DropStackWindowController {
     static let margin: CGFloat = 32
     private var reduceMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 
-    init(app: AppModel) { self.app = app }
-
-    func schedule(for view: DropStackWindowHost.Anchor) {
-        DispatchQueue.main.async { [weak self, weak view] in
-            if let view { self?.synchronize(in: view.window) }
-        }
-    }
-
     func synchronize(in owner: NSWindow?) {
-        if self.owner !== owner {
+        if updateOwner(owner) {
             closePanel(animated: false)
             timer?.invalidate()
             timer = nil
-            self.owner = owner
             if owner != nil { watchDrags() }
         }
         guard let owner, let app, app.dropStackOpen else {
@@ -112,32 +79,16 @@ final class DropStackWindowController {
 
     private func show(in window: NSWindow, app: AppModel) {
         let view = DropStackPanelView(app: app,
-                                      onClose: { [weak app] in app?.closeDropStack() },
+                                      onClose: { [weak app] in app?.closeDropStack(fromCloseButton: true) },
                                       onHeight: { [weak self] height in
-                                          DispatchQueue.main.async { [weak self] in self?.resize(height) }
+                                          DispatchQueue.main.async { [weak self] in self?.panel?.resizeKeepingTop(to: height) }
                                       })
-        let hosting = NSHostingView(rootView: view)
-        let size = hosting.fittingSize
-        hosting.sizingOptions = []
-        hosting.frame = NSRect(origin: .zero, size: size)
-        hosting.autoresizingMask = [.width, .height]
-
-        let container = NSView(frame: NSRect(origin: .zero, size: size))
-        container.wantsLayer = true
-        container.addSubview(hosting)
-
-        let panel = DropStackWindow(contentRect: NSRect(origin: .zero, size: size),
-                              styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        panel.isOpaque = false
-        panel.backgroundColor = .clear
-        panel.hasShadow = false
-        panel.isMovableByWindowBackground = true
+        let container = ToolPanel.hostingContainer(for: view)
+        let size = container.frame.size
+        let panel = DropStackWindow(content: container)
         panel.acceptsMouseMovedEvents = true
-        panel.becomesKeyOnlyIfNeeded = true
-        panel.hidesOnDeactivate = false
-        panel.isReleasedWhenClosed = false
-        panel.contentView = container
         panel.app = app
+        panel.onCancel = { [weak app] in app?.closeDropStack() }
         panel.title = L10n.text("Drop Stack")
 
         // Under the button and its label; at the top right when the button is not in the toolbar.
@@ -152,15 +103,17 @@ final class DropStackWindowController {
         }
         let target = NSRect(x: x - m, y: top + m - size.height, width: size.width, height: size.height)
 
-        self.panel = panel
-        monitorOutsideClicks(for: panel)
+        panel.monitorOutsideClicks(margin: Self.margin, except: { [weak self] event in
+            guard let self, let window = event.window, window === owner else { return false }
+            let point = window.convertToScreen(NSRect(origin: event.locationInWindow, size: .zero)).origin
+            return buttonRect?.contains(point) == true
+        }, dismiss: { [weak self, weak panel] in
+            guard let self, let panel, self.panel === panel else { return }
+            dismissFromOutside()
+        })
         panel.alphaValue = 0
-        if let button, !reduceMotion {
-            panel.setFrame(startFrame(button, size), display: false)
-        } else {
-            panel.setFrame(target, display: false)
-        }
-        window.addChildWindow(panel, ordered: .above)
+        let initialFrame = reduceMotion ? target : button.map { startFrame($0, size) } ?? target
+        attach(panel, to: window, frame: initialFrame)
         if !app.dropStackOpenedForDrag { panel.makeKeyAndOrderFront(nil) }
         let still = reduceMotion
 
@@ -174,23 +127,11 @@ final class DropStackWindowController {
     }
 
     func closePanel(animated: Bool = false, restoringFocus: Bool = true) {
-        guard let panel else { return }
+        guard let panel = takePanel(restoringFocus: restoringFocus) else { return }
         if let app, !app.dropStack.isEmpty, let scroll = panel.fileScrollView {
             app.dropStackScrollOffset = scroll.verticalOffset
         }
-        self.panel = nil
-        if let localClickMonitor { NSEvent.removeMonitor(localClickMonitor) }
-        if let globalClickMonitor { NSEvent.removeMonitor(globalClickMonitor) }
-        localClickMonitor = nil
-        globalClickMonitor = nil
-        let browser = panel.parent
-        let returnFocus = restoringFocus && panel.isKeyWindow && browser?.isVisible == true
-        if returnFocus {
-            browser?.makeKeyAndOrderFront(nil)
-            _ = app?.focusActivePane()
-        }
         guard animated else {
-            browser?.removeChildWindow(panel)
             panel.close()
             return
         }
@@ -207,33 +148,12 @@ final class DropStackWindowController {
             panel.animator().alphaValue = 0
             if !still { panel.animator().setFrame(end, display: true) }
         } completionHandler: {
-            panel.parent?.removeChildWindow(panel)
             panel.close()
         }
     }
 
-    private func monitorOutsideClicks(for panel: DropStackWindow) {
-        let clicks: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
-        localClickMonitor = NSEvent.addLocalMonitorForEvents(matching: clicks) { [weak self, weak panel] event in
-            guard let self, let panel, self.panel === panel else { return event }
-            if let window = event.window {
-                let point = window.convertToScreen(NSRect(origin: event.locationInWindow, size: .zero)).origin
-                let card = panel.frame.insetBy(dx: Self.margin, dy: Self.margin)
-                if window === panel, card.contains(point) { return event }
-                // Let the toolbar toggle handle its own click.
-                if window === owner, buttonRect?.contains(point) == true { return event }
-            }
-            dismissFromOutside()
-            return event
-        }
-        globalClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: clicks) { [weak self, weak panel] _ in
-            guard let self, let panel, self.panel === panel else { return }
-            dismissFromOutside()
-        }
-    }
-
     private func dismissFromOutside() {
-        guard let app, app.dropStackOpen, !app.dropStackOpenedForDrag else { return }
+        guard let app, app.dropStackOpen, !app.dropStackPinned, !app.dropStackOpenedForDrag else { return }
         app.closeDropStack()
         closePanel(animated: true, restoringFocus: false)
     }
@@ -290,15 +210,6 @@ final class DropStackWindowController {
         CATransaction.commit()
     }
 
-    /// Follows the number of files; the top edge stays where it is.
-    private func resize(_ height: CGFloat) {
-        guard let panel, height > 0, abs(panel.frame.height - height) > 0.5 else { return }
-        var frame = panel.frame
-        frame.origin.y += frame.height - height
-        frame.size.height = height
-        panel.setFrame(frame, display: true)
-    }
-
     /// Track the file drag pasteboard as in Filetor, including drags entering from Finder.
     private func watchDrags() {
         idleChange = pasteboard.changeCount
@@ -353,32 +264,26 @@ private struct DropStackPanelView: View {
     @State private var targeted = false
 
     var body: some View {
-        DropStackCardLayout { card }
+        ToolPanelCardLayout { card }
     }
 
     private var card: some View {
         let s = UIScale.value(textSize)
         return VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text(L10n.text("Drop Stack"))
-                    .font(.system(size: 14 * s, weight: .semibold))
-                    .allowsHitTesting(false)
-                Spacer(minLength: 0)
-                Button(action: onClose) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 12 * s, weight: .medium))
-                        .foregroundStyle(Color.primary.opacity(0.4))
-                        .frame(width: 20 * s, height: 20 * s)
-                        .contentShape(Rectangle())
+                HStack {
+                    Text(L10n.text("Drop Stack")).font(.system(size: 14 * s, weight: .semibold))
+                    Spacer(minLength: 0)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(L10n.text("Close"))
-                .help(L10n.text("Close"))
+                .frame(minHeight: 22 * s)
+                .overlay { ToolPanelDragHandle().accessibilityHidden(true) }
+                HStack(spacing: 8 * s) {
+                    ToolPanelButton.pin(pinned: app.dropStackPinned, scale: s) { app.toggleDropStackPin() }
+                    ToolPanelButton(symbol: "xmark", title: L10n.text("Close"), scale: s, action: onClose)
+                }
             }
             .padding(.horizontal, 20)
             .padding(.bottom, 10 * s)
-            // The header moves the window.
-            .background(WindowDragArea())
 
             if app.dropStack.isEmpty {
                 VStack(spacing: 12 * s) {
@@ -437,15 +342,3 @@ private struct DropStackPanelView: View {
     }
 }
 
-/// Keeps the card at the top of the current window while AppKit catches up to its new height.
-private struct DropStackCardLayout: Layout {
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let ideal = subviews.first?.sizeThatFits(.unspecified) ?? .zero
-        return CGSize(width: proposal.width ?? ideal.width, height: proposal.height ?? ideal.height)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        subviews.first?.place(at: bounds.origin, anchor: .topLeading,
-                              proposal: ProposedViewSize(width: bounds.width, height: nil))
-    }
-}
