@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Gallery View reuses the same Quick Look viewer as you browse files.
+- Gallery View reuses the same Quick Look viewer as you browse files. [Crossbelt `6aa477a`](https://github.com/anteo/crossbelt/commit/6aa477a96e0c77bdfb4e9a152e80589aa653a0de)
 
 ## 2.1.0
 
