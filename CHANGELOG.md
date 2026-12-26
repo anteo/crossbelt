@@ -20,6 +20,8 @@
 
 - Use **Flat View** to list files in the current folder and its subfolders together. The **Folder** column shows each file’s location relative to the current folder. [Crossbelt `065f44d`](https://github.com/anteo/crossbelt/commit/065f44dc86bba88c3a4d6d7333df80b7094624ae), [Filetor `8b84591`](https://github.com/davidpraznik/Filetor/commit/8b84591a8d2524122275f008c3baa37bca0a78e0)
 
+- Use **Gallery View** to preview a selected file above a strip of thumbnails. Use the left and right arrow keys to browse. [Crossbelt `8f475e9`](https://github.com/anteo/crossbelt/commit/8f475e9303b62458c6479900a2da9098a17f26f1), [Filetor `f284ef1`](https://github.com/davidpraznik/Filetor/commit/f284ef1f937e6c93b7ac441d3020a1a5be720b3d)
+
 ## 2.0.0
 
 ### Branding
