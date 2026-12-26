@@ -44,7 +44,7 @@ struct SettingsSheet: View {
     @AppStorage("hiddenSidebarSections") private var hiddenSections = ""
     @AppStorage(SidebarFolderTree.visibilityKey) private var showFolderTree = false
     @AppStorage("showHidden") private var showHidden = false
-    @AppStorage(FilePaneDrop.moveByDefaultKey) private var moveFilesOnDrop = false
+    @AppStorage(FilePaneDragAction.preferenceKey) private var dragAction = FilePaneDragAction.copy.rawValue
     @AppStorage("sortDownloads") private var sortDownloads = false
     @State private var sortFolders = DownloadsSorter.folders.map(\.path)
     @State private var sortRules = DownloadsSorter.rules
@@ -424,9 +424,11 @@ struct SettingsSheet: View {
                     }))
                 switchRow(L10n.text("Open with two panes"), isOn: $startDual)
                 switchRow(L10n.text("Show hidden files"), isOn: $showHidden)
-                switchRow(L10n.text("Move files by default on drag and drop"),
-                          subtitle: L10n.text("Applies between Crossbelt panes and windows. When off, files are copied."),
-                          isOn: $moveFilesOnDrop, last: true)
+                row(L10n.text("Drag and drop"),
+                    L10n.text("Between Crossbelt panes and windows. Like Finder moves files within a volume and copies them between volumes."),
+                    last: true) {
+                    SegmentedChoice(options: FilePaneDragAction.allCases.map(\.title), selection: $dragAction, scale: s)
+                }
             }
             group(L10n.text("Updates")) {
                 switchRow(L10n.text("Check for updates automatically"), isOn: Binding(

@@ -828,8 +828,8 @@ nonisolated final class TransferEngine: @unchecked Sendable {
     }
 
     private static func sameVolume(_ a: URL, _ b: URL) -> Bool {
-        let va = (try? a.resourceValues(forKeys: [.volumeIdentifierKey]))?.volumeIdentifier as? NSObject
-        let vb = (try? b.resourceValues(forKeys: [.volumeIdentifierKey]))?.volumeIdentifier as? NSObject
+        let va = FileTools.volumeIdentifier(at: a)
+        let vb = FileTools.volumeIdentifier(at: b)
         guard let va, let vb else { return false }
         return va.isEqual(vb)
     }

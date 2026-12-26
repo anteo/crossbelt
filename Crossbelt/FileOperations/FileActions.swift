@@ -28,6 +28,10 @@ nonisolated enum FileTools {
         LocalFileSystem.exists(url)
     }
 
+    static func volumeIdentifier(at url: URL) -> NSObject? {
+        (try? url.resourceValues(forKeys: [.volumeIdentifierKey]))?.volumeIdentifier as? NSObject
+    }
+
     static func unique(_ url: URL) -> URL {
         guard exists(url) else { return url }
         let dir = url.deletingLastPathComponent()

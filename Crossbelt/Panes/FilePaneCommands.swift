@@ -354,10 +354,37 @@ enum PaneFilePasteboard {
     }
 }
 
-struct FilePaneDrop {
-    static let moveByDefaultKey = "moveFilesOnDrop"
-    static var movesByDefault: Bool { UserDefaults.standard.bool(forKey: moveByDefaultKey) }
+enum FilePaneDragAction: Int, CaseIterable {
+    static let preferenceKey = "moveFilesOnDrop"
 
+    case copy = 0, move = 1, likeFinder = 2
+
+    var title: String {
+        switch self {
+        case .copy: L10n.text("Copy")
+        case .move: L10n.text("Move")
+        case .likeFinder: L10n.text("Like Finder")
+        }
+    }
+
+    func operation(allowed: NSDragOperation, modifiers: NSEvent.ModifierFlags,
+                   sameVolume: @autoclosure () -> Bool) -> NSDragOperation {
+        if modifiers.contains(.option) { return .copy }
+        let command = modifiers.contains(.command)
+        return switch self {
+        case .copy: command ? .move : .copy
+        case .move: command ? .copy : .move
+        case .likeFinder: allowed.contains(.move) && (command || sameVolume()) ? .move : .copy
+        }
+    }
+
+    static func shareVolume(_ urls: [URL], with destination: URL, volumeAt: (URL) -> NSObject?) -> Bool {
+        guard !urls.isEmpty, let target = volumeAt(destination) else { return false }
+        return urls.allSatisfy { volumeAt($0)?.isEqual(target) == true }
+    }
+}
+
+struct FilePaneDrop {
     let app: AppModel
     let pane: PaneModel
     let directory: URL
@@ -382,15 +409,20 @@ struct FilePaneDrop {
         let urls = PaneFilePasteboard.read(from: info.draggingPasteboard)
         let allowed = info.draggingSourceOperationMask
         let fromFilePane = info.draggingSource is QLTableView || info.draggingSource is PaneItemInteraction.ItemView
-        let moveByDefault = Self.movesByDefault
+        let preference = UserDefaults.standard.integer(forKey: FilePaneDragAction.preferenceKey)
+        let mode = FilePaneDragAction(rawValue: preference) ?? .copy
         let operation: (NSEvent.ModifierFlags) -> NSDragOperation = { modifiers in
-            let command = modifiers.contains(.command)
-            let move = fromFilePane
-                ? !modifiers.contains(.option) && (moveByDefault != command)
-                : command && allowed.contains(.move)
-            let requested: NSDragOperation = move ? .move : .copy
-            guard isCurrent(), allowed.contains(requested) else { return [] }
-            return app.allowsTransfer(urls, to: directory, move: move) ? requested : []
+            guard isCurrent() else { return [] }
+            let requested = fromFilePane
+                ? mode.operation(allowed: allowed, modifiers: modifiers, sameVolume: sameVolume())
+                : (modifiers.contains(.command) && allowed.contains(.move) ? .move : .copy)
+            guard allowed.contains(requested) else { return [] }
+            return app.allowsTransfer(urls, to: directory, move: requested == .move) ? requested : []
+        }
+        func sameVolume() -> Bool {
+            FilePaneDragAction.shareVolume(urls, with: directory) { url in
+                app.fileSystems.nativeURL(at: url).flatMap(FileTools.volumeIdentifier(at:))
+            }
         }
         if let view, fromFilePane {
             FilePaneDragCursor.shared.track(in: view, operation: operation)

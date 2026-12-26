@@ -9396,59 +9396,6 @@
         }
       }
     },
-    "Applies between Crossbelt panes and windows. When off, files are copied." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Gilt zwischen Bereichen und Fenstern von Crossbelt. Ist die Option aus, werden Dateien kopiert."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Se aplica entre los paneles y las ventanas de Crossbelt. Si se desactiva, los archivos se copian."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "S’applique entre les volets et les fenêtres de Crossbelt. Si l’option est désactivée, les fichiers sont copiés."
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Si applica tra i pannelli e le finestre di Crossbelt. Quando l’opzione è disattivata, i file vengono copiati."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Crossbeltのペイン間およびウインドウ間に適用されます。オフの場合はファイルをコピーします。"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Vale entre painéis e janelas do Crossbelt. Quando desativado, os arquivos são copiados."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Действует между панелями и окнами Crossbelt. Если выключено, файлы копируются."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "适用于 Crossbelt 窗格和窗口之间的拖放。关闭时将复制文件。"
-          }
-        }
-      }
-    },
     "Applies to JPEG, HEIC and WebP." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -11194,6 +11141,59 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "开头"
+          }
+        }
+      }
+    },
+    "Between Crossbelt panes and windows. Like Finder moves files within a volume and copies them between volumes." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zwischen Bereichen und Fenstern von Crossbelt. Wie im Finder werden Dateien auf demselben Volume verschoben und zwischen Volumes kopiert."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Entre paneles y ventanas de Crossbelt. Como en Finder, los archivos se mueven dentro de un mismo volumen y se copian entre volúmenes."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Entre les volets et les fenêtres de Crossbelt. Comme dans le Finder, les fichiers sont déplacés au sein d’un volume et copiés d’un volume à l’autre."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tra pannelli e finestre di Crossbelt. Come nel Finder, i file vengono spostati all’interno di un volume e copiati tra volumi."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Crossbelt のペインやウインドウ間で適用されます。「Finder と同じ」では、同じボリューム内では移動し、異なるボリューム間ではコピーします。"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Entre painéis e janelas do Crossbelt. Como no Finder, os arquivos são movidos no mesmo volume e copiados entre volumes."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Между панелями и окнами Crossbelt. В режиме «Как в Finder» файлы перемещаются в пределах одного тома и копируются между томами."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "适用于 Crossbelt 的面板和窗口之间。“与访达相同”会在同一宗卷内移动文件，在不同宗卷之间拷贝文件。"
           }
         }
       }
@@ -24292,6 +24292,59 @@
         }
       }
     },
+    "Drag and drop" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Drag & Drop"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Arrastrar y soltar"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Glisser-déposer"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trascinamento"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ドラッグ＆ドロップ"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Arrastar e soltar"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Перетаскивание"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "拖放"
+          }
+        }
+      }
+    },
     "Drag files here to collect them" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -33729,6 +33782,59 @@
         }
       }
     },
+    "Like Finder" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wie im Finder"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Como en Finder"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Comme dans le Finder"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Come nel Finder"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Finder と同じ"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Como no Finder"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Как в Finder"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "与访达相同"
+          }
+        }
+      }
+    },
     "Line %lld must be a JSON object." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -36110,59 +36216,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "下移"
-          }
-        }
-      }
-    },
-    "Move files by default on drag and drop" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Dateien beim Ziehen standardmäßig bewegen"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Mover archivos por omisión al arrastrarlos y soltarlos"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Déplacer les fichiers par défaut par glisser-déposer"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Sposta i file di default quando li trascini"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ドラッグ＆ドロップでデフォルトでファイルを移動"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Mover arquivos por padrão ao arrastar e soltar"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Перемещать файлы при перетаскивании"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "拖放时默认移动文件"
           }
         }
       }
