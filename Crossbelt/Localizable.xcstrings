@@ -11145,59 +11145,6 @@
         }
       }
     },
-    "Between Crossbelt panes and windows. Like Finder moves files within a volume and copies them between volumes." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Zwischen Bereichen und Fenstern von Crossbelt. Wie im Finder werden Dateien auf demselben Volume verschoben und zwischen Volumes kopiert."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Entre paneles y ventanas de Crossbelt. Como en Finder, los archivos se mueven dentro de un mismo volumen y se copian entre volúmenes."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Entre les volets et les fenêtres de Crossbelt. Comme dans le Finder, les fichiers sont déplacés au sein d’un volume et copiés d’un volume à l’autre."
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Tra pannelli e finestre di Crossbelt. Come nel Finder, i file vengono spostati all’interno di un volume e copiati tra volumi."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Crossbelt のペインやウインドウ間で適用されます。「Finder と同じ」では、同じボリューム内では移動し、異なるボリューム間ではコピーします。"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Entre painéis e janelas do Crossbelt. Como no Finder, os arquivos são movidos no mesmo volume e copiados entre volumes."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Между панелями и окнами Crossbelt. В режиме «Как в Finder» файлы перемещаются в пределах одного тома и копируются между томами."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "适用于 Crossbelt 的面板和窗口之间。“与访达相同”会在同一宗卷内移动文件，在不同宗卷之间拷贝文件。"
-          }
-        }
-      }
-    },
     "Bigger" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -17342,6 +17289,59 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已复制到 %@。移动操作在移除源项目之前停止。"
+          }
+        }
+      }
+    },
+    "Copies files. Hold ⌘ to move." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kopiert Dateien. Zum Verschieben ⌘ gedrückt halten."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copia archivos. Mantén pulsada ⌘ para moverlos."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copie les fichiers. Maintenez ⌘ pour les déplacer."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copia i file. Tieni premuto ⌘ per spostarli."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ファイルをコピーします。移動するには ⌘ を押しながらドラッグします。"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copia arquivos. Segure ⌘ para movê-los."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Копирует файлы. Удерживайте ⌘ для перемещения."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "拷贝文件。按住 ⌘ 可移动。"
           }
         }
       }
@@ -37435,6 +37435,112 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已移到 %@。无法移除位于 %@ 的临时源项目。%@"
+          }
+        }
+      }
+    },
+    "Moves files. Hold ⌘ or ⌥ to copy." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verschiebt Dateien. Zum Kopieren ⌘ oder ⌥ gedrückt halten."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mueve archivos. Mantén pulsada ⌘ o ⌥ para copiarlos."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Déplace les fichiers. Maintenez ⌘ ou ⌥ pour les copier."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sposta i file. Tieni premuto ⌘ o ⌥ per copiarli."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ファイルを移動します。コピーするには ⌘ または ⌥ を押しながらドラッグします。"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Move arquivos. Segure ⌘ ou ⌥ para copiá-los."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Перемещает файлы. Удерживайте ⌘ или ⌥ для копирования."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移动文件。按住 ⌘ 或 ⌥ 可拷贝。"
+          }
+        }
+      }
+    },
+    "Moves within a volume. Copies between volumes." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verschiebt Dateien auf demselben Volume. Kopiert zwischen Volumes."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mueve archivos dentro de un mismo volumen. Los copia entre volúmenes."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Déplace les fichiers au sein d’un volume. Les copie entre volumes."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sposta i file all’interno di un volume. Li copia tra volumi."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "同じボリューム内では移動します。ボリュームが異なる場合はコピーします。"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Move arquivos no mesmo volume. Copia entre volumes."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Перемещает файлы внутри одного тома. Копирует между томами."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在同一宗卷内移动，在不同宗卷之间拷贝。"
           }
         }
       }

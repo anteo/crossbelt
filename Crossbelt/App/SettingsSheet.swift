@@ -396,6 +396,14 @@ struct SettingsSheet: View {
         }
     }
 
+    private var dragActionHint: String {
+        switch FilePaneDragAction(rawValue: dragAction) ?? .copy {
+        case .copy: L10n.text("Copies files. Hold ⌘ to move.")
+        case .move: L10n.text("Moves files. Hold ⌘ or ⌥ to copy.")
+        case .likeFinder: L10n.text("Moves within a volume. Copies between volumes.")
+        }
+    }
+
     @ViewBuilder private var pageContent: some View {
         @Bindable var tb = app.toolbarModel
         @Bindable var am = app
@@ -424,9 +432,7 @@ struct SettingsSheet: View {
                     }))
                 switchRow(L10n.text("Open with two panes"), isOn: $startDual)
                 switchRow(L10n.text("Show hidden files"), isOn: $showHidden)
-                row(L10n.text("Drag and drop"),
-                    L10n.text("Between Crossbelt panes and windows. Like Finder moves files within a volume and copies them between volumes."),
-                    last: true) {
+                row(L10n.text("Drag and drop"), dragActionHint, last: true) {
                     SegmentedChoice(options: FilePaneDragAction.allCases.map(\.title), selection: $dragAction, scale: s)
                 }
             }
