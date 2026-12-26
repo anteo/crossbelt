@@ -517,12 +517,12 @@ struct FileDialogItemRow<Details: View>: View {
     }
 }
 
-private struct FileDialogIcon: View {
+struct FileDialogIcon: View {
     let file: URL
     let isDirectory: Bool
     let iconURL: URL?
+    var side: CGFloat = 28
     @State private var loaded: (url: URL, image: NSImage)?
-    private let side: CGFloat = 28
 
     var body: some View {
         let type = isDirectory ? UTType.folder : (UTType(filenameExtension: file.pathExtension.lowercased()) ?? .data)

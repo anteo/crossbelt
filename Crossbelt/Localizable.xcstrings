@@ -4782,6 +4782,9 @@
         }
       }
     },
+    "%lld%%" : {
+
+    },
     "↑ ↓ to move" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -49088,7 +49091,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Повторить попытку"
+            "value" : "Повторить"
           }
         },
         "zh-Hans" : {

@@ -453,12 +453,15 @@ struct TransferList: View {
 
     var body: some View {
         let jobs = manager.detailJobs
+        let controlSpacing = 8 * s
+        let textInset = 5.5 * s
         VStack(alignment: .leading, spacing: 0) {
-            HStack {
+            HStack(spacing: controlSpacing) {
                 HStack {
                     Text(L10n.text("Transfers")).font(.system(size: 14 * s, weight: .medium))
                     Spacer(minLength: 8)
                     Text(summary(for: jobs)).font(.system(size: 12 * s)).foregroundStyle(.secondary)
+                        .padding(.trailing, textInset)
                 }
                 .frame(minHeight: 22 * s)
                 .overlay { ToolPanelDragHandle().accessibilityHidden(true) }
@@ -466,9 +469,10 @@ struct TransferList: View {
                     Button(L10n.text("Dismiss All")) { manager.dismissFinished() }
                         .buttonStyle(.link)
                         .font(.system(size: 12 * s))
+                        .padding(.horizontal, textInset)
                         .help(L10n.text("Dismiss finished transfers"))
                 }
-                HStack(spacing: 8 * s) {
+                HStack(spacing: controlSpacing) {
                     ToolPanelButton(symbol: "arrow.down.right.and.arrow.up.left", title: L10n.text("Move Transfers to Sidebar"),
                                     scale: s, action: app.moveTransfersToSidebar)
                         .disabled(app.transfersPinned)
@@ -798,7 +802,7 @@ private struct TransferJobView: View {
                 if !isCancelledOnly {
                     VStack(alignment: .leading, spacing: 0) {
                         ForEach(visibleFiles) { file in
-                            TransferFileRow(file: file, move: job.move, showsActiveProgress: job.stageProgress == nil)
+                            TransferFileRow(file: file, move: job.move)
                         }
                         if hiddenWaiting > 0 {
                             Text(L10n.format("%@ more waiting", "\(hiddenWaiting)"))
@@ -836,64 +840,74 @@ private struct TransferJobView: View {
 private struct TransferFileRow: View {
     let file: TransferFile
     let move: Bool
-    var showsActiveProgress = true
     @AppStorage("textSize") private var textSize = 1
     private var s: CGFloat { UIScale.value(textSize) }
 
-    private var trailing: String {
-        switch file.state {
-        case .active:
-            guard showsActiveProgress else { return "" }
-            if file.sizeIsEstimated { return file.done > 0 ? formatBytes(file.done) : "" }
-            return file.size > 0 ? "\(Int(min(Double(file.done) / Double(file.size), 1) * 100))%" : ""
-        case .failed:
-            return move ? L10n.text("Not moved") : L10n.text("Not copied")
-        case .cancelled:
-            return L10n.text("Cancelled")
-        case .waiting:
-            return file.size > 0 ? formatBytes(file.size) : ""
-        case .done:
-            return formatBytes(file.size)
-        }
+    private var fraction: Double? {
+        guard !file.sizeIsEstimated, file.size > 0 else { return nil }
+        return min(Double(file.done) / Double(file.size), 1)
     }
 
     @ViewBuilder
-    private var icon: some View {
+    private var status: some View {
         switch file.state {
-        case .done:
-            Image(systemName: "checkmark").font(.system(size: 12 * s)).foregroundStyle(.secondary)
-        case .active:
+        case .active where file.done > 0:
+            if let fraction {
+                Text("\(Int(fraction * 100))%")
+            } else {
+                Text(formatBytes(file.done))
+            }
+        case .waiting, .active:
             ProgressView().controlSize(.mini)
-        case .waiting:
-            Circle().stroke(Color.primary.opacity(0.3), lineWidth: 1).frame(width: 11, height: 11)
+                .accessibilityLabel(file.state == .waiting ? L10n.text("Waiting…") : L10n.text("Preparing…"))
+        case .done where file.destination != nil:
+            Image(systemName: "checkmark")
+                .accessibilityLabel(L10n.text("Done"))
+        case .done:
+            Text(L10n.text("Skipped"))
         case .failed:
-            Image(systemName: "exclamationmark.circle").foregroundStyle(.red)
+            HStack(spacing: 4) {
+                Text(move ? L10n.text("Not moved") : L10n.text("Not copied"))
+                Image(systemName: "exclamationmark.circle").foregroundStyle(.red)
+                    .accessibilityHidden(true)
+            }
         case .cancelled:
-            Image(systemName: "minus.circle").foregroundStyle(.secondary)
+            Text(L10n.text("Cancelled"))
         }
     }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 8) {
-            icon.frame(width: 18, height: 16)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(file.name)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .foregroundStyle(file.state == .waiting || file.state == .cancelled ? Color.secondary : Color.primary)
-                FilePathText(url: file.source, lines: 1)
-                    .font(.system(size: 11 * s))
-                if file.state == .active {
-                    ThinBar(value: Double(file.done) / Double(max(file.size, 1)), height: 3)
+        let iconURL = move && file.state == .done ? (file.destination ?? file.source) : file.source
+        let iconSide = 22 * s
+        let columnSpacing: CGFloat = 8
+        let textInset = iconSide + columnSpacing
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .top, spacing: columnSpacing) {
+                FileDialogIcon(file: file.source, isDirectory: file.source.hasDirectoryPath,
+                               iconURL: iconURL.isFileURL ? iconURL : nil, side: iconSide)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(file.name)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .foregroundStyle(file.state == .waiting || file.state == .cancelled ? Color.secondary : Color.primary)
+                    FilePathText(url: file.source, lines: 1)
+                        .font(.system(size: 11 * s))
                 }
-                if file.state == .failed, let message = file.message {
-                    Text(message).font(.system(size: 12 * s)).foregroundStyle(.red)
-                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                status
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: true, vertical: false)
             }
-            Spacer(minLength: 8)
-            Text(trailing)
-                .monospacedDigit()
-                .foregroundStyle(.secondary)
+            if file.state == .active {
+                ThinBar(value: fraction ?? 0, height: 3)
+                    .padding(.leading, textInset)
+            } else if file.state == .failed, let message = file.message {
+                Text(message)
+                    .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.leading, textInset)
+            }
         }
         .font(.system(size: 12 * s))
         .padding(.vertical, 3)
