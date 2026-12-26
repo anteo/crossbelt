@@ -103,8 +103,8 @@ nonisolated struct LocalFileSystem: FileMetadataProvider {
 
     @MainActor
     func search(_ query: SavedSearch, at directory: FileReference, using fileSystems: FileSystems,
-                showHidden: Bool) -> AsyncStream<FileSearchBatch> {
-        query.results(showHidden: showHidden)
+                showHidden: Bool, filesOnly: Bool) -> AsyncStream<FileSearchBatch> {
+        query.results(showHidden: showHidden, filesOnly: filesOnly)
     }
 
     // Avoid synchronous volume probes during menu validation. FileManager is

@@ -621,7 +621,7 @@ final class AppModel {
     }
 
     var modalRenameRequest: PaneRenameRequest? {
-        active.viewMode == 0 ? nil : renameRequest(in: active)
+        active.usesFileTable ? nil : renameRequest(in: active)
     }
 
     var hasFileDialog: Bool {
@@ -788,7 +788,7 @@ final class AppModel {
     func newFolder() {
         let pane = active
         guard let directory = pane.fileWriteDirectory, fileSystems.allows(.createDirectory, at: directory) else { return }
-        if fileSystems.canRenameNewFolder(in: directory) {
+        if !pane.isFlatView, fileSystems.canRenameNewFolder(in: directory) {
             createItem(folder: true)
         } else {
             newFolderName = ""
@@ -833,6 +833,7 @@ final class AppModel {
                           pane.navigationGeneration == generation, pane.selection.isSubset(of: urls),
                           let currentDirectory = pane.fileWriteDirectory,
                           FileReference(directory).sameLocation(as: currentDirectory) else { return }
+                    if pane.isFlatView { pane.viewMode = 0 }
                     if !pane.filter.isEmpty, !folder.url.lastPathComponent.localizedCaseInsensitiveContains(pane.filter) {
                         pane.filter = ""
                     }

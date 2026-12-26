@@ -239,7 +239,7 @@ struct CustomToolbar: View {
         switch kind {
         case "backfwd": return (model.showLabels ? 76 : 66) * s
         case "title": return 116 * s
-        case "view": return compactView ? max(buttonWidth, 48 * s) : 100 * s
+        case "view": return compactView ? max(buttonWidth, 48 * s) : (32 * CGFloat(CommandCatalog.viewModes.count) + 4) * s
         case "space": return 16 * s
         default: return buttonWidth
         }
@@ -626,6 +626,7 @@ struct CustomToolbar: View {
                                     .accessibilityLabel(Text(item.title))
                             }
                             .buttonStyle(ToolButtonStyle())
+                            .disabled(!item.canRun(in: commandContext))
                             .help(item.title)
                         }
                     }

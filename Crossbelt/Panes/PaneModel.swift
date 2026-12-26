@@ -89,7 +89,8 @@ final class PaneModel: Identifiable {
     }
 
     private func rememberFolderView() {
-        guard !applyingFolderView, currentURL.isFileURL, isFolderLocation, fileContent == .folder else { return }
+        guard !applyingFolderView, currentURL.isFileURL, isFolderLocation,
+              fileContent == .folder || isFlatView else { return }
         let path = FileReference(currentURL).path
         var saved = folderViews.filter { $0.path != path }
         saved.append(FolderView(path: path, mode: viewMode, sort: folderSort))
@@ -101,7 +102,7 @@ final class PaneModel: Identifiable {
     private func applyFolderView() {
         guard currentURL.isFileURL,
               let saved = folderViews.last(where: { $0.path == FileReference(currentURL).path }),
-              (0...2).contains(saved.mode) else { return }
+              (0...Self.flatViewMode).contains(saved.mode) else { return }
         applyingFolderView = true
         defer { applyingFolderView = false }
         viewMode = saved.mode
@@ -219,7 +220,7 @@ final class PaneModel: Identifiable {
     }
 
     var supportsMetadataSort: Bool {
-        fileDirectory?.isFileURL == true && (viewMode == 0 || resultSort?.column.hasPrefix("metadata.") == true)
+        fileDirectory?.isFileURL == true && (usesFileTable || resultSort?.column.hasPrefix("metadata.") == true)
     }
 
     private func metadataColumn(_ column: String) -> (MetadataSourceDefinition, MetadataSourceDefinition.Field)? {
@@ -375,8 +376,14 @@ final class PaneModel: Identifiable {
     var currentSearch: SavedSearch {
         var query = searchCriteria
         if !usesInterpretedSearch { query.nameContains = filter }
-        query.folder = searchWholeMac ? "" : (searchDirectory ?? browsingDirectory).path
-        query.recursive = searchSubfolders
+        if isFlatView {
+            query.folder = browsingDirectory.path
+            query.usesCurrentFolder = nil
+            query.recursive = true
+        } else {
+            query.folder = searchWholeMac ? "" : (searchDirectory ?? browsingDirectory).path
+            query.recursive = searchSubfolders
+        }
         return query
     }
 
@@ -431,6 +438,7 @@ final class PaneModel: Identifiable {
 
     var fileContent: FileContent {
         if tagFilter != nil { return .tags }
+        if isFlatView { return .search }
         guard !searchFeatures.isEmpty else { return .folder }
         let query = currentSearch
         let differentFolder = searchDirectory.map { !FileReference($0).sameLocation(as: browsingDirectory) } ?? false
@@ -498,15 +506,19 @@ final class PaneModel: Identifiable {
         } else {
             query = search.using(features)
         }
-        let root = searchDirectory ?? browsingDirectory
+        let directory = browsingDirectory
+        let root = isFlatView ? directory : searchDirectory ?? directory
         if tagFilter != nil { clearTag() }
         clearSearchInput()
         updatingSearch = true
+        if isFlatView, !query.includesSubfolders || (supportsLocalSearchOptions && query.folder != FileReference(directory).path) {
+            viewMode = 0
+        }
         filter = aiPrompt ?? query.nameContains
         searchCriteria = query
         usesInterpretedSearch = aiPrompt != nil
         searchWholeMac = features.contains(.wholeMac) && query.folder.isEmpty
-        searchSubfolders = query.includesSubfolders
+        if !isFlatView { searchSubfolders = query.includesSubfolders }
         searchDirectory = features.contains(.wholeMac) && !query.folder.isEmpty
             ? URL(fileURLWithPath: query.folder, isDirectory: true) : root
         updatingSearch = false
@@ -523,6 +535,7 @@ final class PaneModel: Identifiable {
             load()
         }
         clearSearchInput(resetSubfolders: true)
+        if isFlatView { searchDirectory = nil }
         restartSearch()
     }
 
@@ -539,14 +552,27 @@ final class PaneModel: Identifiable {
         if resetSubfolders, searchSubfolders { searchSubfolders = false }
         updatingSearch = false
     }
-    /// 0 = list, 1 = icons, 2 = columns.
+    static let flatViewMode = 3
+
+    /// 0 = list, 1 = icons, 2 = columns, 3 = flat.
     var viewMode = 0 {
         didSet {
             guard viewMode != oldValue else { return }
             resetFileViewState()
             rememberFolderView()
+            guard !applyingFolderView, !updatingSearch, isFolderLocation, tagFilter == nil,
+                  viewMode == Self.flatViewMode || oldValue == Self.flatViewMode else { return }
+            if !searchActive {
+                navigationGeneration += 1
+                retainSelection(in: browsingDirectory, items: visibleFiles(ordered: false), onlyThisDirectory: true)
+            }
+            restartSearch()
         }
     }
+    var canShowFlatView: Bool { tagFilter == nil && searchFeatures.contains(.subfolders) }
+    var isFlatView: Bool { viewMode == Self.flatViewMode && canShowFlatView }
+    var usesFileTable: Bool { viewMode == 0 || viewMode == Self.flatViewMode }
+
     var quickFileFind: QuickFileFind?
     var browsingDirectory: URL { viewMode == 2 ? columns.directory(at: currentURL) : currentURL }
 
@@ -554,7 +580,7 @@ final class PaneModel: Identifiable {
         guard isFolderLocation else { return nil }
         switch fileContent {
         case .folder: return browsingDirectory
-        case .search: return searchDirectory ?? browsingDirectory
+        case .search: return isFlatView ? browsingDirectory : searchDirectory ?? browsingDirectory
         case .tags: return currentURL
         }
     }
@@ -565,8 +591,8 @@ final class PaneModel: Identifiable {
         return fileSystems.nativeURL(at: directory)
     }
 
-    /// Search and tag results display entries without choosing a destination for writes.
-    var fileWriteDirectory: URL? { fileContent == .folder ? fileDirectory : nil }
+    /// The folder at the root of Flat View remains the destination for writes.
+    var fileWriteDirectory: URL? { fileContent == .folder || isFlatView ? fileDirectory : nil }
 
     func visibleFiles(ordered: Bool = true) -> [FileItem] {
         guard isFolderLocation else { return [] }
@@ -1106,7 +1132,7 @@ final class PaneModel: Identifiable {
     }
 
     func trackRenameSelection(_ request: PaneRenameRequest, newName: String) {
-        guard request.belongs(to: self), fileContent == .folder, selection.contains(request.url) else { return }
+        guard request.belongs(to: self), fileContent == .folder || isFlatView, selection.contains(request.url) else { return }
         let parent = FileReference(request.url).parentDirectory
         let destination = parent.appending(path: newName, directoryHint: request.url.hasDirectoryPath ? .isDirectory : .notDirectory)
         renameSelection = RenameSelection(request: request, destination: FileReference(destination))
@@ -1114,7 +1140,7 @@ final class PaneModel: Identifiable {
 
     func finishRenameSelection(_ request: PaneRenameRequest, succeeded: Bool) {
         guard renameSelection?.request == request else { return }
-        if succeeded, request.belongs(to: self), fileContent == .folder, selection.contains(request.url) {
+        if succeeded, request.belongs(to: self), fileContent == .folder || isFlatView, selection.contains(request.url) {
             renameSelection?.succeeded = true
         } else {
             renameSelection = nil
@@ -1300,8 +1326,9 @@ final class PaneModel: Identifiable {
         }
     }
 
-    func fileSearch(_ query: SavedSearch, in root: URL, refreshMetadata: Bool = false) -> AsyncStream<FileSearchBatch> {
-        fileSystems.search(query, in: root, showHidden: showHidden,
+    func fileSearch(_ query: SavedSearch, in root: URL, refreshMetadata: Bool = false,
+                    filesOnly: Bool = false) -> AsyncStream<FileSearchBatch> {
+        fileSystems.search(query, in: root, showHidden: showHidden, filesOnly: filesOnly,
                            metadata: MetadataSearch.Context(sources: metadataSources.sources, helpers: externalTools.scriptHelpers,
                                                             refresh: refreshMetadata))
     }
@@ -1327,12 +1354,13 @@ final class PaneModel: Identifiable {
             columns.selectionCursor.reset()
         }
         searching = true
-        let directory = searchDirectory ?? browsingDirectory
+        let flatView = isFlatView
+        let directory = flatView ? browsingDirectory : searchDirectory ?? browsingDirectory
         let root = directory.isFileURL ? directory.standardizedFileURL : FileReference(directory).directoryURL
-        searchDirectory = root
+        if !flatView { searchDirectory = root }
         let generation = navigationGeneration
         let query = currentSearch
-        let stream = fileSearch(query, in: root, refreshMetadata: refreshMetadata)
+        let stream = fileSearch(query, in: root, refreshMetadata: refreshMetadata, filesOnly: flatView)
         searchTask = Task { [weak self] in
             var refreshed: [FileItem] = []
             var failure: String?
@@ -1346,8 +1374,16 @@ final class PaneModel: Identifiable {
             guard let self, !Task.isCancelled, self.navigationGeneration == generation else { return }
             if keepingResults, failure == nil {
                 self.searchResults = refreshed
-                self.selectedURLs.formIntersection(refreshed.map(\.url))
+                if flatView {
+                    let renameParent = self.renameSelection?.request.url.deletingLastPathComponent()
+                    self.retainSelection(in: renameParent ?? root, items: refreshed, onlyThisDirectory: true)
+                    self.applyTransferSelection(in: root, readSucceeded: true)
+                } else {
+                    self.selectedURLs.formIntersection(refreshed.map(\.url))
+                }
                 if refreshMetadata, !query.metadataFilters.isEmpty { self.fileMetadataRevision += 1 }
+            } else if flatView, failure == nil {
+                self.selectedURLs.formIntersection(self.searchResults.map(\.url))
             }
             self.searchError = failure
             self.searching = false
@@ -1491,10 +1527,14 @@ final class PaneModel: Identifiable {
 
     private func applyTransferSelection(for watch: DirectoryWatch, listing: FolderListing?) {
         let activeSlot: DirectoryWatch.Slot = viewMode == 2 && columns.activeColumn > 0 ? .column : .root
-        guard let pending = transferSelection, watch.slot == activeSlot,
-              pending.directory.sameLocation(as: watch.url) else { return }
+        guard watch.slot == activeSlot else { return }
+        applyTransferSelection(in: watch.url, readSucceeded: listing.map { $0.error == nil } ?? false)
+    }
+
+    private func applyTransferSelection(in directory: URL, readSucceeded: Bool) {
+        guard let pending = transferSelection, pending.directory.sameLocation(as: directory) else { return }
         transferSelection = nil
-        guard let listing, listing.error == nil, pending.isCurrent() else { return }
+        guard readSucceeded, pending.isCurrent() else { return }
         let results = visibleFiles(ordered: false).filter { pending.paths.contains($0.reference.path) }
         guard let first = results.first else { return }
         selectedURLs = Set(results.map(\.url))

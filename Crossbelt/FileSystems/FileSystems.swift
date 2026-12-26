@@ -228,7 +228,7 @@ nonisolated protocol FileSystemProvider: TransferWriter {
     func list(_ directory: FileReference, hidden: Bool, unlessUnchanged: Int?) async throws -> FolderListing?
     var searchFeatures: FileSearchFeatures { get }
     @MainActor func search(_ query: SavedSearch, at directory: FileReference, using fileSystems: FileSystems,
-                           showHidden: Bool) -> AsyncStream<FileSearchBatch>
+                           showHidden: Bool, filesOnly: Bool) -> AsyncStream<FileSearchBatch>
     var synchronizationFeatures: SynchronizationFeatures { get }
     func synchronizationIdentity(at reference: FileReference) -> SyncFolderIdentity?
     func nativeURL(at reference: FileReference) -> URL?
@@ -250,8 +250,8 @@ nonisolated protocol FileSystemProvider: TransferWriter {
 extension FileSystemProvider {
     nonisolated var searchFeatures: FileSearchFeatures { [.name, .subfolders] }
     @MainActor func search(_ query: SavedSearch, at directory: FileReference, using fileSystems: FileSystems,
-                           showHidden: Bool) -> AsyncStream<FileSearchBatch> {
-        query.listedResults(in: directory.url, using: fileSystems, showHidden: showHidden)
+                           showHidden: Bool, filesOnly: Bool) -> AsyncStream<FileSearchBatch> {
+        query.listedResults(in: directory.url, using: fileSystems, showHidden: showHidden, filesOnly: filesOnly)
     }
 
     nonisolated var synchronizationFeatures: SynchronizationFeatures { [] }
@@ -493,7 +493,7 @@ nonisolated final class FileSystems: @unchecked Sendable {
 
     @MainActor
     func search(_ query: SavedSearch, in root: URL, showHidden: Bool,
-                metadata context: MetadataSearch.Context? = nil) -> AsyncStream<FileSearchBatch> {
+                filesOnly: Bool = false, metadata context: MetadataSearch.Context? = nil) -> AsyncStream<FileSearchBatch> {
         let features = searchFeatures(at: root)
         guard !features.isEmpty, let provider = provider(for: root) else {
             return AsyncStream { continuation in
@@ -503,11 +503,11 @@ nonisolated final class FileSystems: @unchecked Sendable {
         }
         let query = query.using(features)
         if query.metadataFilters.isEmpty {
-            return provider.search(query, at: FileReference(root), using: self, showHidden: showHidden)
+            return provider.search(query, at: FileReference(root), using: self, showHidden: showHidden, filesOnly: filesOnly)
         }
         if features.contains(.metadata), !query.searchesWholeMac, let context,
            let metadata = MetadataSearch(conditions: query.metadataFilters, context: context, fileSystems: self) {
-            return query.results(showHidden: showHidden, metadata: metadata)
+            return query.results(showHidden: showHidden, metadata: metadata, filesOnly: filesOnly)
         }
         let message = features.contains(.metadata) && !query.searchesWholeMac
             ? L10n.text("A metadata condition is incomplete or its field is unavailable.")

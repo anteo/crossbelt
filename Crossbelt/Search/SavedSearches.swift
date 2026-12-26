@@ -260,12 +260,13 @@ nonisolated struct SavedSearch: Codable, Identifiable, Hashable {
 }
 
 extension SavedSearch {
-    nonisolated func listedResults(in root: URL, using fileSystems: FileSystems, showHidden: Bool) -> AsyncStream<FileSearchBatch> {
+    nonisolated func listedResults(in root: URL, using fileSystems: FileSystems, showHidden: Bool,
+                                   filesOnly: Bool) -> AsyncStream<FileSearchBatch> {
         AsyncStream { continuation in
             let worker = Task.detached(priority: .userInitiated) {
                 defer { continuation.finish() }
-                guard !isEmpty else { return }
-                let matcher = FileSearchMatcher(self)
+                guard filesOnly || !isEmpty else { return }
+                let matcher = FileSearchMatcher(self, filesOnly: filesOnly)
                 var batch: [FileItem] = []
                 var unreadableFolders: [FileItem] = []
                 var folders = 0
@@ -310,12 +311,13 @@ extension SavedSearch {
         }
     }
 
-    @MainActor func results(showHidden: Bool, metadata: MetadataSearch? = nil) -> AsyncStream<FileSearchBatch> {
+    @MainActor func results(showHidden: Bool, metadata: MetadataSearch? = nil,
+                            filesOnly: Bool = false) -> AsyncStream<FileSearchBatch> {
         let tagNames = selectedTags.flatMap { TagStore.shared.aliases(of: $0) }
         return AsyncStream { continuation in
             let worker = Task.detached(priority: .userInitiated) {
                 defer { continuation.finish() }
-                guard !isEmpty, usesCurrentFolder != true else { return }
+                guard (filesOnly || !isEmpty), usesCurrentFolder != true else { return }
                 guard activeMetadataFilters.isEmpty || metadata != nil else {
                     continuation.yield(FileSearchBatch(items: [], folders: 0,
                                                        error: L10n.text("A metadata condition is incomplete or its field is unavailable.")))
@@ -329,6 +331,7 @@ extension SavedSearch {
                     continuation.yield(FileSearchBatch(items: urls.compactMap { url in
                         if !showHidden, (try? url.resourceValues(forKeys: [.isHiddenKey]))?.isHidden == true { return nil }
                         var item = FileItem(url: url)
+                        if filesOnly, item.expandable { return nil }
                         item.folder = url.deletingLastPathComponent().path
                         return item
                     }, folders: 0))
@@ -341,7 +344,7 @@ extension SavedSearch {
                     } else {
                         indexedPaths = []
                     }
-                    await scan(showHidden: showHidden, tagNames: tagNames, indexedPaths: indexedPaths,
+                    await scan(showHidden: showHidden, filesOnly: filesOnly, tagNames: tagNames, indexedPaths: indexedPaths,
                                metadata: metadata, into: continuation)
                 }
             }
@@ -350,7 +353,7 @@ extension SavedSearch {
     }
 
     nonisolated private func scan(
-        showHidden: Bool, tagNames: [String], indexedPaths: Set<String>,
+        showHidden: Bool, filesOnly: Bool, tagNames: [String], indexedPaths: Set<String>,
         metadata: MetadataSearch?,
         into continuation: AsyncStream<FileSearchBatch>.Continuation
     ) async {
@@ -361,7 +364,7 @@ extension SavedSearch {
         if !showHidden { options.insert(.skipsHiddenFiles) }
         let keys = matchesContents ? FileItem.keys + PlainTextSearch.resourceKeys : FileItem.keys
         guard let entries = FileManager.default.enumerator(at: root, includingPropertiesForKeys: keys, options: options) else { return }
-        let matcher = FileSearchMatcher(self, tagNames: tagNames)
+        let matcher = FileSearchMatcher(self, tagNames: tagNames, filesOnly: filesOnly)
         let contentTerm = matchesContents ? textTerm : ""
         let ranksBySize = sort == SearchSort(column: "size", ascending: false)
         var batch: [FileItem] = []
@@ -389,7 +392,7 @@ extension SavedSearch {
             if matcher.matches(item), contentTerm.isEmpty || (!item.isDirectory && (
                 indexedPaths.contains(url.standardizedFileURL.path) || PlainTextSearch.matches(item, term: contentTerm)
             )) {
-                let parent = url.deletingLastPathComponent().path
+                let parent = url.deletingLastPathComponent().standardizedFileURL.path
                 if parent.hasPrefix(prefix) { item.folder = String(parent.dropFirst(prefix.count)) }
                 if let metadata {
                     if !item.isDirectory, !item.isLink { candidates.append(item) }
@@ -441,9 +444,11 @@ nonisolated struct FileSearchMatcher {
     private let extensions: Set<String>
     private let tagNames: [String]
     private let earliest: Date?
+    private let filesOnly: Bool
 
-    init(_ search: SavedSearch, tagNames: [String] = []) {
+    init(_ search: SavedSearch, tagNames: [String] = [], filesOnly: Bool = false) {
         self.search = search
+        self.filesOnly = filesOnly
         nameTerm = search.matchesContents ? "" : search.textTerm
         extensions = Set(search.extensionList)
         self.tagNames = tagNames.isEmpty ? search.selectedTags : tagNames
@@ -453,7 +458,7 @@ nonisolated struct FileSearchMatcher {
     }
 
     func matches(_ item: FileItem) -> Bool {
-        guard SavedSearch.contains(nameTerm, in: item.name) else { return false }
+        guard (!filesOnly || !item.expandable), SavedSearch.contains(nameTerm, in: item.name) else { return false }
         if (earliest != nil || search.modifiedBefore != nil), item.modified == .distantPast { return false }
         if let earliest, item.modified < earliest { return false }
         if let latest = search.modifiedBefore, item.modified >= latest { return false }

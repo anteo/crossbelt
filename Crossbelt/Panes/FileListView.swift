@@ -139,7 +139,8 @@ struct FileListView: View {
             showFolder: pane.fileContent != .folder
         )
         .overlay {
-            if pane.fileContent == .folder, let msg = pane.errorMessage {
+            let error = pane.isFlatView ? pane.searchError ?? pane.errorMessage : pane.errorMessage
+            if pane.fileContent == .folder || (pane.isFlatView && pane.searchResults.isEmpty), let msg = error {
                 ContentUnavailableView(L10n.text("Cannot open folder"), systemImage: "lock", description: Text(msg))
             }
         }
@@ -165,7 +166,7 @@ struct FileListView: View {
         }
         if pane.searchActive {
             let n = items.lazy.filter { $0.folderReadError == nil }.count
-            let results = L10n.count("%lld results", n)
+            let results = L10n.count(pane.isFlatView ? "%lld files" : "%lld results", n)
             let folders = pane.foldersScanned
             let progress: String
             if pane.currentSearch.folder.isEmpty {
@@ -176,7 +177,9 @@ struct FileListView: View {
                 progress = pane.searching ? L10n.format("%@, searching (%@)", results, L10n.count("%lld folders", folders))
                     : L10n.format("%@ in %@ (searched)", results, L10n.count("%lld folders", folders))
             }
-            return progress + (selectionStatus(selected).map { ", " + $0 } ?? "")
+            let limit = pane.isFlatView && n >= SavedSearch.folderResultLimit
+                ? L10n.format(". Showing the first %@ entries", SavedSearch.folderResultLimit.formatted()) : ""
+            return progress + (selectionStatus(selected).map { ", " + $0 } ?? "") + limit
         }
 
         let total = items.count

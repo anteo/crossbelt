@@ -358,6 +358,7 @@ struct AppCommand: Identifiable {
         viewMode("asIcons", L10n.text("As Icons"), 1, "square.grid.2x2"),
         viewMode("asList", L10n.text("As List"), 0, "list.bullet"),
         viewMode("asColumns", L10n.text("As Columns"), 2, "rectangle.split.3x1"),
+        viewMode("asFlat", L10n.text("Flat View"), PaneModel.flatViewMode, "list.bullet.indent"),
         .init(id: "dual", title: L10n.text("Dual Browser"), section: .view, menu: .view, group: 1,
               toolbar: .init("dual", "rectangle.split.2x1"), state: { $0.app.dual },
               displayTitle: { $0.app.dual ? L10n.text("Show One Pane") : L10n.text("Show Two Panes") }, run: { $0.app.dual.toggle() }),
@@ -670,7 +671,7 @@ struct AppCommand: Identifiable {
     static let sharingServices: [NSSharingService.Name] = [.sendViaAirDrop, .composeEmail, .composeMessage]
 
     private static let byID = Dictionary(uniqueKeysWithValues: all.map { ($0.id, $0) })
-    static let viewModes = ["asIcons", "asList", "asColumns"].map { CommandCatalog[$0] }
+    static let viewModes = ["asIcons", "asList", "asColumns", "asFlat"].map { CommandCatalog[$0] }
 
     static subscript(id: String) -> AppCommand {
         guard let command = byID[id] else { preconditionFailure(L10n.format("Unknown Crossbelt command: %@", "\(id)")) }
@@ -683,7 +684,13 @@ struct AppCommand: Identifiable {
 
     private static func viewMode(_ id: String, _ title: String, _ mode: Int, _ symbol: String) -> AppCommand {
         .init(id: id, title: title, section: .view, menu: .view,
-              toolbar: .init(id, symbol), state: { $0.pane.viewMode == mode }, run: { $0.pane.viewMode = mode })
+              toolbar: .init(id, symbol),
+              isEnabled: { mode != PaneModel.flatViewMode || $0.pane.canShowFlatView },
+              state: {
+                  let pane = $0.pane
+                  let displayedMode = pane.viewMode == PaneModel.flatViewMode && !pane.isFlatView ? 0 : pane.viewMode
+                  return displayedMode == mode
+              }, run: { $0.pane.viewMode = mode })
     }
 
     private static func fileViewOption(
