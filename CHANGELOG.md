@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Gallery View reuses the same Quick Look viewer as you browse files.
+
 ## 2.1.0
 
 ### Improvements

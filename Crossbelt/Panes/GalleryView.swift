@@ -23,12 +23,10 @@ struct GalleryView: View, FilePaneCommandTarget {
         let isCurrent = { pane.isCurrentFileView(generation, mode: PaneModel.galleryViewMode) }
         let drop = FilePaneDrop(app: app, pane: pane, isCurrent: isCurrent)
         VStack(spacing: 0) {
-            Group {
-                if let current {
-                    GalleryFilePreview(item: current, app: app, scale: scale)
-                        .id(GalleryPreviewRevision(current))
-                        .padding(16 * scale)
-                } else {
+            ZStack {
+                GalleryFilePreview(item: current, app: app, scale: scale)
+                    .padding(16 * scale)
+                if current == nil {
                     PaneContentBackground(fileDrop: drop, pane: pane, onClick: focus, isCurrent: isCurrent)
                         .overlay {
                             if pane.fileContent == .folder, let error = pane.errorMessage {
@@ -159,54 +157,87 @@ private struct GalleryPreviewRevision: Hashable {
 }
 
 private struct GalleryFilePreview: View {
-    let item: FileItem
+    private struct Selection {
+        let revision: GalleryPreviewRevision
+        var copy: LocalFileWorkspace.ExportedCopy?
+        var loading = false
+        var error: String?
+    }
+
+    let item: FileItem?
     let app: AppModel
     let scale: CGFloat
-    @State private var loading = false
-    @State private var copy: LocalFileWorkspace.ExportedCopy?
-    @State private var error: String?
+    @State private var selection: Selection? = nil
+
+    init(item: FileItem?, app: AppModel, scale: CGFloat) {
+        self.item = item
+        self.app = app
+        self.scale = scale
+    }
 
     var body: some View {
-        let nativeURL = app.fileSystems.nativeURL(at: item.url)
-        let canPreview = !item.expandable && app.fileSystems.canPreview(item)
-        Group {
-            if canPreview, let url = nativeURL ?? copy?.url {
-                NativeGalleryPreview(url: url)
-            } else {
+        let revision = item.map(GalleryPreviewRevision.init)
+        let selected = revision.map { revision in
+            if let selection, selection.revision == revision { return selection }
+            return Selection(revision: revision)
+        }
+        let nativeURL = item.flatMap { app.fileSystems.nativeURL(at: $0.url) }
+        let canPreview = item.map { !$0.expandable && app.fileSystems.canPreview($0) } ?? false
+        let previewURL = canPreview ? (selected?.copy?.url ?? nativeURL) : nil
+        ZStack {
+            NativeGalleryPreview(url: previewURL, revision: revision, copy: selected?.copy)
+                .allowsHitTesting(previewURL != nil)
+                .accessibilityHidden(previewURL == nil)
+            if previewURL == nil, let item, let selected {
                 VStack(spacing: 10 * scale) {
                     PaneFileIcon(item: item, side: 88 * scale, large: true)
-                    if loading {
+                    if selected.loading {
                         ProgressView().accessibilityLabel(L10n.text("Loading…"))
                     } else if nativeURL == nil, canPreview {
                         Button(L10n.text("Load Preview")) {
-                            error = nil
-                            loading = true
+                            var pending = selected
+                            pending.error = nil
+                            pending.loading = true
+                            selection = pending
                         }
                         .buttonStyle(PathsButtonStyle(scale: scale))
                     }
-                    if let error {
+                    if let error = selected.error {
                         Text(error).font(.system(size: 12 * scale)).foregroundStyle(.secondary)
                     }
                 }
             }
         }
-        .task(id: loading) {
-            guard loading else { return }
+        .onChange(of: revision, initial: true) { _, revision in
+            if selection?.revision != revision { selection = selected }
+        }
+        .task(id: selected?.loading == true ? revision : nil) {
+            guard let item, var finished = selected, finished.loading else { return }
             do {
-                let downloaded = try await app.remoteCopy(for: item)
-                if !Task.isCancelled { copy = downloaded }
+                finished.copy = try await app.remoteCopy(for: item)
             } catch is CancellationError {
                 // A different thumbnail can cancel this request.
             } catch {
-                if !Task.isCancelled { self.error = error.localizedDescription }
+                finished.error = error.localizedDescription
             }
-            if !Task.isCancelled { loading = false }
+            guard !Task.isCancelled, selection?.revision == revision else { return }
+            finished.loading = false
+            selection = finished
         }
     }
 }
 
 private struct NativeGalleryPreview: NSViewRepresentable {
-    let url: URL
+    let url: URL?
+    let revision: GalleryPreviewRevision?
+    let copy: LocalFileWorkspace.ExportedCopy?
+
+    final class Coordinator {
+        var revision: GalleryPreviewRevision?
+        var copy: LocalFileWorkspace.ExportedCopy?
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeNSView(context: Context) -> NSView {
         let holder = NSView()
@@ -222,10 +253,23 @@ private struct NativeGalleryPreview: NSViewRepresentable {
     func updateNSView(_ holder: NSView, context: Context) {
         guard let preview = holder.subviews.first as? QLPreviewView else { return }
         preview.frame = holder.bounds
-        if preview.previewItem?.previewItemURL != url { preview.previewItem = url as NSURL }
+        preview.isHidden = url == nil
+        if let url {
+            if preview.previewItem?.previewItemURL != url {
+                preview.previewItem = url as NSURL
+            } else if context.coordinator.revision != revision {
+                preview.refreshPreviewItem()
+            }
+        } else if preview.previewItem != nil {
+            preview.previewItem = nil
+        }
+        // Keep the previous file available until Quick Look switches its preview item.
+        context.coordinator.copy = copy
+        context.coordinator.revision = revision
     }
 
-    static func dismantleNSView(_ holder: NSView, coordinator: ()) {
+    static func dismantleNSView(_ holder: NSView, coordinator: Coordinator) {
         (holder.subviews.first as? QLPreviewView)?.close()
+        coordinator.copy = nil
     }
 }
