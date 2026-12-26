@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Testing
 @testable import Crossbelt
@@ -60,4 +61,53 @@ import Testing
     pane.applySearch(SavedSearch(nameContains: "Draft", recursive: false))
     #expect(!pane.isFlatView)
     try #require(await waitForPane { !pane.searching && pane.visibleFiles().map(\.url) == [rootFile] })
+}
+
+@Test @MainActor func flatViewUsesTheFileTableColumnMenuAndSorting() throws {
+    let root = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let suite = "CrossbeltTests.FlatViewColumns.\(UUID().uuidString)"
+    let sortDefaults = try #require(UserDefaults(suiteName: suite))
+    defer { sortDefaults.removePersistentDomain(forName: suite) }
+    let defaults = UserDefaults.standard
+    let keys = ["fileColumns", "tagsColumnAdded"]
+    let previous = keys.map { defaults.object(forKey: $0) }
+    defer { for (key, value) in zip(keys, previous) { defaults.set(value, forKey: key) } }
+    defaults.set([String](), forKey: "fileColumns")
+    defaults.set(true, forKey: "tagsColumnAdded")
+
+    let app = AppModel()
+    let pane = PaneModel(url: root, sortDefaults: sortDefaults)
+    pane.viewMode = PaneModel.flatViewMode
+
+    let view = FileTableView(pane: pane, app: app, navigationGeneration: pane.navigationGeneration,
+                             fileMetadataRevision: pane.fileMetadataRevision, metadataSources: [], scriptHelpers: "",
+                             items: [], selection: [], renameRequest: nil, folderToReveal: nil,
+                             selectionColor: nil, sort: pane.currentSort, nameLeadingInset: 0, scale: 1,
+                             striped: false, compact: false, iconSize: 17, showExtensions: true,
+                             previews: false, themed: false, tint: FolderTint("multi"), loading: [], showFolder: true)
+    let coordinator = view.makeCoordinator()
+    let table = PaneTableView(frame: NSRect(x: 0, y: 0, width: 400, height: 180))
+    let menu = NSMenu()
+    coordinator.table = table
+    coordinator.headerMenu = menu
+
+    table.addPaneColumn("size", title: "Size", width: 90, minWidth: 60)
+    let sizeColumn = try #require(table.tableColumn(withIdentifier: NSUserInterfaceItemIdentifier("size")))
+    sizeColumn.isHidden = true
+
+    coordinator.menuNeedsUpdate(menu)
+    let sizeItem = try #require(menu.items.first { ($0.representedObject as? String) == "size" })
+    let toggle = try #require(sizeItem.action)
+    #expect(NSApp.sendAction(toggle, to: sizeItem.target, from: sizeItem))
+    #expect(!sizeColumn.isHidden)
+
+    let oldSort = table.sortDescriptors
+    table.sortDescriptors = [NSSortDescriptor(key: "size", ascending: false)]
+    coordinator.tableView(table, sortDescriptorsDidChange: oldSort)
+    #expect(pane.currentSort == SearchSort(column: "size", ascending: false))
+
+    pane.viewMode = 1
+    coordinator.menuNeedsUpdate(menu)
+    #expect(menu.items.isEmpty)
 }

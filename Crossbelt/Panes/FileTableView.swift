@@ -498,7 +498,9 @@ struct FileTableView: NSViewRepresentable {
         var app: AppModel { parent.app }
         var pane: PaneModel { parent.pane }
         var keyboardItems: [FileItem] { items }
-        var isCurrent: Bool { pane.isCurrentFileView(parent.navigationGeneration, mode: 0) }
+        var isCurrent: Bool {
+            pane.isFolderLocation && pane.usesFileTable && pane.navigationGeneration == parent.navigationGeneration
+        }
 
         func setFileSelection(_ urls: Set<URL>) { pane.selection = urls }
 
