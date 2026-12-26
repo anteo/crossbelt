@@ -55,7 +55,6 @@ struct SettingsSheet: View {
     @AppStorage("aiOtherModel") private var aiOtherModel = ""
     @AppStorage("aiLocalAddress") private var aiLocalAddress = AIStore.defaultLocalAddress
     @AppStorage("aiLocalModel") private var aiLocalModel = ""
-    @AppStorage("aiSendContents") private var aiSendContents = false
     @State private var apiKeyText = ""
     @State private var otherStatus = ""
     @State private var localStatus = ""
@@ -627,12 +626,11 @@ struct SettingsSheet: View {
             }
             .opacity(aiProvider == AIProvider.local.rawValue ? 0.55 : 1)
             group(L10n.text("Privacy")) {
-                switchRow(L10n.text("Send file contents"), subtitle: L10n.text("Off: only names, dates, sizes and kinds are sent"), isOn: $aiSendContents, last: true)
+                row(L10n.text("What the model receives"),
+                    L10n.text("The model receives your search query and the current date. Crossbelt applies the returned filters to your files."), last: true) {
+                    EmptyView()
+                }
             }
-            Text(L10n.text("Nothing is changed without your confirmation. With Local, nothing leaves this Mac."))
-                .font(.system(size: 12 * s))
-                .foregroundStyle(.secondary)
-                .padding(.leading, 4)
         case .about:
             group {
                 row(aboutLine) { EmptyView() }

@@ -9,6 +9,7 @@
 ### Bug fixes
 
 - Keep floating panel backgrounds inside their rounded corners and leave space around Settings in shorter windows.
+- Describe what the AI Search model receives in Settings and remove the unused file-content switch.
 
 ## 2.0.0
 

@@ -40036,59 +40036,6 @@
         }
       }
     },
-    "Nothing is changed without your confirmation. With Local, nothing leaves this Mac." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Änderungen brauchen deine Bestätigung. Bei „Lokal“ bleiben alle Daten auf diesem Mac."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Debes confirmar cualquier cambio. Con la opción Local, todos los datos permanecen en esta Mac."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Toute modification nécessite votre confirmation. Avec l’option Local, les données restent sur ce Mac."
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ogni modifica richiede la tua conferma. Con l’opzione Locale, i dati rimangono su questo Mac."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "確認するまで変更は行われません。「ローカル」を使用すると、データはこのMacの外に送信されません。"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Nada é alterado sem sua confirmação. No modo Local, nada sai deste Mac."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Изменения требуют подтверждения. При работе с локальной моделью данные остаются на этом Mac."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "未经你确认，不会进行任何更改。使用“本地”时，所有数据都留在此 Mac 上。"
-          }
-        }
-      }
-    },
     "Nothing is running at the local address." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -40456,59 +40403,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "关闭"
-          }
-        }
-      }
-    },
-    "Off: only names, dates, sizes and kinds are sent" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Aus: Nur Namen, Datumsangaben, Größen und Arten werden gesendet"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Desactivado: solo se envían nombres, fechas, tamaños y tipos"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Désactivé : seuls les noms, dates, tailles et types sont envoyés"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Disattivato: vengono inviati solo nomi, date, dimensioni e tipi"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "オフ: 名前、日付、サイズ、種類のみ送信"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Desativado: são enviados somente nomes, datas, tamanhos e tipos"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Если выключено, отправляются только имена, даты, размеры и типы"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "关闭：仅发送名称、日期、大小和种类"
           }
         }
       }
@@ -52491,59 +52385,6 @@
         }
       }
     },
-    "Send file contents" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Dateiinhalte senden"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Enviar el contenido de los archivos"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Envoyer le contenu des fichiers"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Invia il contenuto dei file"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ファイルの内容を送信"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Enviar conteúdo dos arquivos"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Отправлять содержимое файлов"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "发送文件内容"
-          }
-        }
-      }
-    },
     "Separator" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -59448,6 +59289,59 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "此 Mac 上的本地文件夹"
+          }
+        }
+      }
+    },
+    "The model receives your search query and the current date. Crossbelt applies the returned filters to your files." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Das Modell erhält deine Suchanfrage und das aktuelle Datum. Crossbelt wendet die zurückgegebenen Filter auf deine Dateien an."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El modelo recibe tu consulta de búsqueda y la fecha actual. Crossbelt aplica a tus archivos los filtros que devuelve el modelo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le modèle reçoit votre requête de recherche et la date du jour. Crossbelt applique à vos fichiers les filtres renvoyés par le modèle."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il modello riceve la query di ricerca e la data di oggi. Crossbelt applica ai tuoi file i filtri restituiti dal modello."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "モデルには検索クエリと現在の日付が送信されます。Crossbelt はモデルが返したフィルタをファイルに適用します。"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O modelo recebe sua consulta de busca e a data atual. O Crossbelt aplica aos seus arquivos os filtros retornados pelo modelo."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Модель получает поисковый запрос и текущую дату. Crossbelt ищет файлы по фильтрам, которые вернула модель."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "模型会收到你的搜索请求和当前日期。Crossbelt 使用模型返回的筛选条件搜索你的文件。"
           }
         }
       }
@@ -67239,6 +67133,59 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "网页项目"
+          }
+        }
+      }
+    },
+    "What the model receives" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Was das Modell erhält"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Qué recibe el modelo"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ce que reçoit le modèle"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cosa riceve il modello"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "モデルに送信する情報"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O que o modelo recebe"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Что получает модель"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "模型接收的信息"
           }
         }
       }
