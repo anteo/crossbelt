@@ -17,7 +17,6 @@ enum ToolCatalog {
 
     static func command(_ kind: String) -> AppCommand? {
         CommandCatalog.all.first { $0.toolbar?.kind == kind }
-            ?? CommandCatalog.externalTools.first { $0.id == kind }
     }
 
     static func title(_ kind: String) -> String {
@@ -34,7 +33,7 @@ enum ToolCatalog {
         ["backfwd", "title", "view"] + CommandCatalog.all.compactMap { command in
             guard let item = command.toolbar, !CommandCatalog.viewModes.contains(where: { $0.id == command.id }) else { return nil }
             return item.kind
-        } + CommandCatalog.externalTools.map(\.id) + ["space"]
+        } + ["space"]
     }
 
     static let defaultKinds: [String] = [
@@ -48,24 +47,26 @@ final class ToolbarModel {
     var entries: [ToolbarEntry]
     var showLabels: Bool
 
+    private let defaults: UserDefaults
     private static let key = "toolbar.entries.v1"
     private static let labelsKey = "toolbar.showLabels.v1"
 
-    init() {
-        if let data = UserDefaults.standard.data(forKey: Self.key),
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        if let data = defaults.data(forKey: Self.key),
            let decoded = try? JSONDecoder().decode([ToolbarEntry].self, from: data) {
             entries = decoded.filter { ToolCatalog.palette.contains($0.kind) }
         } else {
             entries = ToolCatalog.defaultKinds.map { ToolbarEntry(kind: $0) }
         }
-        showLabels = UserDefaults.standard.bool(forKey: Self.labelsKey)
+        showLabels = defaults.bool(forKey: Self.labelsKey)
     }
 
     func save() {
         if let data = try? JSONEncoder().encode(entries) {
-            UserDefaults.standard.set(data, forKey: Self.key)
+            defaults.set(data, forKey: Self.key)
         }
-        UserDefaults.standard.set(showLabels, forKey: Self.labelsKey)
+        defaults.set(showLabels, forKey: Self.labelsKey)
     }
 
     func restoreDefaults() {

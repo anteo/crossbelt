@@ -48,6 +48,26 @@ import SwiftUI
     #expect(!app.showTransfers)
 }
 
+@Test @MainActor func savedToolbarDropsExternalActionsAndKeepsBuiltInOrder() throws {
+    let suite = "ToolbarLayoutTests.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+
+    let tool = ExternalTool()
+    let command = CommandCatalog.externalTool(tool)
+    #expect(command.id == tool.commandID)
+    #expect(command.toolbar == nil)
+    #expect(!ToolCatalog.palette.contains(command.id))
+
+    let toolbar = ToolbarModel(defaults: defaults)
+    let before = ToolbarEntry(kind: "connect")
+    let after = ToolbarEntry(kind: "newFolder")
+    toolbar.entries = [before, ToolbarEntry(kind: command.id), after]
+    toolbar.save()
+
+    #expect(ToolbarModel(defaults: defaults).entries == [before, after])
+}
+
 @Test @MainActor func shortcutOverridesKeepThreeBindingsAndRestoreDefaults() throws {
     let suite = "ShortcutPreferencesTests.\(UUID().uuidString)"
     let defaults = try #require(UserDefaults(suiteName: suite))

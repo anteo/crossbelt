@@ -670,7 +670,7 @@ struct SettingsSheet: View {
                 } else if page == .contextMenu {
                     ContextMenuSettings(store: app.active.externalTools, scale: s)
                 } else if page == .externalTools {
-                    ExternalToolsSettings(toolbar: app.toolbarModel, scale: s)
+                    ExternalToolsSettings(scale: s)
                 } else if page == .metadataSources {
                     MetadataSourcesSettings(scale: s, directory: app.active.fileDirectory.flatMap {
                         app.active.fileSystems.nativeURL(at: $0)

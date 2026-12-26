@@ -59,7 +59,6 @@ extension CommandCatalog {
         let id = tool.id
         let store = store ?? ExternalToolStore.shared
         return AppCommand(id: tool.commandID, title: tool.name, section: .tools, menu: .tools,
-                          toolbar: .init(tool.commandID, tool.kind.symbol),
                           isEnabled: { store.item(id)?.canRun(in: $0) == true },
                           shortcutDetail: tool.kind.title,
                           shortcutOpensInApplication: tool.kind == .application,

@@ -4,7 +4,6 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct ExternalToolsSettings: View {
-    let toolbar: ToolbarModel
     let scale: CGFloat
     var store = ExternalToolStore.shared
     @Environment(\.closePanel) private var closePanel
@@ -40,7 +39,7 @@ struct ExternalToolsSettings: View {
             } else {
                 ExternalToolsTable(tools: store.items, scale: scale,
                                    selectionColor: AccentStore.shared.customColor, move: store.move,
-                                   edit: { editing = $0 }, remove: remove)
+                                   edit: { editing = $0 }, remove: store.remove)
                     .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
                     .overlay(alignment: .top) {
                         Rectangle()
@@ -60,11 +59,6 @@ struct ExternalToolsSettings: View {
         .background {
             Button("") { closePanel() }.keyboardShortcut(.cancelAction).opacity(0).frame(width: 0, height: 0)
         }
-    }
-
-    private func remove(_ tool: ExternalTool) {
-        if toolbar.contains(tool.commandID) { toolbar.toggle(tool.commandID) }
-        store.remove(tool)
     }
 }
 
