@@ -363,9 +363,11 @@ struct AppCommand: Identifiable {
         .init(id: "dual", title: L10n.text("Dual Browser"), section: .view, menu: .view, group: 1,
               toolbar: .init("dual", "rectangle.split.2x1"), state: { $0.app.dual },
               displayTitle: { $0.app.dual ? L10n.text("Show One Pane") : L10n.text("Show Two Panes") }, run: { $0.app.dual.toggle() }),
-        .init(id: "toggleDetachedDropStack", title: L10n.text("Detach Drop Stack"), section: .view, menu: .view, group: 1,
-              displayTitle: { $0.app.dropStackDetached ? L10n.text("Attach Drop Stack to Sidebar") : L10n.text("Detach Drop Stack") },
-              run: { $0.app.setDropStackDetached(!$0.app.dropStackDetached) }),
+        .init(id: "toggleDropStack", title: L10n.text("Drop Stack"), section: .view, menu: .view, group: 1,
+              state: { $0.app.dropStackOpen }, run: { context in
+            if context.app.dropStackOpen { context.app.closeDropStack() }
+            else { context.app.showDropStack() }
+        }),
         .init(id: "swap", title: L10n.text("Swap Panes"), section: .view, menu: .view, group: 1,
               toolbar: .init("swap", "arrow.left.arrow.right", title: L10n.text("Swap Panes (toolbar)")),
               isEnabled: { $0.app.dual }, run: { $0.app.swapPanes() }),
@@ -458,7 +460,7 @@ struct AppCommand: Identifiable {
         }),
         .init(id: "focusDropStack", title: L10n.text("Focus Drop Stack"), section: .navigation,
               shortcuts: [.init(.tab, [.shift], scope: .pane, keyCodes: [48])],
-              isEnabled: { $0.app.isDropStackVisible() }, run: { _ = $0.app.focusDropStack(from: $0.pane) }),
+              run: { _ = $0.app.focusDropStack(from: $0.pane) }),
         .init(id: "focusActivePane", title: L10n.text("Focus File Pane"), section: .navigation,
               shortcuts: [.init(.tab, [], scope: .dropStack, keyCodes: [48])],
               inPalette: false, isEnabled: { $0.app.canFocusContent(of: $0.app.active) }, run: { _ = $0.app.focusActivePane() }),
@@ -500,7 +502,7 @@ struct AppCommand: Identifiable {
         makeLink("makeSymlinkHere", L10n.text("Make Symlink Here"), kind: .symlink, inOtherPane: false),
         makeLink("makeSymlinkInOtherPane", L10n.text("Make Symlink in Other Pane"), kind: .symlink, inOtherPane: true),
         .init(id: "addToDropStack", title: L10n.text("Add to Drop Stack"), section: .files, shortcuts: [.init(.f9, [])],
-              menu: .tools, requirement: .localSelection, isEnabled: { $0.app.isDropStackVisible() }, run: {
+              menu: .tools, requirement: .localSelection, run: {
             $0.app.addToDropStack($0.urls.sorted { $0.path < $1.path })
         }),
         .init(id: "removeFromDropStack", title: L10n.text("Remove from Drop Stack"), section: .files,

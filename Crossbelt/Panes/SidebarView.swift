@@ -43,8 +43,7 @@ struct SidebarView: View {
     private static let hideable: [(id: String, title: String)] = [
         ("Favorites", L10n.text("Favorites")), ("Folders", L10n.text("Folders")),
         ("Cloud", L10n.text("Cloud Storage")), ("Disks", L10n.text("Disks")),
-        ("Network", L10n.text("Network")), ("Connections", L10n.text("Connections")), ("Searches", L10n.text("Searches")), ("Tags", L10n.text("Tags")),
-        (AppModel.dropStackSection, L10n.text("Drop Stack"))]
+        ("Network", L10n.text("Network")), ("Connections", L10n.text("Connections")), ("Searches", L10n.text("Searches")), ("Tags", L10n.text("Tags"))]
     private var locationsVisible: Bool {
         ["Cloud", "Disks", "Network", "Connections"].contains { !hiddenSections.contains($0) }
     }
@@ -488,32 +487,24 @@ struct SidebarView: View {
     private var s: CGFloat { UIScale.value(textSize) }
 
     var body: some View {
-        GeometryReader { geometry in
-            VStack(spacing: 0) {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 14 * s) {
-                        ForEach(order, id: \.self) { title in
-                            sectionView(title)
-                        }
+        VStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14 * s) {
+                    ForEach(order, id: \.self) { title in
+                        sectionView(title)
                     }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .scrollContentBackground(.hidden)
+            .frame(maxHeight: .infinity)
+
+            if app.showsSidebarTransfers {
+                SidebarTransfers(app: app, scale: s)
                     .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .scrollContentBackground(.hidden)
-                .frame(maxHeight: .infinity)
-
-                if app.showsSidebarTransfers {
-                    SidebarTransfers(app: app, scale: s)
-                        .padding(.horizontal, 10)
-                        .padding(.bottom, 8)
-                }
-
-                if app.isDockedDropStackVisible(hiddenSections: hiddenRaw) {
-                    DropStackCard(app: app, maximumListHeight: geometry.size.height * 0.45)
-                        .padding(.horizontal, 10)
-                        .padding(.bottom, 10)
-                }
+                    .padding(.bottom, 8)
             }
         }
         .contentShape(Rectangle())

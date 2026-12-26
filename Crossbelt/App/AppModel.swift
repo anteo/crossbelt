@@ -122,8 +122,6 @@ final class PaneGroup {
 
 @Observable
 final class AppModel {
-    static let dropStackSection = "Drop Stack"
-
     private struct WindowReference {
         weak var model: AppModel?
     }
@@ -144,15 +142,6 @@ final class AppModel {
     let toolbarModel = ToolbarModel()
     var sidebarVisibility: NavigationSplitViewVisibility =
         (UserDefaults.standard.object(forKey: "showSidebar") as? Bool ?? true) ? .all : .detailOnly
-
-    func isDropStackVisible(hiddenSections: String = UserDefaults.standard.string(forKey: "hiddenSidebarSections") ?? "") -> Bool {
-        dropStackDetached || isDockedDropStackVisible(hiddenSections: hiddenSections)
-    }
-
-    func isDockedDropStackVisible(hiddenSections: String = UserDefaults.standard.string(forKey: "hiddenSidebarSections") ?? "") -> Bool {
-        !dropStackDetached && sidebarVisibility != .detailOnly
-            && !hiddenSections.split(separator: ",").contains(Substring(Self.dropStackSection))
-    }
 
     var showCustomize = false
     var showSettings = false
@@ -260,31 +249,33 @@ final class AppModel {
         didSet { UserDefaults.standard.set(showInfo, forKey: "showInfoPanel") }
     }
     var updater: UpdateChecker { .shared }
-    /// The sidebar and the detached window share one list and selection.
     var dropStack: [URL] = [] {
         didSet { dropStackSelection.formIntersection(dropStack) }
     }
     var dropStackSelection: Set<URL> = []
-    private(set) var dropStackDetached = false
+    private(set) var dropStackOpen = false
+    private(set) var dropStackOpenedForDrag = false
     private(set) var dropStackFocusRequest = 0
+    @ObservationIgnored weak var dropStackToolbarAnchor: NSView?
 
     func selectAllInDropStack() {
         dropStackSelection = Set(dropStack)
         dropStackFocusRequest += 1
     }
 
-    func setDropStackDetached(_ detached: Bool) {
-        guard detached != dropStackDetached else { return }
-        if !detached {
-            sidebarVisibility = .all
-            let defaults = UserDefaults.standard
-            let sections = (defaults.string(forKey: "hiddenSidebarSections") ?? "").split(separator: ",")
-            if sections.contains(Substring(Self.dropStackSection)) {
-                let remaining = sections.filter { $0 != Self.dropStackSection }
-                defaults.set(remaining.joined(separator: ","), forKey: "hiddenSidebarSections")
-            }
-        }
-        dropStackDetached = detached
+    func showDropStack(forDrag: Bool = false) {
+        if forDrag, dropStackOpen { return }
+        dropStackOpenedForDrag = forDrag
+        dropStackOpen = true
+    }
+
+    func closeDropStack() {
+        dropStackOpenedForDrag = false
+        dropStackOpen = false
+    }
+
+    func finishDropStackDrag() {
+        if dropStackOpenedForDrag { closeDropStack() }
     }
 
     /// The favorite being dragged out of the sidebar (set while the drag lasts).
@@ -618,7 +609,8 @@ final class AppModel {
     }
 
     func focusDropStack(from pane: PaneModel) -> Bool {
-        guard active === pane, isDropStackVisible() else { return false }
+        guard active === pane else { return false }
+        showDropStack()
         dropStackFocusRequest += 1
         return true
     }
@@ -1015,7 +1007,7 @@ final class AppModel {
 
     func closeTab() {
         if let panel = NSApp.keyWindow as? DropStackWindow, panel.app === self {
-            setDropStackDetached(false)
+            closeDropStack()
         } else if activeGroup.tabs.count > 1 {
             activeGroup.close(at: activeGroup.selected)
         } else {
@@ -1446,11 +1438,15 @@ final class AppModel {
         }
     }
 
-    func addToDropStack(_ urls: some Sequence<URL>) {
-        guard isDropStackVisible() else { return }
+    @discardableResult
+    func addToDropStack(_ urls: some Sequence<URL>) -> Bool {
+        let local = urls.filter(\.isFileURL)
+        guard !local.isEmpty else { return false }
         var seen = Set(dropStack)
-        let added = urls.filter { $0.isFileURL && seen.insert($0).inserted }
+        let added = local.filter { seen.insert($0).inserted }
         if !added.isEmpty { dropStack.append(contentsOf: added) }
+        showDropStack()
+        return true
     }
 
     func dropTransfer(_ urls: [URL], into dir: URL, move: Bool, destinationPane: PaneModel? = nil) {

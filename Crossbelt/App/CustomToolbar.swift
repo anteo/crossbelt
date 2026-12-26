@@ -217,6 +217,7 @@ struct CustomToolbar: View {
     @AppStorage("aiProvider") private var aiProvider = 0
     @State private var moreMenuAnchor = ToolbarMenuAnchor.AnchorView()
     @State private var viewMenuAnchor = ToolbarMenuAnchor.AnchorView()
+    @State private var dropStackAnchor = ToolbarMenuAnchor.AnchorView()
     @State private var searchRevealed = false
     @State private var speech = SpeechInput()
     @State private var dictationID: UUID?
@@ -272,7 +273,7 @@ struct CustomToolbar: View {
             let wideToolbar = toolbarWidth >= 740 * s
             let showsSearchField = wideToolbar
                 || searchRevealed || searchFocused || app.showSearchOptions || !app.active.currentSearch.isEmpty
-            let contentWidth = toolbarWidth - buttonWidth - 2 * spacing
+            let contentWidth = toolbarWidth - 2 * buttonWidth - 3 * spacing
             // Only navigation items that already come first sit next to the sidebar.
             let leadingEntries = model.entries.prefix { $0.kind == "backfwd" || $0.kind == "title" }
             let centeredEntries = Array(model.entries.dropFirst(leadingEntries.count))
@@ -306,6 +307,7 @@ struct CustomToolbar: View {
 
             HStack(alignment: .top, spacing: spacing) {
                 sidebarButton
+                dropStackButton
                 ForEach(leadingEntries) { entry in
                     if entry.kind == "backfwd" {
                         if showsNavigation { navigationButtons }
@@ -724,6 +726,30 @@ struct CustomToolbar: View {
         .buttonStyle(ToolButtonStyle())
         .accessibilityLabel(Text(tip ?? title))
         .help(tip ?? title)
+    }
+
+    private var dropStackButton: some View {
+        let command = CommandCatalog["toggleDropStack"]
+        let count = app.dropStack.count
+        return toolbarButton(command.title, symbol: "square.3.layers.3d", isOn: app.dropStackOpen) {
+            command.perform(in: commandContext)
+        }
+        .overlay(alignment: .topTrailing) {
+            if count > 0 {
+                Text(count.formatted())
+                    .font(.system(size: 9 * s, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 4 * s)
+                    .frame(minWidth: 14 * s, minHeight: 14 * s)
+                    .background(Color.crossbelt, in: Capsule())
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
+        .accessibilityValue(L10n.count("%lld files", count))
+        .background(ToolbarMenuAnchor(view: dropStackAnchor).allowsHitTesting(false))
+        .onAppear { app.dropStackToolbarAnchor = dropStackAnchor }
+        .dropDestination(for: URL.self) { urls, _ in app.addToDropStack(urls) }
     }
 
     private var transferButton: some View {
